@@ -7,7 +7,7 @@ fn run() -> i32 {
     assert!(text(Some(Item { text: "unwrap".to_string() }).unwrap()) == "unwrap");
     let absent_default: Option<Item> = None;
     assert!(text(absent_default.unwrap_or(Item { text: "default".to_string() })) == "default");
-    assert!(text(Some(Item { text: "expect".to_string() }).expect("missing".to_string())) == "expect");
+    assert!(text(Some(Item { text: "expect".to_string() }).expect("missing")) == "expect");
     let absent_or: Option<Item> = None;
     let chosen = absent_or.or(Some(Item { text: "right".to_string() }));
     assert!(text(chosen.unwrap()) == "right");
@@ -30,11 +30,11 @@ fn run() -> i32 {
     let failure_default: Result<Item, string> = Err("ignored".to_string());
     assert!(text(failure_default.unwrap_or(Item { text: "default".to_string() })) == "default");
     let success_expect: Result<Item, string> = Ok(Item { text: "expect".to_string() });
-    assert!(text(success_expect.expect("missing".to_string())) == "expect");
+    assert!(text(success_expect.expect("missing")) == "expect");
     let failure_unwrap: Result<i32, Item> = Err(Item { text: "unwrap_err".to_string() });
     assert!(text(failure_unwrap.unwrap_err()) == "unwrap_err");
     let failure_expect: Result<i32, Item> = Err(Item { text: "expect_err".to_string() });
-    assert!(text(failure_expect.expect_err("unexpected".to_string())) == "expect_err");
+    assert!(text(failure_expect.expect_err("unexpected")) == "expect_err");
 
     let success: Result<i32, string> = Ok(42);
     success.unwrap()

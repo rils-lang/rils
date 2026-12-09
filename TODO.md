@@ -38,7 +38,6 @@
 ### 基础类型与标准库
 
 - **`Vec` / 数组 / 切片高频辅助方法**：为 `Vec<T>` 补齐 `Clone`/`Eq`/`Hash`、`get`/`get_mut`/`first`/`last`/`first_mut`/`last_mut`、`as_slice`/`as_mut_slice`、`with_capacity`/`capacity`/`reserve`、`reverse`/`swap`/`sort`/`sort_by`/`retain`/`dedup`/`resize`/`join`；为 `[T; N]` 与 `&[T]` 补齐 `to_vec`（`T: Clone`）、`as_slice`/`as_mut_slice`、`get`/`first`/`last` 及 `&[T]` 的 `IntoIterator`。
-- **`Option` / `Result` 常用辅助方法**：补齐 `as_ref`/`as_mut`（词法借用，避免非 `Copy` 值移动）、`unwrap_or_else`/`unwrap_or_default`、`map_or`/`map_or_else`、`ok_or`/`ok_or_else`、`copied`/`cloned`、`flatten`/`transpose`/`zip`、`is_some_and`/`is_ok_and`/`is_err_and`；评估将 `expect`/`expect_err` 参数由拥有型 `string` 调整为 `&str`（涉及签名变更须写明迁移说明）。
 - **集合与迭代器辅助能力**：为 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet`/`BinaryHeap` 补齐 `Clone`/`PartialEq`/`Eq` 及 `BTree*`/`BinaryHeap` 的 `Debug`，补充 `keys`/`values` 借用迭代、`retain`、`pop_first`/`pop_last`、`BinaryHeap::peek`；为 `Iterator` 补齐 `zip`/`chain`/`flat_map`/`flatten`/`take_while`/`skip_while`/`copied`/`cloned`/`min`/`max`/`sum`/`reduce`/`find_map`/`partition`（并评估 `any`/`all`/`position` 对齐 `&mut self`）。
 - 评估 `HashMap` / `BTreeMap` / `HashSet` 的借用查询（`get` / `get_mut`）与索引 place（遵守词法引用不逃逸规则）。
 - 补充常用字符串解析（`FromStr` / `str::parse`）、拆分/修改辅助方法（`split_whitespace`、`rsplit`/`rsplit_once`、`as_bytes`、`char_indices`、`string::pop`/`truncate`/`with_capacity`）、格式化和 Unicode 操作（不引入隐式深拷贝），并评估将 `string` 成员转发收口到 `Deref<Target = str>`。

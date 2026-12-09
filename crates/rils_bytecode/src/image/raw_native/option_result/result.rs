@@ -3,7 +3,8 @@
 use std::ptr;
 
 use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString, vm_op::SlotRef,
+    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, borrow::VmStrRef,
+    vm_op::SlotRef,
 };
 
 use super::{OptionResultPlan, clear_slot_bits};
@@ -109,7 +110,7 @@ pub(super) fn link_result(
                 return None;
             };
             if ok != dst.layout_id
-                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::String)
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::StrRef)
             {
                 return None;
             }
@@ -147,7 +148,7 @@ pub(super) fn link_result(
                 return None;
             };
             if err != dst.layout_id
-                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::String)
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::StrRef)
             {
                 return None;
             }
@@ -170,6 +171,64 @@ pub(super) fn link_result(
             Some(OptionResultPlan::ResultUnwrapOr {
                 payload_offset,
                 ok_size: layouts.get(ok).size,
+            })
+        }
+        "unwrap_or_else" if args.len() == 2 => {
+            let VmLayoutKind::Result {
+                ok,
+                err,
+                payload_offset,
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if ok != dst.layout_id
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::ResultUnwrapOrElse {
+                payload_offset,
+                ok_size: layouts.get(ok).size,
+                err_layout: err,
+            })
+        }
+        "is_ok_and" if args.len() == 2 => {
+            let VmLayoutKind::Result {
+                ok: src_ok,
+                payload_offset: src_payload_offset,
+                ..
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool)
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::ResultIsOkAnd {
+                src_ok,
+                src_payload_offset,
+            })
+        }
+        "is_err_and" if args.len() == 2 => {
+            let VmLayoutKind::Result {
+                err: src_err,
+                payload_offset: src_payload_offset,
+                ..
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if !matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool)
+                || !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::ResultIsErrAnd {
+                src_err,
+                src_payload_offset,
             })
         }
         "map" if args.len() == 2 => {
@@ -199,6 +258,45 @@ pub(super) fn link_result(
                 src_err_size: layouts.get(src_err).size,
                 src_payload_offset,
                 dst_payload_offset,
+            })
+        }
+        "map_or" if args.len() == 3 => {
+            let VmLayoutKind::Result {
+                ok: src_ok,
+                payload_offset: src_payload_offset,
+                ..
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if args[1].layout_id != dst.layout_id
+                || !matches!(layouts.get(args[2].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::ResultMapOr {
+                src_ok,
+                src_payload_offset,
+            })
+        }
+        "map_or_else" if args.len() == 3 => {
+            let VmLayoutKind::Result {
+                ok: src_ok,
+                err: src_err,
+                payload_offset: src_payload_offset,
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            if !matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Callable)
+                || !matches!(layouts.get(args[2].layout_id).kind, VmLayoutKind::Callable)
+            {
+                return None;
+            }
+            Some(OptionResultPlan::ResultMapOrElse {
+                src_ok,
+                src_err,
+                src_payload_offset,
             })
         }
         "map_err" if args.len() == 2 => {
@@ -413,7 +511,7 @@ impl VirtualMachine<'_> {
                 let tag = unsafe { ptr::read(src_ptr.cast::<u32>()) };
                 if tag == 0 {
                     unsafe { clear_slot_bits(base, args[0]) };
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_str_ref_slot(base, args[1]);
                     unsafe {
                         if ok_size > 0 {
                             ptr::copy_nonoverlapping(
@@ -432,10 +530,10 @@ impl VirtualMachine<'_> {
                         span,
                     );
                     self.exec_drop_register(base, args[0]);
-                    let msg = unsafe {
-                        ptr::read(base.add(args[1].byte_offset as usize).cast::<VmString>())
-                    };
-                    unsafe { clear_slot_bits(base, args[1]) };
+                    let msg_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    let msg = unsafe { msg_ref.as_str() }.to_owned();
+                    self.drop_str_ref_slot(base, args[1]);
                     let text = formatted?;
                     Err(BytecodeError::new(format!("{msg}: {text}"), span))
                 }
@@ -483,7 +581,7 @@ impl VirtualMachine<'_> {
                 let tag = unsafe { ptr::read(src_ptr.cast::<u32>()) };
                 if tag == 1 {
                     unsafe { clear_slot_bits(base, args[0]) };
-                    self.exec_drop_register(base, args[1]);
+                    self.drop_str_ref_slot(base, args[1]);
                     unsafe {
                         if err_size > 0 {
                             ptr::copy_nonoverlapping(
@@ -502,10 +600,10 @@ impl VirtualMachine<'_> {
                         span,
                     );
                     self.exec_drop_register(base, args[0]);
-                    let msg = unsafe {
-                        ptr::read(base.add(args[1].byte_offset as usize).cast::<VmString>())
-                    };
-                    unsafe { clear_slot_bits(base, args[1]) };
+                    let msg_ref =
+                        unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                    let msg = unsafe { msg_ref.as_str() }.to_owned();
+                    self.drop_str_ref_slot(base, args[1]);
                     let text = formatted?;
                     Err(BytecodeError::new(format!("{msg}: {text}"), span))
                 }
@@ -533,6 +631,81 @@ impl VirtualMachine<'_> {
                     unsafe { self.move_reg_into(base, args[1], dst_ptr) };
                 }
                 unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::ResultUnwrapOrElse {
+                payload_offset,
+                ok_size,
+                err_layout,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { ptr::read(src_ptr.cast::<u32>()) };
+                unsafe { clear_slot_bits(base, args[0]) };
+                if tag == 0 {
+                    if ok_size > 0 {
+                        unsafe {
+                            ptr::copy_nonoverlapping(
+                                src_ptr.add(payload_offset as usize),
+                                dst_ptr,
+                                ok_size as usize,
+                            );
+                        }
+                    }
+                    self.exec_drop_register(base, args[1]);
+                } else {
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    let err_ptr = unsafe { src_ptr.add(payload_offset as usize) };
+                    let res = unsafe {
+                        self.call_callable_raw(fn_ptr, &[(err_ptr, err_layout)], dst_ptr, span)
+                    };
+                    self.exec_drop_register(base, args[1]);
+                    res?;
+                }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::ResultIsOkAnd {
+                src_ok,
+                src_payload_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { ptr::read(src_ptr.cast::<u32>()) };
+                if tag == 0 {
+                    unsafe { clear_slot_bits(base, args[0]) };
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    let ok_ptr = unsafe { src_ptr.add(src_payload_offset as usize) };
+                    let res = unsafe {
+                        self.call_callable_raw(fn_ptr, &[(ok_ptr, src_ok)], dst_ptr, span)
+                    };
+                    self.exec_drop_register(base, args[1]);
+                    res?;
+                } else {
+                    self.exec_drop_register(base, args[0]);
+                    self.exec_drop_register(base, args[1]);
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), false) };
+                }
+                Ok(())
+            }
+            OptionResultPlan::ResultIsErrAnd {
+                src_err,
+                src_payload_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { ptr::read(src_ptr.cast::<u32>()) };
+                if tag == 1 {
+                    unsafe { clear_slot_bits(base, args[0]) };
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    let err_ptr = unsafe { src_ptr.add(src_payload_offset as usize) };
+                    let res = unsafe {
+                        self.call_callable_raw(fn_ptr, &[(err_ptr, src_err)], dst_ptr, span)
+                    };
+                    self.exec_drop_register(base, args[1]);
+                    res?;
+                } else {
+                    self.exec_drop_register(base, args[0]);
+                    self.exec_drop_register(base, args[1]);
+                    unsafe { ptr::write(dst_ptr.cast::<bool>(), false) };
+                }
                 Ok(())
             }
             OptionResultPlan::ResultMap {
@@ -571,6 +744,53 @@ impl VirtualMachine<'_> {
                         }
                     }
                 }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::ResultMapOr {
+                src_ok,
+                src_payload_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { ptr::read(src_ptr.cast::<u32>()) };
+                if tag == 0 {
+                    unsafe { clear_slot_bits(base, args[0]) };
+                    let fn_ptr = unsafe { base.add(args[2].byte_offset as usize) };
+                    let ok_ptr = unsafe { src_ptr.add(src_payload_offset as usize) };
+                    let res = unsafe {
+                        self.call_callable_raw(fn_ptr, &[(ok_ptr, src_ok)], dst_ptr, span)
+                    };
+                    self.exec_drop_register(base, args[1]);
+                    self.exec_drop_register(base, args[2]);
+                    res?;
+                } else {
+                    self.exec_drop_register(base, args[0]);
+                    self.exec_drop_register(base, args[2]);
+                    unsafe { self.move_reg_into(base, args[1], dst_ptr) };
+                }
+                unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            OptionResultPlan::ResultMapOrElse {
+                src_ok,
+                src_err,
+                src_payload_offset,
+            } => {
+                let src_ptr = unsafe { base.add(args[0].byte_offset as usize) };
+                let tag = unsafe { ptr::read(src_ptr.cast::<u32>()) };
+                unsafe { clear_slot_bits(base, args[0]) };
+                let res = if tag == 0 {
+                    let fn_ptr = unsafe { base.add(args[2].byte_offset as usize) };
+                    let ok_ptr = unsafe { src_ptr.add(src_payload_offset as usize) };
+                    unsafe { self.call_callable_raw(fn_ptr, &[(ok_ptr, src_ok)], dst_ptr, span) }
+                } else {
+                    let fn_ptr = unsafe { base.add(args[1].byte_offset as usize) };
+                    let err_ptr = unsafe { src_ptr.add(src_payload_offset as usize) };
+                    unsafe { self.call_callable_raw(fn_ptr, &[(err_ptr, src_err)], dst_ptr, span) }
+                };
+                self.exec_drop_register(base, args[1]);
+                self.exec_drop_register(base, args[2]);
+                res?;
                 unsafe { self.mark_slot_init(base, dst) };
                 Ok(())
             }

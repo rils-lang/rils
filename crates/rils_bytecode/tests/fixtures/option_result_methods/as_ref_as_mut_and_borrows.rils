@@ -1,0 +1,68 @@
+fn str_len(s: &string) -> usize { s.len() }
+fn is_hello(s: &string) -> bool { *s == "hello!" }
+fn is_err_tag(e: &string) -> bool { *e == "err!" }
+
+fn run() -> bool {
+    // Option::as_ref preserves ownership of non-Copy payload
+    let mut opt = Some("hello".to_string());
+    assert_eq!(opt.as_ref().map(str_len), Some(5usize));
+    assert_eq!(Option::as_ref(&opt).map(str_len), Some(5usize));
+    assert_eq!(opt.as_ref().cloned(), Some("hello".to_string()));
+
+    // Option::as_mut mutates in place; NLL releases borrow before subsequent uses
+    if let Some(s) = opt.as_mut() {
+        s.push_str("!");
+    }
+    assert!(opt.as_ref().is_some_and(is_hello));
+    assert_eq!(opt.unwrap(), "hello!");
+
+    let mut opt_num = Some(10);
+    if let Some(n) = opt_num.as_mut() {
+        *n = *n + 32;
+    }
+    assert_eq!(opt_num.as_ref().copied(), Some(42));
+    assert_eq!(opt_num.as_mut().copied(), Some(42));
+
+    let none_opt: Option<i32> = None;
+    assert!(none_opt.as_ref().is_none());
+    let mut none_mut: Option<i32> = None;
+    assert!(none_mut.as_mut().is_none());
+
+    // Auto-Deref through Box<Option<T>>
+    let boxed = Box::new(Some(77));
+    assert_eq!(boxed.as_ref().copied(), Some(77));
+
+    // Result::as_ref & Result::as_mut on Ok
+    let mut res_ok: Result<string, string> = Ok("hello".to_string());
+    assert_eq!(res_ok.as_ref().map(str_len), Ok(5usize));
+    assert_eq!(Result::as_ref(&res_ok).map(str_len), Ok(5usize));
+    if let Ok(s) = res_ok.as_mut() {
+        s.push_str("!");
+    }
+    assert!(res_ok.as_ref().is_ok_and(is_hello));
+    assert_eq!(res_ok.as_ref().cloned(), Ok("hello!".to_string()));
+    assert_eq!(res_ok.unwrap(), "hello!");
+
+    // Result::as_ref & Result::as_mut on Err
+    let mut res_err: Result<string, string> = Err("err".to_string());
+    if let Err(e) = res_err.as_mut() {
+        e.push_str("!");
+    }
+    assert!(res_err.as_ref().is_err_and(is_err_tag));
+    assert_eq!(res_err.unwrap_err(), "err!");
+
+    // Result<&mut i32, &mut string> copied/cloned
+    let mut res_num: Result<i32, string> = Ok(5);
+    if let Ok(n) = res_num.as_mut() {
+        *n = *n * 3;
+    }
+    assert_eq!(res_num.as_ref().copied(), Ok(15));
+    assert_eq!(res_num.as_mut().copied(), Ok(15));
+
+    // Expected-type back-propagation for None.as_ref()
+    let none_ref: Option<&i32> = None.as_ref();
+    assert!(none_ref.is_none());
+
+    true
+}
+run()

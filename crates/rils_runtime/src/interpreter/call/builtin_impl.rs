@@ -5,14 +5,14 @@ use super::*;
 pub(in crate::interpreter) struct BuiltinImplKey {
     implementation: &'static str,
     target: Type,
-    trait_type: Type,
+    trait_type: Option<Type>,
     method: String,
 }
 
 type SelectedBuiltinImpl = (
     &'static str,
     Option<rils_builtins::ReceiverMode>,
-    Type,
+    Option<Type>,
     Type,
 );
 
@@ -85,9 +85,8 @@ fn selected_impl(
                     && crate::value::native_ops::has_registered_trait_methods(object, bound))
         },
     ) {
-        let trait_type = required
-            .or_else(|| rils_frontend::builtin_impl_trait(implementation, &target))
-            .unwrap_or(Type::Unknown);
+        let trait_type =
+            required.or_else(|| rils_frontend::builtin_impl_trait(implementation, &target));
         return Ok(Some((implementation, mode, trait_type, target)));
     }
     Ok(None)
@@ -127,7 +126,7 @@ impl Interpreter {
         };
         let receiver = prepare_builtin_impl_receiver(object, mode, name, span)?;
         let function =
-            self.builtin_impl_function(implementation, &impl_target, &trait_type, name)?;
+            self.builtin_impl_function(implementation, &impl_target, trait_type.as_ref(), name)?;
         Ok(Some(Value::from_callable(Rc::new(BoundMethod {
             receiver: Rc::new(receiver),
             function,
@@ -140,9 +139,10 @@ impl Interpreter {
         receiver: &Value,
         span: Span,
     ) -> Result<Option<Rc<UserFunction>>, RuntimeError> {
+        let required = (selector.trait_name != Type::Unknown).then_some(&selector.trait_name);
         let Some((implementation, Some(mode), trait_type, impl_target)) = selected_impl(
             receiver,
-            Some(&selector.trait_name),
+            required,
             &selector.method_name,
             &selector.environment,
             span,
@@ -162,7 +162,12 @@ impl Interpreter {
         }
         if let Some(expected) = &selector.target {
             let expected = expand_type_aliases(expected, &selector.environment, span)?;
-            if !matches!(expected, Type::Variable(_) | Type::Unknown)
+            let bare_builtin = matches!(&expected, Type::Named { arguments, .. } if arguments.is_empty())
+                && rils_frontend::standard_library::builtin_owner_name(&expected).is_some()
+                && rils_frontend::standard_library::builtin_owner_name(&expected)
+                    == rils_frontend::standard_library::builtin_owner_name(&impl_target);
+            if !bare_builtin
+                && !matches!(expected, Type::Variable(_) | Type::Unknown)
                 && merge_types(&expected, &impl_target).is_none()
             {
                 return Err(RuntimeError::new(
@@ -174,7 +179,7 @@ impl Interpreter {
         self.builtin_impl_function(
             implementation,
             &impl_target,
-            &trait_type,
+            trait_type.as_ref(),
             &selector.method_name,
         )
         .map(Some)
@@ -184,20 +189,20 @@ impl Interpreter {
         &self,
         implementation: &'static str,
         target: &Type,
-        trait_type: &Type,
+        trait_type: Option<&Type>,
         name: &str,
     ) -> Result<Rc<UserFunction>, RuntimeError> {
         let key = BuiltinImplKey {
             implementation,
             target: target.clone(),
-            trait_type: trait_type.clone(),
+            trait_type: trait_type.cloned(),
             method: name.into(),
         };
         if let Some(function) = self.builtin_impl_functions.borrow().get(&key).cloned() {
             return Ok(function);
         }
         let method =
-            rils_frontend::specialize_builtin_impl(implementation, target, Some(trait_type), name)
+            rils_frontend::specialize_builtin_impl(implementation, target, trait_type, name)
                 .expect("selected declaration method exists");
         let program = crate::ast::Program {
             statements: vec![crate::ast::Stmt::Function {

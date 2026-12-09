@@ -139,6 +139,8 @@ pub struct BuiltinImplDeclaration {
     /// Namespace used when resolving names in the declaration.
     pub module: &'static str,
     pub source: &'static str,
+    /// Method-level doc comments preserved for editor hover and completion.
+    pub method_docs: &'static [(&'static str, &'static str)],
 }
 
 pub use crate::native_definitions::IMPL_DECLARATIONS as BUILTIN_IMPLS;

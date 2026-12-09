@@ -50,6 +50,7 @@ impl Interpreter {
             return self.call_host(&function, arguments, span);
         }
         if let Some(selector) = callee.as_callable::<TraitMethodSelector>()
+            && selector.trait_name != Type::Unknown
             && selector
                 .environment
                 .borrow()
@@ -774,7 +775,7 @@ impl Interpreter {
             let function = self.builtin_impl_function(
                 implementation,
                 &resolved_target,
-                &resolved_trait,
+                Some(&resolved_trait),
                 &selector.method_name,
             )?;
             return self.call_user_function_with_types(function, arguments, span, expected, &[]);

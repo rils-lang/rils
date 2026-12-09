@@ -17,10 +17,20 @@ pub struct BuiltinImpl {
     pub id: &'static str,
     pub module: Vec<String>,
     pub target: Type,
-    pub trait_type: Type,
+    pub trait_type: Option<Type>,
     pub generic_parameters: Vec<GenericParameter>,
     pub associated_types: Vec<AssociatedType>,
     pub methods: Vec<ImplMethod>,
+    pub method_docs: &'static [(&'static str, &'static str)],
+}
+
+impl BuiltinImpl {
+    pub fn method_doc(&self, name: &str) -> &'static str {
+        self.method_docs
+            .iter()
+            .find_map(|(method, docs)| (*method == name).then_some(*docs))
+            .unwrap_or("")
+    }
 }
 
 pub fn builtin_impls() -> &'static [BuiltinImpl] {
@@ -39,6 +49,7 @@ pub fn builtin_impls() -> &'static [BuiltinImpl] {
                     declaration.id,
                     declaration.module,
                     declaration.source,
+                    declaration.method_docs,
                     source,
                 )
             })
@@ -50,6 +61,7 @@ fn parse_impl(
     id: &'static str,
     module: &str,
     source: &str,
+    method_docs: &'static [(&'static str, &'static str)],
     source_id: crate::SourceId,
 ) -> BuiltinImpl {
     let tokens =
@@ -59,7 +71,7 @@ fn parse_impl(
     let mut implementations = program.statements.into_iter().filter_map(|statement| {
         if let Stmt::Impl {
             target,
-            trait_name: Some(name),
+            trait_name,
             trait_arguments,
             generic_parameters,
             associated_types,
@@ -75,13 +87,14 @@ fn parse_impl(
                     .map(str::to_owned)
                     .collect(),
                 target,
-                trait_type: Type::Named {
+                trait_type: trait_name.map(|name| Type::Named {
                     name,
                     arguments: trait_arguments,
-                },
+                }),
                 generic_parameters,
                 associated_types,
                 methods,
+                method_docs,
             })
         } else {
             None
@@ -89,7 +102,7 @@ fn parse_impl(
     });
     let mut result = implementations
         .next()
-        .expect("declaration must contain a trait implementation");
+        .expect("declaration must contain an implementation");
     assert!(
         implementations.next().is_none(),
         "declaration must contain one implementation"
@@ -116,15 +129,21 @@ fn bindings(
     required: Option<&Type>,
 ) -> Option<HashMap<String, Type>> {
     let resolver = crate::semantic::DeclarationTypeResolver::default();
-    let mut bindings = HashMap::new();
     let declared_target = resolver.resolve(&implementation.target, &implementation.module);
     let target = resolver.resolve_canonical(target);
-    crate::types::infer_generic_arguments(&declared_target, &target, &mut bindings).ok()?;
-    if let Some(required) = required {
-        let declared = resolver.resolve(&implementation.trait_type, &implementation.module);
-        let required = resolver.resolve_canonical(required);
-        crate::types::infer_generic_arguments(&declared, &required, &mut bindings).ok()?;
+    let mut matcher = crate::semantic::ImplMatcher::new(&implementation.generic_parameters);
+    if !matcher.matches(&declared_target, &target) {
+        return None;
     }
+    if let Some(required) = required {
+        let impl_trait = implementation.trait_type.as_ref()?;
+        let declared = resolver.resolve(impl_trait, &implementation.module);
+        let required = resolver.resolve_canonical(required);
+        if !matcher.matches(&declared, &required) {
+            return None;
+        }
+    }
+    let mut bindings = matcher.bindings;
     bindings.insert("Self".into(), target);
     Some(bindings)
 }
@@ -133,11 +152,8 @@ pub fn builtin_impl_trait(id: &str, target: &Type) -> Option<Type> {
     let implementation = builtin_impls()
         .iter()
         .find(|implementation| implementation.id == id)?;
-    Some(
-        implementation
-            .trait_type
-            .substitute(&bindings(implementation, target, None)?),
-    )
+    let trait_type = implementation.trait_type.as_ref()?;
+    Some(trait_type.substitute(&bindings(implementation, target, None)?))
 }
 
 /// Match declaration patterns using a caller's trait evidence, preserving reference Self.
@@ -162,13 +178,17 @@ pub fn builtin_impl_method_with(
         let Some(bindings) = bindings(implementation, target, required.as_ref()) else {
             continue;
         };
-        let provided = resolver
-            .resolve(&implementation.trait_type, &implementation.module)
-            .substitute(&bindings);
-        if required
-            .as_ref()
-            .is_some_and(|required| required != &provided)
-        {
+        if let Some(impl_trait) = &implementation.trait_type {
+            let provided = resolver
+                .resolve(impl_trait, &implementation.module)
+                .substitute(&bindings);
+            if required
+                .as_ref()
+                .is_some_and(|required| required != &provided)
+            {
+                continue;
+            }
+        } else if required.is_some() {
             continue;
         }
         if !implementation.generic_parameters.iter().all(|parameter| {
@@ -232,17 +252,22 @@ fn specialize_method(
         .find(|method| method.name == name)?
         .clone();
     let trait_name = match &implementation.trait_type {
-        Type::Named { name, .. } => name.as_str(),
-        _ => return None,
+        Some(Type::Named { name, .. }) => name.as_str(),
+        Some(_) => return None,
+        None => "",
     };
     let resolve = |ty| {
-        crate::trait_defaults::resolve_associated_type(
-            ty,
-            target,
-            trait_name,
-            &implementation.associated_types,
-        )
-        .substitute(bindings)
+        if trait_name.is_empty() {
+            crate::semantic::resolve_impl_self(&ty, target).substitute(bindings)
+        } else {
+            crate::trait_defaults::resolve_associated_type(
+                ty,
+                target,
+                trait_name,
+                &implementation.associated_types,
+            )
+            .substitute(bindings)
+        }
     };
     for parameter in &mut method.parameters {
         parameter.type_annotation = parameter.type_annotation.take().map(resolve);

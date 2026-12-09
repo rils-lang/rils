@@ -19,6 +19,7 @@ pub fn append_bytecode_builtin_impls(program: &mut Program, owner_source: crate:
             declaration.id,
             declaration.module,
             declaration.source,
+            declaration.method_docs,
             source,
         );
         let bindings = HashMap::from([(String::from("Self"), implementation.target.clone())]);

@@ -4,12 +4,28 @@ use syn::{FnArg, ImplItemFn, ItemEnum, ReturnType, Type};
 
 use super::super::{Definition, Tokens};
 
+pub(super) fn is_str_ref(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Reference(reference)
+            if reference.mutability.is_none()
+                && matches!(
+                    reference.elem.as_ref(),
+                    Type::Path(path) if path.qself.is_none() && path.path.is_ident("str")
+                )
+    )
+}
+
 fn owned_type(ty: &Type) -> bool {
     match ty {
         Type::Path(path) => path.qself.is_none(),
         Type::Tuple(tuple) => tuple.elems.iter().all(owned_type),
         _ => false,
     }
+}
+
+fn owned_or_str_arg(ty: &Type) -> bool {
+    owned_type(ty) || is_str_ref(ty)
 }
 
 pub(super) fn supports(item: &ItemEnum, method: &ImplItemFn) -> bool {
@@ -39,7 +55,7 @@ pub(super) fn supports(item: &ItemEnum, method: &ImplItemFn) -> bool {
         .inputs
         .iter()
         .skip(1)
-        .all(|input| matches!(input, FnArg::Typed(input) if owned_type(&input.ty)))
+        .all(|input| matches!(input, FnArg::Typed(input) if owned_or_str_arg(&input.ty)))
 }
 
 pub(super) fn call(definition: &Definition, method: &ImplItemFn) -> syn::Result<Tokens> {
@@ -66,6 +82,14 @@ pub(super) fn call(definition: &Definition, method: &ImplItemFn) -> syn::Result<
         let FnArg::Typed(input) = input else {
             unreachable!()
         };
+        let argument = format_ident!("argument_{}", index + 1);
+        if is_str_ref(&input.ty) {
+            imports.push(
+                quote!(let #argument = call.decode_str(arguments.next().expect("arity checked"))?;),
+            );
+            inputs.push(quote!(#argument.as_str()));
+            continue;
+        }
         let alias = super::types::alias_use(
             definition,
             Some(method),
@@ -73,10 +97,11 @@ pub(super) fn call(definition: &Definition, method: &ImplItemFn) -> syn::Result<
             &input.ty,
         );
         let plan = format_ident!("argument_plan_{index}");
-        let argument = format_ident!("argument_{}", index + 1);
         plans.push(quote!(let #plan = call.plan::<#alias>(call.argument_type(#index))?;));
-        imports.push(quote!(let #argument = call.decode_with(arguments.next().expect("arity checked"), &#plan)?;));
-        inputs.push(argument);
+        imports.push(
+            quote!(let #argument = call.decode_with(arguments.next().expect("arity checked"), &#plan)?;),
+        );
+        inputs.push(quote!(#argument));
     }
     let fallible = super::fallible::method(method).is_some();
     let name = if fallible {

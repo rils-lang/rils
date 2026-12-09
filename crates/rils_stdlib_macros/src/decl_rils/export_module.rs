@@ -210,7 +210,10 @@ fn selected_module(module: &ItemMod, item: &Item, name: &syn::Ident, namespace: 
         .1
         .iter()
         .filter(|candidate| match candidate {
-            Item::Impl(implementation) => target_name(implementation) == Some(name),
+            Item::Impl(implementation) => {
+                !has_attr(&implementation.attrs, "rils_source_impl")
+                    && target_name(implementation) == Some(name)
+            }
             _ => std::ptr::eq(*candidate, item),
         })
         .cloned()

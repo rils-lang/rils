@@ -26,7 +26,7 @@ fn test_option() -> bool {
         .and_then(add_ten_if_pos)
         .filter(is_fourteen)
         .or_else(fallback_zero);
-    assert!(chained.expect("must be 14".to_string()) == 14);
+    assert!(chained.expect("must be 14") == 14);
 
     fn gt_ten(x: &i32) -> bool { *x > 10 }
     let filtered_out = Some(4).filter(gt_ten);
@@ -49,7 +49,7 @@ fn test_result() -> bool {
     let ok_val: Result<i32, string> = Ok(21);
     assert!(ok_val.is_ok() && !ok_val.is_err());
     let doubled = ok_val.map(double).and_then(add_one_ok);
-    assert!(doubled.expect("ok".to_string()) == 43);
+    assert!(doubled.expect("ok") == 43);
 
     fn exclaim(e: string) -> string { e + "!" }
     let err_val: Result<i32, string> = Err("bad".to_string());
@@ -69,7 +69,7 @@ fn test_result() -> bool {
     let fallback: Result<i32, string> = Err("no".to_string());
     assert!(fallback.unwrap_or(77) == 77);
     let err_exp: Result<i32, string> = Err("boom".to_string());
-    assert!(err_exp.expect_err("expected err".to_string()) == "boom");
+    assert!(err_exp.expect_err("expected err") == "boom");
     true
 }
 

@@ -65,6 +65,7 @@ pub(crate) struct Definition {
     pub(crate) id: String,
     pub(crate) module: String,
     pub(crate) source: String,
+    pub(crate) method_docs: Vec<(String, String)>,
 }
 
 impl Definition {
@@ -79,11 +80,15 @@ impl Definition {
             .attrs
             .iter()
             .any(|attribute| attribute.path().is_ident("rils_source_impl"));
-        let Some((None, _, _)) = &item.trait_ else {
-            return Err(Error::new_spanned(
-                item,
-                "source implementation requires a positive trait impl",
-            ));
+        let inherent = match &item.trait_ {
+            Some((None, _, _)) => false,
+            None if explicit_source_marker => true,
+            _ => {
+                return Err(Error::new_spanned(
+                    item,
+                    "source implementation requires a positive trait impl or #[rils_source_impl] inherent impl",
+                ));
+            }
         };
         if item.unsafety.is_some() || item.defaultness.is_some() {
             return Err(Error::new_spanned(
@@ -167,7 +172,8 @@ impl Definition {
         for member in &item.items {
             match member {
                 ImplItem::Type(associated)
-                    if associated.generics.params.is_empty()
+                    if !inherent
+                        && associated.generics.params.is_empty()
                         && associated.generics.where_clause.is_none() => {}
                 ImplItem::Fn(method)
                     if method.sig.constness.is_none()
@@ -179,7 +185,11 @@ impl Definition {
                 _ => {
                     return Err(Error::new_spanned(
                         member,
-                        "source implementation supports associated types and ordinary methods",
+                        if inherent {
+                            "inherent source implementation supports ordinary methods only"
+                        } else {
+                            "source implementation supports associated types and ordinary methods"
+                        },
                     ));
                 }
             }
@@ -249,10 +259,15 @@ impl Definition {
         }
         let mut item = item.clone();
         item.attrs.clear();
+        let mut method_docs = Vec::new();
         for member in &mut item.items {
             match member {
                 ImplItem::Type(item) => item.attrs.clear(),
                 ImplItem::Fn(item) => {
+                    let docs = super::documentation(&item.attrs);
+                    if !docs.is_empty() {
+                        method_docs.push((item.sig.ident.to_string(), docs));
+                    }
                     item.attrs.clear();
                     item.sig.inputs.pop_punct();
                 }
@@ -291,14 +306,22 @@ impl Definition {
             id,
             module,
             source,
+            method_docs,
         })
     }
 
     pub(crate) fn metadata(&self) -> TokenStream {
         let Self {
-            id, module, source, ..
+            id,
+            module,
+            source,
+            method_docs,
+            ..
         } = self;
-        quote!(crate::BuiltinImplDeclaration { id: #id, module: #module, source: #source })
+        let doc_entries = method_docs
+            .iter()
+            .map(|(name, docs)| quote!((#name, #docs)));
+        quote!(crate::BuiltinImplDeclaration { id: #id, module: #module, source: #source, method_docs: &[#(#doc_entries),*] })
     }
 
     pub(crate) fn rust_check(&self) -> syn::Result<TokenStream> {

@@ -1266,3 +1266,82 @@ fn native_callback_contracts_follow_declarations() {
         }
     }
 }
+
+#[test]
+fn option_and_result_helper_methods_and_str_expect_are_exported() {
+    use rils_builtins::CallableTraitKind::Once;
+
+    for (owner, method) in [
+        ("Option", "expect"),
+        ("Result", "expect"),
+        ("Result", "expect_err"),
+    ] {
+        let member = builtin_member(owner, method).unwrap();
+        let sig = member.signature.as_ref().unwrap();
+        assert_eq!(
+            sig.parameters,
+            &[TypePattern::Reference {
+                mutable: false,
+                inner: &TypePattern::Str,
+            }],
+            "{owner}::{method} should accept `&str`"
+        );
+        assert!(member.native_bridge);
+        assert!(member.native_symbol.is_some());
+    }
+
+    for (owner, method, caps) in [
+        ("Option", "unwrap_or_else", &[(0, Once)][..]),
+        ("Option", "map_or", &[(1, Once)][..]),
+        ("Option", "map_or_else", &[(0, Once), (1, Once)][..]),
+        ("Option", "ok_or", &[][..]),
+        ("Option", "ok_or_else", &[(0, Once)][..]),
+        ("Option", "zip", &[][..]),
+        ("Option", "is_some_and", &[(0, Once)][..]),
+        ("Result", "unwrap_or_else", &[(0, Once)][..]),
+        ("Result", "map_or", &[(1, Once)][..]),
+        ("Result", "map_or_else", &[(0, Once), (1, Once)][..]),
+        ("Result", "is_ok_and", &[(0, Once)][..]),
+        ("Result", "is_err_and", &[(0, Once)][..]),
+    ] {
+        let member = builtin_member(owner, method).unwrap();
+        assert!(member.native_bridge, "{owner}::{method}");
+        let symbol = member.native_symbol.expect("native symbol");
+        let (signature, receiver) = rils_builtins::native_signature(symbol).unwrap();
+        assert_eq!(receiver, 1, "{owner}::{method}");
+        assert_eq!(signature.parameter_capabilities, caps, "{owner}::{method}");
+    }
+
+    for (module, method) in [
+        ("core::option", "as_ref"),
+        ("core::option", "as_mut"),
+        ("core::option", "unwrap_or_default"),
+        ("core::option", "copied"),
+        ("core::option", "cloned"),
+        ("core::option", "flatten"),
+        ("core::option", "transpose"),
+        ("core::result", "as_ref"),
+        ("core::result", "as_mut"),
+        ("core::result", "unwrap_or_default"),
+        ("core::result", "copied"),
+        ("core::result", "cloned"),
+        ("core::result", "flatten"),
+        ("core::result", "transpose"),
+    ] {
+        let found = rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .filter(|decl| {
+                decl.module == module && decl.method_docs.iter().any(|(m, _)| *m == method)
+            })
+            .count();
+        let expected_min = if matches!(method, "copied" | "cloned") {
+            2
+        } else {
+            1
+        };
+        assert!(
+            found >= expected_min,
+            "expected at least {expected_min} inherent source impls for `{module}::{method}`, found {found}"
+        );
+    }
+}

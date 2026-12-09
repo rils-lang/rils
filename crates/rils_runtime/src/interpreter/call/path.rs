@@ -311,14 +311,36 @@ fn builtin_impl_selector(
     if resolver.has_inherent_method(target, member) {
         return None;
     }
-    let (_, receiver, required) = resolver.builtin_impl_method_with_trait(target, None, member)?;
-    receiver?;
-    Some(Value::from_callable(Rc::new(TraitMethodSelector {
-        target: Some(target.clone()),
-        trait_name: required,
-        method_name: member.into(),
-        environment: environment.clone(),
-    })))
+    if let Some((_, Some(_), required)) =
+        resolver.builtin_impl_method_with_trait(target, None, member)
+    {
+        return Some(Value::from_callable(Rc::new(TraitMethodSelector {
+            target: Some(target.clone()),
+            trait_name: required.unwrap_or(Type::Unknown),
+            method_name: member.into(),
+            environment: environment.clone(),
+        })));
+    }
+    if let Some(owner_head) = rils_frontend::standard_library::builtin_owner_name(target)
+        && rils_frontend::builtin_impls().iter().any(|implementation| {
+            implementation.trait_type.is_none()
+                && implementation
+                    .methods
+                    .iter()
+                    .any(|method| method.name == member)
+                && rils_frontend::standard_library::builtin_owner_name(
+                    &resolver.resolve(&implementation.target, &implementation.module),
+                ) == Some(owner_head)
+        })
+    {
+        return Some(Value::from_callable(Rc::new(TraitMethodSelector {
+            target: Some(target.clone()),
+            trait_name: Type::Unknown,
+            method_name: member.into(),
+            environment: environment.clone(),
+        })));
+    }
+    None
 }
 
 fn parameterized_builtin_receiverless_trait_selector(

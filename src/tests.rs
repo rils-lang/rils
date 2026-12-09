@@ -548,7 +548,7 @@ fn result_supports_error_side_extraction() {
                 let first: Result<i32, string> = Err("missing".to_string());
                 assert!(first.unwrap_err() == "missing");
                 let second: Result<i32, string> = Err("invalid".to_string());
-                second.expect_err("expected failure".to_string())
+                second.expect_err("expected failure")
             "#
         )
         .unwrap(),

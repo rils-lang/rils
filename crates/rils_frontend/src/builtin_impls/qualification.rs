@@ -4,8 +4,8 @@ use super::*;
 pub(super) fn qualify(implementation: &mut BuiltinImpl) {
     let module = implementation.module.join("::");
     let transform = |ty: &Type| qualify_type(ty, &module);
-    implementation.target = transform(&implementation.target);
-    implementation.trait_type = transform(&implementation.trait_type);
+    implementation.target = qualify_type(&implementation.target, &module);
+    implementation.trait_type = implementation.trait_type.as_ref().map(transform);
     for parameter in &mut implementation.generic_parameters {
         parameter.bounds = parameter.bounds.iter().map(transform).collect();
         parameter.default = parameter.default.as_ref().map(transform);

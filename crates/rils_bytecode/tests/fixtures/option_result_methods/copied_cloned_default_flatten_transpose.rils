@@ -1,0 +1,102 @@
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+struct Settings {
+    retries: i32,
+    name: string,
+}
+
+fn run() -> bool {
+    // Option::unwrap_or_default
+    let none_i: Option<i32> = None;
+    assert_eq!(none_i.unwrap_or_default(), 0);
+    assert_eq!(Some(7).unwrap_or_default(), 7);
+    let none_s: Option<string> = None;
+    assert_eq!(none_s.unwrap_or_default(), "");
+    let none_cfg: Option<Settings> = None;
+    assert_eq!(none_cfg.unwrap_or_default(), Settings { retries: 0, name: "".to_string() });
+    let some_cfg = Some(Settings { retries: 3, name: "prod".to_string() });
+    assert_eq!(Option::unwrap_or_default(some_cfg).retries, 3);
+
+    // Result::unwrap_or_default
+    let ok_s: Result<string, string> = Ok("ok".to_string());
+    assert_eq!(ok_s.unwrap_or_default(), "ok");
+    let err_s: Result<string, string> = Err("discarded".to_string());
+    assert_eq!(err_s.unwrap_or_default(), "");
+    let err_cfg: Result<Settings, string> = Err("bad".to_string());
+    assert_eq!(Result::unwrap_or_default(err_cfg), Settings { retries: 0, name: "".to_string() });
+
+    // copied & cloned on Option<&T>, Option<&mut T>, Result<&T, E>, Result<&mut T, E>
+    let mut num = 19;
+    let opt_shared: Option<&i32> = Some(&num);
+    assert_eq!(opt_shared.copied(), Some(19));
+    assert_eq!(Option::copied(opt_shared), Some(19));
+    let opt_none_ref: Option<&i32> = None;
+    assert!(opt_none_ref.copied().is_none());
+    {
+        let opt_mut: Option<&mut i32> = Some(&mut num);
+        assert_eq!(opt_mut.copied(), Some(19));
+    }
+
+    let mut cfg = Settings { retries: 5, name: "dev".to_string() };
+    assert_eq!(Some(&cfg).cloned(), Some(Settings { retries: 5, name: "dev".to_string() }));
+    assert_eq!(Option::cloned(Some(&cfg)), Some(Settings { retries: 5, name: "dev".to_string() }));
+    {
+        let opt_mut_cfg: Option<&mut Settings> = Some(&mut cfg);
+        assert_eq!(opt_mut_cfg.cloned(), Some(Settings { retries: 5, name: "dev".to_string() }));
+    }
+
+    let r_ok_ref: Result<&i32, string> = Ok(&num);
+    assert_eq!(r_ok_ref.copied(), Ok(19));
+    let r_err_ref: Result<&i32, string> = Err("kept".to_string());
+    assert_eq!(r_err_ref.copied(), Err("kept".to_string()));
+    {
+        let r_ok_mut: Result<&mut i32, string> = Ok(&mut num);
+        assert_eq!(r_ok_mut.copied(), Ok(19));
+    }
+    let r_ok_cfg: Result<&Settings, string> = Ok(&cfg);
+    assert_eq!(r_ok_cfg.cloned(), Ok(Settings { retries: 5, name: "dev".to_string() }));
+    let r_err_cfg: Result<&Settings, string> = Err("err_kept".to_string());
+    assert_eq!(r_err_cfg.cloned(), Err("err_kept".to_string()));
+    {
+        let r_mut_cfg: Result<&mut Settings, string> = Ok(&mut cfg);
+        assert_eq!(r_mut_cfg.cloned(), Ok(Settings { retries: 5, name: "dev".to_string() }));
+    }
+
+    // Option::flatten
+    let oo_some: Option<Option<string>> = Some(Some("deep".to_string()));
+    assert_eq!(oo_some.flatten(), Some("deep".to_string()));
+    let oo_inner_none: Option<Option<string>> = Some(None);
+    assert!(oo_inner_none.flatten().is_none());
+    let oo_outer_none: Option<Option<string>> = None;
+    assert!(Option::flatten(oo_outer_none).is_none());
+    let flat_from_none: Option<i32> = None.flatten();
+    assert!(flat_from_none.is_none());
+
+    // Result::flatten
+    let rr_ok_ok: Result<Result<string, string>, string> = Ok(Ok("inner".to_string()));
+    assert_eq!(rr_ok_ok.flatten(), Ok("inner".to_string()));
+    let rr_ok_err: Result<Result<string, string>, string> = Ok(Err("inner_err".to_string()));
+    assert_eq!(rr_ok_err.flatten(), Err("inner_err".to_string()));
+    let rr_err: Result<Result<string, string>, string> = Err("outer_err".to_string());
+    assert_eq!(Result::flatten(rr_err), Err("outer_err".to_string()));
+
+    // Option::transpose
+    let or_some_ok: Option<Result<string, string>> = Some(Ok("val".to_string()));
+    assert!(or_some_ok.transpose() == Ok(Some("val".to_string())));
+    let or_some_err: Option<Result<string, string>> = Some(Err("boom".to_string()));
+    assert!(or_some_err.transpose() == Err("boom".to_string()));
+    let or_none: Option<Result<string, string>> = None;
+    assert!(Option::transpose(or_none) == Ok(None));
+    let trans_none: Result<Option<i32>, string> = None.transpose();
+    assert!(trans_none == Ok(None));
+
+    // Result::transpose
+    let ro_ok_some: Result<Option<string>, string> = Ok(Some("val".to_string()));
+    assert!(ro_ok_some.transpose() == Some(Ok("val".to_string())));
+    let ro_ok_none: Result<Option<string>, string> = Ok(None);
+    assert!(ro_ok_none.transpose().is_none());
+    let ro_err: Result<Option<string>, string> = Err("boom".to_string());
+    assert!(Result::transpose(ro_err) == Some(Err("boom".to_string())));
+
+    true
+}
+run()

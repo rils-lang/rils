@@ -169,6 +169,9 @@ impl<'a> FunctionLowerer<'a> {
         implementations: &mut Vec<HirTraitImplementation>,
     ) -> Result<(), CompileError> {
         for declaration in rils_frontend::builtin_impls() {
+            let Some(impl_trait) = &declaration.trait_type else {
+                continue;
+            };
             let mut bindings = HashMap::new();
             let declared_target = self
                 .declaration_types
@@ -180,7 +183,7 @@ impl<'a> FunctionLowerer<'a> {
             }
             let required = self
                 .declaration_types
-                .resolve(&declaration.trait_type, &declaration.module)
+                .resolve(impl_trait, &declaration.module)
                 .substitute(&bindings);
             if !required.is_concrete_type() {
                 continue;
