@@ -74,13 +74,46 @@ fn arrays_move_to_vec_without_cloning_and_copy_storage_is_independent() {
         vec![DynamicValue::from_rust(leaf.clone(), text).unwrap()],
         leaf,
     );
-    let symbol = rils_builtins::builtin_member("Vec", "from")
+    let vec_ty = Type::Named {
+        name: "Vec".into(),
+        arguments: vec![Type::String],
+    };
+    let vector = rils_execution::runtime_builtins::call_native_constructor_symbol(
+        rils_builtins::builtin_member("Vec", "new")
+            .unwrap()
+            .native_symbol
+            .unwrap(),
+        Vec::new(),
+        &NativeOwnedContext::default(),
+        Some(&vec_ty),
+    )
+    .unwrap()
+    .unwrap();
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(
+        rils_execution::environment::StorageSlot::uninitialized(true),
+    ));
+    slot.borrow_mut().initialize(vector);
+    let receiver = Value::from_reference(std::rc::Rc::new(
+        rils_execution::value::ReferenceValue::new_storage(slot.clone(), true),
+    ));
+    let IntoIteratorResult::Ready(mut array_iter) = into_iterator(value).unwrap() else {
+        panic!("array iterator")
+    };
+    let push = rils_builtins::builtin_member("Vec", "push")
         .unwrap()
         .native_symbol
         .unwrap();
-    let vector = call_native_owned_symbol(symbol, vec![value], &NativeOwnedContext::default())
+    while let Some(item) = next_builtin(&mut array_iter).unwrap().unwrap() {
+        call_native_owned_symbol(
+            push,
+            vec![receiver.clone(), item],
+            &NativeOwnedContext::default(),
+        )
         .unwrap()
         .unwrap();
+    }
+    drop(receiver);
+    let vector = slot.borrow_mut().take().unwrap();
     let IntoIteratorResult::Ready(mut iterator) = into_iterator(vector).unwrap() else {
         panic!("vec iterator")
     };

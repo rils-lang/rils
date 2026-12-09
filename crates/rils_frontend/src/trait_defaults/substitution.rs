@@ -79,8 +79,15 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
             *target = target.substitute(bindings);
             expression(operand, bindings);
         }
-        Expr::Member { object, .. }
-        | Expr::Try {
+        Expr::Member {
+            object, arguments, ..
+        } => {
+            expression(object, bindings);
+            for ty in arguments {
+                *ty = ty.substitute(bindings);
+            }
+        }
+        Expr::Try {
             operand: object, ..
         }
         | Expr::Borrow { target: object, .. }

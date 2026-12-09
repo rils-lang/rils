@@ -242,17 +242,23 @@ fn semantic_signature_at_call(
         rils_frontend::ResolvedCall::BuiltinImpl {
             implementation,
             method,
+            receiver,
             target,
-            ..
+            trait_type,
         } => {
-            let specialized =
-                rils_frontend::specialize_builtin_impl(implementation, target, method)?;
+            let specialized = rils_frontend::specialize_builtin_impl(
+                implementation,
+                target,
+                Some(trait_type),
+                method,
+            )?;
             let mut parameters = specialized
                 .parameters
                 .into_iter()
                 .map(|parameter| parameter.type_annotation)
                 .collect::<Option<Vec<_>>>()?;
-            if member_call_receiver(analysis, source, text, open).is_some()
+            if receiver.is_some()
+                && member_call_receiver(analysis, source, text, open).is_some()
                 && !parameters.is_empty()
             {
                 parameters.remove(0);
@@ -262,10 +268,19 @@ fn semantic_signature_at_call(
                 FunctionSignature::fixed(parameters, specialized.return_type.unwrap_or(Type::Unit)),
             ))
         }
-        rils_frontend::ResolvedCall::TraitDefault { method, .. } => {
+        rils_frontend::ResolvedCall::TraitDefault {
+            trait_name, method, ..
+        } => {
             let (_, receiver_type) = member_call_receiver(analysis, source, text, open)?;
             let member_type =
-                rils_frontend::standard_library::builtin_member_type(receiver_type, method)?;
+                rils_frontend::standard_library::builtin_member_type(receiver_type, method)
+                    .or_else(|| {
+                        rils_frontend::standard_library::builtin_trait_member_type(
+                            trait_name,
+                            receiver_type,
+                            method,
+                        )
+                    })?;
             function_signature((*method).into(), member_type)
         }
         rils_frontend::ResolvedCall::NumericIntrinsic { symbol, .. } => {

@@ -790,7 +790,9 @@ impl Analyzer {
                     container: None,
                 });
             }
-            Expr::Member { object, name, span } => {
+            Expr::Member {
+                object, name, span, ..
+            } => {
                 self.expression(object);
                 if let Some(receiver) = self.expression_ids.get(object) {
                     self.member_receivers
@@ -864,7 +866,10 @@ impl Analyzer {
             Expr::Call {
                 callee, arguments, ..
             } => {
-                if let Expr::Member { object, name, span } = callee.as_ref() {
+                if let Expr::Member {
+                    object, name, span, ..
+                } = callee.as_ref()
+                {
                     self.expression(object);
                     if let Some(receiver) = self.expression_ids.get(object) {
                         self.member_receivers

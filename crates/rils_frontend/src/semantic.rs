@@ -238,8 +238,9 @@ pub enum ResolvedCall {
     BuiltinImpl {
         implementation: String,
         method: String,
-        receiver: rils_builtins::ReceiverMode,
+        receiver: Option<rils_builtins::ReceiverMode>,
         target: Type,
+        trait_type: Type,
     },
     TraitDefault {
         trait_name: &'static str,
@@ -374,6 +375,15 @@ impl TypeckResults {
             .filter_map(|(id, ty)| Some((*id, self.expression_span(*id)?, ty)))
             .filter(|(_, span, _)| span.source == source && span.end == end)
             .max_by_key(|(id, span, ty)| (span.start, **ty != Type::Unknown, *id))
+            .map(|(id, _, ty)| (id, ty))
+    }
+
+    pub fn expression_type_for_span(&self, target: Span) -> Option<(ExprId, &Type)> {
+        self.expression_types
+            .iter()
+            .filter_map(|(id, ty)| Some((*id, self.expression_span(*id)?, ty)))
+            .filter(|(_, span, _)| *span == target)
+            .max_by_key(|(id, _, ty)| (**ty != Type::Unknown, *id))
             .map(|(id, _, ty)| (id, ty))
     }
 

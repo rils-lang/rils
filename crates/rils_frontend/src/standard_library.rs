@@ -10,6 +10,7 @@ pub use requirements::builtin_method_requirements;
 pub(crate) use requirements::method_contract;
 mod defaults;
 mod traits;
+pub(crate) use declarations::associated_types as builtin_associated_types;
 pub use declarations::{
     BuiltinEnumDeclaration, BuiltinStructDeclaration, builtin_enum_declarations,
     builtin_runtime_enum_declarations, builtin_runtime_struct_declarations,
@@ -128,6 +129,18 @@ fn erase_type_variables(ty: Type) -> Type {
         Type::Named { name, arguments } => Type::Named {
             name,
             arguments: arguments.into_iter().map(erase_type_variables).collect(),
+        },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name,
+            arguments: arguments.into_iter().map(erase_type_variables).collect(),
+            bindings: bindings
+                .into_iter()
+                .map(|(item, ty)| (item, erase_type_variables(ty)))
+                .collect(),
         },
         Type::Associated { .. } => Type::Unknown,
         concrete => concrete,
@@ -438,9 +451,7 @@ pub fn builtin_trait_name(name: &str) -> Option<&'static str> {
     (declaration.kind == rils_builtins::BuiltinKind::Trait).then_some(declaration.path)
 }
 
-pub(crate) fn builtin_named_declaration(
-    name: &str,
-) -> Option<&'static rils_builtins::BuiltinDeclaration> {
+pub fn builtin_named_declaration(name: &str) -> Option<&'static rils_builtins::BuiltinDeclaration> {
     rils_builtins::builtin(name)
         .or_else(|| {
             let (module, exported_name) = name.rsplit_once("::")?;
@@ -563,14 +574,30 @@ pub fn resolve_member_pattern(
             .get(name)
             .cloned()
             .unwrap_or_else(|| Type::Variable(name.into())),
-        TypePattern::BoundGeneric { name, bounds } => Type::BoundVariable {
-            name: name.into(),
-            bounds: bounds
-                .iter()
-                .copied()
-                .map(|bound| resolve_member_pattern(bound, self_type, generics))
-                .collect(),
-        },
+        TypePattern::BoundGeneric { name, bounds } => {
+            if let Some(replacement) = generics.get(name) {
+                match replacement {
+                    Type::Variable(renamed) => Type::BoundVariable {
+                        name: renamed.clone(),
+                        bounds: bounds
+                            .iter()
+                            .copied()
+                            .map(|bound| resolve_member_pattern(bound, self_type, generics))
+                            .collect(),
+                    },
+                    other => other.clone(),
+                }
+            } else {
+                Type::BoundVariable {
+                    name: name.into(),
+                    bounds: bounds
+                        .iter()
+                        .copied()
+                        .map(|bound| resolve_member_pattern(bound, self_type, generics))
+                        .collect(),
+                }
+            }
+        }
         TypePattern::Array { element, length } => Type::Array {
             element: Box::new(resolve_member_pattern(*element, self_type, generics)),
             length,
@@ -669,6 +696,27 @@ pub fn resolve_member_pattern(
                 .map(|argument| resolve_member_pattern(argument, self_type, generics))
                 .collect(),
         },
+        TypePattern::ConstrainedTrait {
+            path,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: path.into(),
+            arguments: arguments
+                .iter()
+                .copied()
+                .map(|argument| resolve_member_pattern(argument, self_type, generics))
+                .collect(),
+            bindings: bindings
+                .iter()
+                .map(|(item, pattern)| {
+                    (
+                        (*item).into(),
+                        resolve_member_pattern(*pattern, self_type, generics),
+                    )
+                })
+                .collect(),
+        },
         TypePattern::Str => Type::Str,
         TypePattern::KeyRef(name) => match generics.get(name) {
             Some(Type::String) => Type::str_ref(),
@@ -716,6 +764,22 @@ pub fn resolve_type_pattern(pattern: rils_builtins::TypePattern) -> Type {
                 .iter()
                 .copied()
                 .map(resolve_type_pattern)
+                .collect(),
+        },
+        TypePattern::ConstrainedTrait {
+            path,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: path.into(),
+            arguments: arguments
+                .iter()
+                .copied()
+                .map(resolve_type_pattern)
+                .collect(),
+            bindings: bindings
+                .iter()
+                .map(|(item, pattern)| ((*item).into(), resolve_type_pattern(*pattern)))
                 .collect(),
         },
         TypePattern::BoundGeneric { name, bounds } => Type::BoundVariable {

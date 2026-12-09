@@ -44,6 +44,7 @@ impl CallableDefinitions {
         &self,
         callee: &Expr,
         arguments: &[Expr],
+        call_result: Option<&Type>,
         expression_ids: &ExpressionIdentityMap,
         results: &TypeckResults,
     ) -> Option<DefId> {
@@ -60,9 +61,12 @@ impl CallableDefinitions {
                     .cloned()
             })
             .collect::<Option<Vec<_>>>()?;
-        let candidates = self
-            .declarations
-            .member_call_candidates(receiver, name, &arguments);
+        let candidates = self.declarations.member_call_candidates_with_result(
+            receiver,
+            name,
+            &arguments,
+            call_result,
+        );
         let [(required, _)] = candidates.as_slice() else {
             return None;
         };

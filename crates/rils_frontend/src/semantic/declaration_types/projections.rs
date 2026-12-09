@@ -98,6 +98,14 @@ impl DeclarationTypeResolver {
             Type::Named { arguments, .. } | Type::Tuple(arguments) => {
                 arguments.iter().find_map(|ty| self.projection_error(ty))
             }
+            Type::ConstrainedTrait {
+                arguments,
+                bindings,
+                ..
+            } => arguments
+                .iter()
+                .chain(bindings.iter().map(|(_, ty)| ty))
+                .find_map(|ty| self.projection_error(ty)),
             Type::Associated {
                 base,
                 trait_arguments,
@@ -169,7 +177,7 @@ impl DeclarationTypeResolver {
             // Invalid bounds may be recursive aliases. Do not expand those again
             // through a fresh obligation query while normalizing a projection.
             if bounds.iter().any(|bound| {
-                let Type::Named { name, .. } = bound else {
+                let (Type::Named { name, .. } | Type::ConstrainedTrait { name, .. }) = bound else {
                     return true;
                 };
                 let canonical = self
@@ -179,6 +187,71 @@ impl DeclarationTypeResolver {
                     && super::traits::builtin_trait_contract(&canonical).is_none()
             }) {
                 return None;
+            }
+            if arguments.is_empty() {
+                let mut bound_matches = Vec::new();
+                for bound in bounds {
+                    let Type::ConstrainedTrait {
+                        name: bound_trait,
+                        arguments: bound_args,
+                        bindings,
+                    } = bound
+                    else {
+                        continue;
+                    };
+                    let base = Type::Named {
+                        name: bound_trait.clone(),
+                        arguments: bound_args.clone(),
+                    };
+                    let resolved_base = self
+                        .trait_instance(target, &base)
+                        .unwrap_or_else(|| self.resolve_canonical(&base));
+                    let owner_matches = owner.is_none_or(|owner| {
+                        let resolved_owner = self
+                            .trait_instance(target, owner)
+                            .unwrap_or_else(|| self.resolve_canonical(owner));
+                        super::bound_identity::same(&resolved_base, &resolved_owner)
+                            || match (&resolved_base, &resolved_owner) {
+                                (
+                                    Type::Named {
+                                        name: left,
+                                        arguments: la,
+                                    },
+                                    Type::Named {
+                                        name: right,
+                                        arguments: ra,
+                                    },
+                                ) => {
+                                    crate::standard_library::builtin_trait_name(left).is_some_and(
+                                        |l| {
+                                            crate::standard_library::builtin_trait_name(right)
+                                                == Some(l)
+                                        },
+                                    ) && la.len() == ra.len()
+                                        && la
+                                            .iter()
+                                            .zip(ra)
+                                            .all(|(a, b)| super::bound_identity::same(a, b))
+                                }
+                                _ => false,
+                            }
+                    });
+                    if !owner_matches {
+                        continue;
+                    }
+                    for (item, ty) in bindings {
+                        if item == name {
+                            bound_matches.push(self.expand_canonical(ty, visiting));
+                        }
+                    }
+                }
+                bound_matches.dedup();
+                if bound_matches.len() == 1 {
+                    return bound_matches.pop();
+                }
+                if !bound_matches.is_empty() {
+                    return None;
+                }
             }
         }
         let mut candidates = Vec::new();
@@ -235,6 +308,17 @@ impl DeclarationTypeResolver {
         if matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
             return None;
         }
+        if let Some(Type::Named {
+            name: trait_name,
+            arguments: trait_args,
+        }) = owner
+            && crate::standard_library::builtin_trait_name(trait_name) == Some("TryFrom")
+            && trait_args.len() == 1
+            && name == "Error"
+            && let Some(error_name) = rils_builtins::numeric_try_from_error(target, &trait_args[0])
+        {
+            return Some(Type::named(error_name));
+        }
         if let Some(owner) = owner
             && let Some((implementation, bindings)) =
                 self.builtin_trait_implementation(target, owner)
@@ -248,22 +332,29 @@ impl DeclarationTypeResolver {
             ));
         }
         let (builtin, actual) = crate::standard_library::builtin_type_arguments(target)?;
-        let declaration = crate::standard_library::builtin_struct_declarations()
+        let bindings = builtin
+            .type_parameters
             .iter()
-            .find(|d| d.name == builtin.path)?;
-        let bindings = declaration
-            .generic_parameters
-            .iter()
-            .map(|p| p.name.clone())
+            .map(|p| (*p).to_owned())
             .zip(actual.into_iter().cloned())
             .collect();
-        let mut candidates =
-            declaration
-                .associated_types
-                .iter()
-                .filter(|((trait_name, member), _)| {
-                    member == name && owner.is_none_or(|owner| matches!(owner, Type::Named { name, arguments } if name == trait_name && arguments.is_empty()))
-                });
+        let associated = crate::standard_library::builtin_associated_types(builtin);
+        let mut candidates = associated.iter().filter(|((trait_name, member), _)| {
+            member == name
+                && owner.is_none_or(|owner| {
+                    matches!(
+                        owner,
+                        Type::Named { name, arguments }
+                            if arguments.is_empty()
+                                && (name == trait_name
+                                    || crate::standard_library::builtin_trait_name(name)
+                                        .is_some_and(|l| {
+                                            crate::standard_library::builtin_trait_name(trait_name)
+                                                == Some(l)
+                                        }))
+                    )
+                })
+        });
         let (_, value) = candidates.next()?;
         if candidates.next().is_some() {
             return None;

@@ -140,12 +140,7 @@ fn module_tree_and_catalog_have_no_legacy_stdlib_directory() {
 
 #[test]
 fn collection_constructors_use_native_symbols() {
-    for (owner, method) in [
-        ("Vec", "new"),
-        ("Vec", "from"),
-        ("HashMap", "new"),
-        ("HashSet", "new"),
-    ] {
+    for (owner, method) in [("Vec", "new"), ("HashMap", "new"), ("HashSet", "new")] {
         let member = builtin_member(owner, method).expect("collection constructor");
         assert!(member.native_symbol.is_some(), "{owner}::{method}");
     }
@@ -153,8 +148,8 @@ fn collection_constructors_use_native_symbols() {
 
 #[test]
 fn native_symbols_are_unique_and_resolve_to_their_declarations() {
-    let extend = builtin_member("Vec", "extend").expect("Vec::extend is exported");
-    assert_eq!(extend.native_symbol, Some("core::collections::vec::extend"));
+    let vec_push = builtin_member("Vec", "push").expect("Vec::push is exported");
+    assert_eq!(vec_push.native_symbol, Some("core::collections::vec::push"));
     let queue_push =
         builtin_member("VecDeque", "push_back").expect("VecDeque::push_back is exported");
     assert_eq!(
@@ -342,16 +337,8 @@ fn migrated_hash_constructors_export_native_symbols_and_iterators() {
 #[test]
 fn migrated_vec_exports_sequence_methods_without_legacy_ids() {
     let vector = builtin("Vec").expect("native Vec declaration");
-    let from = vector.member("from").expect("array constructor");
-    assert!(from.native_symbol.is_some());
-    assert_eq!(
-        from.signature.unwrap().parameters,
-        &[TypePattern::ArrayParameter {
-            element: &TypePattern::Generic("T"),
-            length: "N"
-        }]
-    );
     for name in [
+        "new",
         "len",
         "is_empty",
         "push",
@@ -361,13 +348,84 @@ fn migrated_vec_exports_sequence_methods_without_legacy_ids() {
         "insert",
         "remove",
         "swap_remove",
-        "extend",
         "into_iter",
     ] {
         let member = vector.member(name).unwrap();
         assert!(member.native_symbol.is_some(), "Vec::{name}");
     }
-    assert!(vector.member("from").is_some());
+    // `Vec::from` and `Vec::extend` are now provided through `From` and `Extend` traits.
+    assert!(vector.member("from").is_none());
+    assert!(vector.member("extend").is_none());
+    assert!(
+        rils_builtins::BUILTIN_IMPLS.iter().any(|implementation| {
+            implementation.module == "core::convert"
+                && implementation
+                    .id
+                    .contains("From<[T;N]>forcore::collections::Vec<T>")
+        }),
+        "BUILTIN_IMPLS: {:?}",
+        rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .map(|i| (i.module, i.id))
+            .collect::<Vec<_>>()
+    );
+    assert!(rils_builtins::BUILTIN_IMPLS.iter().any(|implementation| {
+        implementation.module == "core::iter"
+            && implementation
+                .id
+                .contains("Extend<T>forcore::collections::Vec<T>")
+    }));
+}
+
+#[test]
+fn convert_and_collect_traits_and_numeric_matrices_are_published() {
+    assert_eq!(
+        builtin_module_members("core::convert"),
+        &["From", "Into", "TryFrom", "TryInto"]
+    );
+    for trait_name in [
+        "From",
+        "Into",
+        "TryFrom",
+        "TryInto",
+        "FromIterator",
+        "Extend",
+    ] {
+        let decl = builtin(trait_name).expect("conversion/collection trait must exist");
+        assert_eq!(decl.kind, BuiltinKind::Trait);
+        assert!(
+            builtin_module_members("prelude").contains(&trait_name),
+            "`{trait_name}` must be re-exported by prelude"
+        );
+    }
+    let iterator = builtin("Iterator").expect("Iterator trait");
+    let collect = iterator.member("collect").expect("Iterator::collect");
+    assert!(!collect.required);
+    assert!(!collect.native_bridge);
+    assert_eq!(collect.type_parameters, &["B"]);
+
+    assert!(rils_builtins::numeric_from_supported(
+        &rils_syntax::Type::Integer(IntegerType::I64),
+        &rils_syntax::Type::Integer(IntegerType::I32)
+    ));
+    assert!(!rils_builtins::numeric_from_supported(
+        &rils_syntax::Type::Integer(IntegerType::I32),
+        &rils_syntax::Type::Integer(IntegerType::I64)
+    ));
+    assert_eq!(
+        rils_builtins::numeric_try_from_error(
+            &rils_syntax::Type::Integer(IntegerType::I16),
+            &rils_syntax::Type::Integer(IntegerType::Usize)
+        ),
+        Some("TryFromIntError")
+    );
+    assert_eq!(
+        rils_builtins::numeric_try_from_error(
+            &rils_syntax::Type::Integer(IntegerType::I32),
+            &rils_syntax::Type::Float(rils_syntax::FloatType::F64)
+        ),
+        Some("TryFromFloatError")
+    );
 }
 
 #[test]

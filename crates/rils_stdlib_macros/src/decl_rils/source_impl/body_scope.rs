@@ -5,10 +5,10 @@ use std::collections::HashSet;
 
 use syn::{Error, Expr, FnArg, ImplItemFn, Pat, Path, Stmt, Type, fold::Fold};
 
-pub(super) fn validate(method: &ImplItemFn, parameter: &syn::Ident) -> syn::Result<()> {
+pub(super) fn validate(method: &ImplItemFn, parameters: &[String]) -> syn::Result<()> {
     let mut check = Scope {
         names: vec![HashSet::from([String::from("self")])],
-        parameter: parameter.to_string(),
+        parameters: parameters.iter().cloned().collect(),
         error: None,
     };
     for argument in &method.sig.inputs {
@@ -22,7 +22,7 @@ pub(super) fn validate(method: &ImplItemFn, parameter: &syn::Ident) -> syn::Resu
 
 struct Scope {
     names: Vec<HashSet<String>>,
-    parameter: String,
+    parameters: HashSet<String>,
     error: Option<Error>,
 }
 
@@ -35,10 +35,12 @@ impl Scope {
 
     fn absolute(path: &Path) -> bool {
         path.segments.len() > 1
-            && path
-                .segments
-                .first()
-                .is_some_and(|segment| segment.ident == "core" || segment.ident == "std")
+            && path.segments.first().is_some_and(|segment| {
+                let name = segment.ident.to_string();
+                name == "core"
+                    || name == "std"
+                    || rils_syntax::types::Type::from_primitive_name(&name).is_some()
+            })
     }
 
     fn external(&mut self, path: &Path) {
@@ -195,13 +197,13 @@ impl Fold for Scope {
                 let simple = path.qself.is_none()
                     && path.path.get_ident().is_some_and(|name| {
                         let name = name.to_string();
-                        name == self.parameter
+                        self.parameters.contains(&name)
                             || name == "Self"
                             || rils_syntax::types::Type::from_primitive_name(&name).is_some()
                     });
                 if !simple && !Self::absolute(&path.path) {
                     self.reject(path,
-                        "source body types must be primitives, the impl parameter, Self, or fully qualified core::/std:: paths");
+                        "source body types must be primitives, declared generic parameters, Self, or fully qualified core::/std:: paths");
                 }
             }
             Type::Reference(_)

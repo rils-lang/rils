@@ -163,9 +163,9 @@ fn path_tokens(
     }
 
     let name = last.ident.to_string();
-    let arguments = type_arguments(&last.arguments, parameters)?;
+    let (arguments, bindings) = type_arguments_with_bindings(&last.arguments, parameters)?;
     let is_single_segment = path.segments.len() == 1;
-    if is_single_segment {
+    if is_single_segment && bindings.is_empty() {
         match (name.as_str(), arguments.as_slice()) {
             ("Self", []) => return Ok(quote!(TypePattern::SelfType)),
             ("integer", []) => return Ok(quote!(TypePattern::AnyInteger)),
@@ -206,34 +206,66 @@ fn path_tokens(
         .collect::<Vec<_>>()
         .join("::");
     let path_name = LitStr::new(&path_name, last.ident.span());
-    Ok(quote!(TypePattern::Named {
-        path: #path_name,
-        arguments: &[#(#arguments),*],
-    }))
+    if bindings.is_empty() {
+        Ok(quote!(TypePattern::Named {
+            path: #path_name,
+            arguments: &[#(#arguments),*],
+        }))
+    } else {
+        Ok(quote!(TypePattern::ConstrainedTrait {
+            path: #path_name,
+            arguments: &[#(#arguments),*],
+            bindings: &[#(#bindings),*],
+        }))
+    }
+}
+
+fn type_arguments_with_bindings(
+    arguments: &PathArguments,
+    parameters: Option<&[String]>,
+) -> syn::Result<(Vec<proc_macro2::TokenStream>, Vec<proc_macro2::TokenStream>)> {
+    match arguments {
+        PathArguments::None => Ok((Vec::new(), Vec::new())),
+        PathArguments::AngleBracketed(arguments) => {
+            let mut positional = Vec::new();
+            let mut bindings = Vec::new();
+            for argument in &arguments.args {
+                match argument {
+                    GenericArgument::Type(ty) => positional.push(tokens_for(ty, parameters)?),
+                    GenericArgument::AssocType(assoc) if assoc.generics.is_none() => {
+                        let name = LitStr::new(&assoc.ident.to_string(), assoc.ident.span());
+                        let ty = tokens_for(&assoc.ty, parameters)?;
+                        bindings.push(quote!((#name, #ty)));
+                    }
+                    _ => {
+                        return Err(Error::new_spanned(
+                            argument,
+                            "only type arguments and associated type bindings are supported in built-in type patterns",
+                        ));
+                    }
+                }
+            }
+            Ok((positional, bindings))
+        }
+        other => Err(Error::new_spanned(
+            other,
+            "parenthesized type arguments are not supported here",
+        )),
+    }
 }
 
 fn type_arguments(
     arguments: &PathArguments,
     parameters: Option<&[String]>,
 ) -> syn::Result<Vec<proc_macro2::TokenStream>> {
-    match arguments {
-        PathArguments::None => Ok(Vec::new()),
-        PathArguments::AngleBracketed(arguments) => arguments
-            .args
-            .iter()
-            .map(|argument| match argument {
-                GenericArgument::Type(ty) => tokens_for(ty, parameters),
-                _ => Err(Error::new_spanned(
-                    argument,
-                    "only type arguments are supported in built-in type patterns",
-                )),
-            })
-            .collect(),
-        other => Err(Error::new_spanned(
-            other,
-            "parenthesized type arguments are not supported here",
-        )),
+    let (positional, bindings) = type_arguments_with_bindings(arguments, parameters)?;
+    if !bindings.is_empty() {
+        return Err(Error::new_spanned(
+            arguments,
+            "associated type bindings are not supported in this type position",
+        ));
     }
+    Ok(positional)
 }
 
 /// Preserve declared bounds rather than widening native generic parameters.

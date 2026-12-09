@@ -308,8 +308,18 @@ impl SyntaxIdentityMaps {
                     self.visit_expression(operand, fallback_source);
                 }
             }
-            Expr::Member { object, .. }
-            | Expr::Try {
+            Expr::Member {
+                object,
+                arguments,
+                span,
+                ..
+            } => {
+                self.visit_expression(object, fallback_source);
+                for argument in arguments {
+                    self.visit_type(argument, *span, fallback_source);
+                }
+            }
+            Expr::Try {
                 operand: object, ..
             }
             | Expr::Borrow { target: object, .. }
@@ -452,6 +462,18 @@ impl SyntaxIdentityMaps {
             Type::Named { arguments, .. } => {
                 for argument in arguments {
                     self.visit_type(argument, span, fallback_source);
+                }
+            }
+            Type::ConstrainedTrait {
+                arguments,
+                bindings,
+                ..
+            } => {
+                for argument in arguments {
+                    self.visit_type(argument, span, fallback_source);
+                }
+                for (_, ty) in bindings {
+                    self.visit_type(ty, span, fallback_source);
                 }
             }
             Type::Associated {

@@ -265,10 +265,12 @@ impl Parser<'_> {
                 };
             } else if self.take(&TokenKind::Dot).is_some() {
                 let token = self.advance().clone();
-                let (name, member_span) = match token.kind {
-                    TokenKind::Identifier(name) => (name, token.span),
-                    TokenKind::Integer(index) if index >= 0 => (index.to_string(), token.span),
-                    TokenKind::Usize(index) => (index.to_string(), token.span),
+                let (name, is_identifier, member_span) = match token.kind {
+                    TokenKind::Identifier(name) => (name, true, token.span),
+                    TokenKind::Integer(index) if index >= 0 => {
+                        (index.to_string(), false, token.span)
+                    }
+                    TokenKind::Usize(index) => (index.to_string(), false, token.span),
                     _ => {
                         return Err(ParseError {
                             message: "expected member name or tuple index after `.`".into(),
@@ -276,10 +278,40 @@ impl Parser<'_> {
                         });
                     }
                 };
-                let span = expression.span().merge(member_span);
+                let mut arguments = Vec::new();
+                let mut span = expression.span().merge(member_span);
+                if is_identifier
+                    && self.check(&TokenKind::ColonColon)
+                    && self
+                        .stream
+                        .cursor_at(self.position + 1)
+                        .peek()
+                        .is_some_and(|next| next.kind == TokenKind::Less)
+                {
+                    self.advance(); // `::`
+                    self.advance(); // `<`
+                    while !self.check(&TokenKind::Greater) {
+                        arguments.push(self.type_annotation()?);
+                        if self.take(&TokenKind::Comma).is_none() {
+                            break;
+                        }
+                    }
+                    let greater = self.expect(
+                        &TokenKind::Greater,
+                        "expected `>` after explicit method type arguments",
+                    )?;
+                    if arguments.is_empty() {
+                        return Err(ParseError {
+                            message: "expected at least one type argument after `::<`".into(),
+                            span: greater.span,
+                        });
+                    }
+                    span = span.merge(greater.span);
+                }
                 expression = Expr::Member {
                     object: Box::new(expression),
                     name,
+                    arguments,
                     span,
                 };
             } else if self.take(&TokenKind::LeftBracket).is_some() {

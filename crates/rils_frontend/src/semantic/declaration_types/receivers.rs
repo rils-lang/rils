@@ -203,6 +203,21 @@ pub(crate) fn resolve_impl_self(ty: &Type, target: &Type) -> Type {
                 .map(|argument| resolve_impl_self(argument, target))
                 .collect(),
         },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
+            bindings: bindings
+                .iter()
+                .map(|(item, ty)| (item.clone(), resolve_impl_self(ty, target)))
+                .collect(),
+        },
         Type::Associated {
             base,
             trait_name,
@@ -342,7 +357,7 @@ impl DeclarationTypeResolver {
             return methods.next().is_none().then_some(mode).flatten();
         }
         let impl_receiver = if crossed_deref { &target } else { receiver };
-        if let Some((_, mode)) = self.builtin_impl_method(impl_receiver, None, member) {
+        if let Some((_, Some(mode))) = self.builtin_impl_method(impl_receiver, None, member) {
             return Some(mode);
         }
         if let Type::BoundVariable { bounds, .. } = &target {
@@ -353,22 +368,37 @@ impl DeclarationTypeResolver {
             return self.trait_receiver_mode(required, member);
         }
         if let Some(candidates) = self.member_candidates(&target, member) {
-            let mut eligible = candidates
+            let eligible = candidates
                 .iter()
-                .filter(|(_, result)| *result == TraitObligation::Satisfied);
-            if let Some((required, _)) = eligible.next() {
-                return if eligible.next().is_none() {
-                    self.trait_receiver_mode(required, member)
-                } else {
-                    None
-                };
+                .filter(|(_, result)| *result == TraitObligation::Satisfied)
+                .collect::<Vec<_>>();
+            if let [(required, _)] = eligible.as_slice() {
+                return self.trait_receiver_mode(required, member);
             }
             if let Some(arguments) = arguments {
-                let candidates = self.member_call_candidates(&target, member, arguments);
-                let [(required, _)] = candidates.as_slice() else {
-                    return None;
-                };
-                return self.trait_receiver_mode(required, member);
+                let inferred = self.member_call_candidates(&target, member, arguments);
+                if let [(required, _)] = inferred.as_slice() {
+                    return self.trait_receiver_mode(required, member);
+                }
+            }
+            // When multiple impls of the exact same trait exist (e.g. `Extend<char>` /
+            // `Extend<&str>` on `string`) or a return-inferred blanket trait (`Into<U>` /
+            // `TryInto<U>`) is the sole candidate, all candidates share the same receiver mode.
+            let pool = if !eligible.is_empty() {
+                eligible
+            } else {
+                candidates.iter().collect()
+            };
+            let first_trait = match pool.first() {
+                Some((Type::Named { name, .. }, _)) => Some(name.as_str()),
+                _ => None,
+            };
+            if let Some(first_name) = first_trait
+                && pool.iter().all(|(required, _)| {
+                    matches!(required, Type::Named { name, .. } if name == first_name)
+                })
+            {
+                return self.trait_receiver_mode(&pool[0].0, member);
             }
             return None;
         }

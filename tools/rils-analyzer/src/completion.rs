@@ -336,6 +336,10 @@ impl Server {
                     })
                     .filter_map(|member| builtin_member_completion(owner, member)),
             );
+            declared_items.extend(builtin_associated_trait_completions(owner, &member_prefix));
+            declared_items
+                .sort_by(|left, right| left["label"].as_str().cmp(&right["label"].as_str()));
+            declared_items.dedup_by(|left, right| left["filterText"] == right["filterText"]);
             return Ok(json!(declared_items));
         }
         if !declared_items.is_empty() {
@@ -605,6 +609,58 @@ fn completion_kind(kind: SymbolKind) -> u32 {
 fn declared_completion(name: &str, kind: SymbolKind, detail: &str) -> Value {
     json!({"label": name, "filterText": name, "insertText": name,
            "kind": completion_kind(kind), "detail": detail})
+}
+
+fn builtin_associated_trait_completions(owner: &Type, prefix: &str) -> Vec<Value> {
+    let mut items = Vec::new();
+    let owner_key = match owner {
+        Type::String => Some("string"),
+        Type::Option(_) => Some("Option"),
+        Type::Result(_, _) => Some("Result"),
+        Type::Named { name, .. } => rils_frontend::standard_library::builtin_type_name(name),
+        _ => None,
+    };
+    if "from".starts_with(prefix) {
+        let label = "fn from(value: T) -> Self";
+        items.push(json!({
+            "label": label,
+            "filterText": "from",
+            "insertText": "from",
+            "kind": 3,
+            "detail": "core::convert::From::from",
+        }));
+    }
+    if "from_iter".starts_with(prefix) {
+        let supports_from_iter = owner_key.is_some_and(|key| {
+            rils_frontend::builtin_impls().iter().any(|implementation| {
+                let impl_key = match &implementation.target {
+                    Type::String => Some("string"),
+                    Type::Option(_) => Some("Option"),
+                    Type::Result(_, _) => Some("Result"),
+                    Type::Named { name, .. } => {
+                        rils_frontend::standard_library::builtin_type_name(name)
+                    }
+                    _ => None,
+                };
+                impl_key == Some(key)
+                    && implementation
+                        .methods
+                        .iter()
+                        .any(|method| method.name == "from_iter")
+            })
+        });
+        if supports_from_iter {
+            let label = "fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self";
+            items.push(json!({
+                "label": label,
+                "filterText": "from_iter",
+                "insertText": "from_iter",
+                "kind": 3,
+                "detail": "core::iter::FromIterator::from_iter",
+            }));
+        }
+    }
+    items
 }
 
 fn recover_member_completion_analysis(

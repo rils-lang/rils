@@ -6,11 +6,16 @@ pub(super) enum UnsizedContext {
     SharedRef,
     MutableRef,
     ImplTarget,
+    TraitBound,
 }
 
 impl Parser<'_> {
     pub(super) fn type_annotation(&mut self) -> Result<Type, ParseError> {
         self.type_annotation_inner(UnsizedContext::None)
+    }
+
+    pub(super) fn trait_bound_annotation(&mut self) -> Result<Type, ParseError> {
+        self.type_annotation_inner(UnsizedContext::TraitBound)
     }
 
     pub(super) fn type_annotation_inner(
@@ -216,6 +221,12 @@ impl Parser<'_> {
                     | "Eq"
                     | "Hash"
                     | "BitFlags"
+                    | "From"
+                    | "Into"
+                    | "TryFrom"
+                    | "TryInto"
+                    | "FromIterator"
+                    | "Extend"
                     | "Iterator"
                     | "IntoIterator"
                     | "Range"
@@ -223,6 +234,7 @@ impl Parser<'_> {
                     | "HashMap"
                     | "HashSet"
                     | "HostHandle"
+                    | "convert"
                     | "core"
                     | "std"
                     | "prelude"
@@ -268,7 +280,7 @@ impl Parser<'_> {
                             .into(),
                     span: name_span,
                 }),
-                UnsizedContext::None => Err(ParseError {
+                UnsizedContext::None | UnsizedContext::TraitBound => Err(ParseError {
                     message: "string slice type `str` must be borrowed as `&str`".into(),
                     span: name_span,
                 }),
@@ -315,11 +327,61 @@ impl Parser<'_> {
                     reference_index = self.type_references.len() - 1;
                     path.push(segment);
                 }
-                let arguments = parse_arguments(self)?;
+                let (arguments, bindings) = if unsized_context == UnsizedContext::TraitBound {
+                    let mut arguments = Vec::new();
+                    let mut bindings: Vec<(String, Type)> = Vec::new();
+                    if self.take(&TokenKind::Less).is_some() {
+                        loop {
+                            let is_binding = matches!(self.peek().kind, TokenKind::Identifier(_))
+                                && self
+                                    .stream
+                                    .cursor_at(self.position + 1)
+                                    .peek()
+                                    .is_some_and(|token| token.kind == TokenKind::Equal);
+                            if is_binding {
+                                let (assoc, assoc_span) =
+                                    self.expect_identifier("expected associated type name")?;
+                                self.expect(&TokenKind::Equal, "expected `=` in associated type binding")?;
+                                let ty = self.type_annotation()?;
+                                if bindings.iter().any(|(existing, _)| existing == &assoc) {
+                                    return Err(ParseError {
+                                        message: format!(
+                                            "duplicate associated type binding `{assoc}`"
+                                        ),
+                                        span: assoc_span,
+                                    });
+                                }
+                                bindings.push((assoc, ty));
+                            } else {
+                                if !bindings.is_empty() {
+                                    return Err(self.error_here(
+                                        "positional type arguments must precede associated type bindings",
+                                    ));
+                                }
+                                arguments.push(self.type_annotation()?);
+                            }
+                            if self.take(&TokenKind::Comma).is_none() {
+                                break;
+                            }
+                        }
+                        self.expect(&TokenKind::Greater, "expected `>` after type arguments")?;
+                    }
+                    (arguments, bindings)
+                } else {
+                    (parse_arguments(self)?, Vec::new())
+                };
                 self.type_references[reference_index].arguments = arguments.clone();
-                let base = Type::Named {
-                    name: path.join("::"),
-                    arguments,
+                let base = if bindings.is_empty() {
+                    Type::Named {
+                        name: path.join("::"),
+                        arguments,
+                    }
+                } else {
+                    Type::ConstrainedTrait {
+                        name: path.join("::"),
+                        arguments,
+                        bindings,
+                    }
                 };
                 Ok(base)
             }

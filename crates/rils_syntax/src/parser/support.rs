@@ -336,8 +336,8 @@ impl Parser<'_> {
                 }
             } else if self.take(&TokenKind::Colon).is_some() {
                 loop {
-                    let bound = self.type_annotation()?;
-                    let Type::Named { .. } = &bound else {
+                    let bound = self.trait_bound_annotation()?;
+                    let (Type::Named { .. } | Type::ConstrainedTrait { .. }) = &bound else {
                         return Err(self.error_here("expected trait name in generic bound"));
                     };
                     if bounds.contains(&bound) {

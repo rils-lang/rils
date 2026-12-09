@@ -70,6 +70,10 @@ impl Interpreter {
             let builtin_borrow = super::super::call::builtin_runtime_member(&value, name)
                 .map(|(_, receiver)| receiver)
                 .or_else(|| super::super::call::builtin_default_receiver(&value, name))
+                .or_else(|| {
+                    let target = Type::of_value(&value)?;
+                    self.builtin_impl_receiver(&target, name, &environment)
+                })
                 .and_then(|receiver| match receiver {
                     rils_builtins::ReceiverMode::Shared => Some(false),
                     rils_builtins::ReceiverMode::Mutable => Some(true),
@@ -136,7 +140,10 @@ impl Interpreter {
                     _ => None,
                 }
                 .and_then(|owner| rils_builtins::builtin_member(owner, name));
-                if let Some(receiver) = builtin.and_then(|member| member.receiver) {
+                if let Some(receiver) = builtin
+                    .and_then(|member| member.receiver)
+                    .or_else(|| self.builtin_impl_receiver(layout.rils_type(), name, &environment))
+                {
                     let receiver = match receiver {
                         rils_builtins::ReceiverMode::Owned => place.read(span)?,
                         rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
@@ -260,6 +267,10 @@ impl Interpreter {
             let builtin_borrow = super::super::call::builtin_runtime_member(&value, name)
                 .map(|(_, receiver)| receiver)
                 .or_else(|| super::super::call::builtin_default_receiver(&value, name))
+                .or_else(|| {
+                    let target = Type::of_value(&value)?;
+                    self.builtin_impl_receiver(&target, name, &environment)
+                })
                 .and_then(|receiver| match receiver {
                     rils_builtins::ReceiverMode::Shared => Some(false),
                     rils_builtins::ReceiverMode::Mutable => Some(true),

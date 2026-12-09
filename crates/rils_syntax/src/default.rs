@@ -46,6 +46,7 @@ pub fn default_plan(ty: &Type) -> Option<DefaultPlan> {
         | Type::FloatInference(_)
         | Type::ArrayParameter { .. }
         | Type::ConstUsize(_)
+        | Type::ConstrainedTrait { .. }
         | Type::Unknown => return None,
     })
 }

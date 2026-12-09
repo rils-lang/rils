@@ -62,6 +62,10 @@ pub fn append_bytecode_trait_defaults(program: &mut Program, owner_source: rils_
                 continue;
             };
             resolve_block_types(&mut body, &target, trait_name, &associated_types);
+            substitution::block(
+                &mut body,
+                &HashMap::from([(String::from("Self"), target.clone())]),
+            );
             let mut generics = vec![GenericParameter {
                 is_const: false,
                 name: "@TraitSelf".into(),

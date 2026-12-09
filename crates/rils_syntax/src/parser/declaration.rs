@@ -481,8 +481,8 @@ impl Parser<'_> {
         if self.take(&TokenKind::Colon).is_some() {
             loop {
                 let bound_span = self.peek().span;
-                let bound = self.type_annotation()?;
-                if !matches!(bound, Type::Named { .. }) {
+                let bound = self.trait_bound_annotation()?;
+                if !matches!(bound, Type::Named { .. } | Type::ConstrainedTrait { .. }) {
                     return Err(ParseError {
                         message: "expected a named supertrait".into(),
                         span: bound_span,

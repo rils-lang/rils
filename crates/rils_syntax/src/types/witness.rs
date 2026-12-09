@@ -37,6 +37,14 @@ impl Type {
             Self::Named { arguments, .. } | Self::Tuple(arguments) => {
                 arguments.iter().all(|ty| ty.check_witness(parameters))
             }
+            Self::ConstrainedTrait {
+                arguments,
+                bindings,
+                ..
+            } => {
+                arguments.iter().all(|ty| ty.check_witness(parameters))
+                    && bindings.iter().all(|(_, ty)| ty.check_witness(parameters))
+            }
             Self::Array { element, .. }
             | Self::Slice(element)
             | Self::Reference { inner: element, .. }

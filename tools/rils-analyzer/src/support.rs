@@ -64,10 +64,29 @@ pub(super) fn receiver_at_dot<'a>(
     dot: usize,
 ) -> Option<&'a Type> {
     let end = text.get(..dot)?.trim_end().len();
-    analysis
+    let direct = analysis
         .typeck_results
         .expression_type_ending_at(source, end)
         .map(|(_, ty)| ty)
+        .or_else(|| {
+            let mut inner_end = end;
+            while inner_end > 0 && text.as_bytes()[inner_end - 1] == b')' {
+                let open = matching_open_paren(text, inner_end - 1)?;
+                let trimmed = &text[open + 1..inner_end - 1];
+                let leading = trimmed.len() - trimmed.trim_start().len();
+                let start = open + 1 + leading;
+                let stop = open + 1 + trimmed.trim_end().len();
+                if let Some((_, ty)) = analysis
+                    .typeck_results
+                    .expression_type_for_span(Span::in_source(source, start, stop))
+                {
+                    return Some(ty);
+                }
+                inner_end = stop;
+            }
+            None
+        });
+    direct
         .or_else(|| {
             let name = identifier_before(text, end)?;
             let span = Span::in_source(source, end - name.len(), end);
@@ -79,6 +98,27 @@ pub(super) fn receiver_at_dot<'a>(
                 .as_ref()
         })
         .filter(|ty| **ty != Type::Unknown)
+}
+
+fn matching_open_paren(text: &str, close: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(close) != Some(&b')') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for index in (0..=close).rev() {
+        match bytes[index] {
+            b')' => depth += 1,
+            b'(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 pub(super) fn method_completion_target(text: &str, byte_offset: usize) -> Option<(usize, String)> {

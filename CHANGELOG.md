@@ -49,6 +49,10 @@
 
 ### Added
 
+- 新增标准转换与收集 Trait 体系（`core::convert::{From, Into, TryFrom, TryInto}`、`core::iter::{FromIterator, Extend}` 与 `Iterator::collect`），同步支持关联类型等式约束与方法级 turbofish（不改变 `.rilsbc` v9 版本号）：
+  - **语法与类型系统**：新增关联类型等式 trait bound（如 `I: IntoIterator<Item = T>`、`struct Pipe<I: Iterator<Item = i32>>`，`.rilsbc` v9 类型表新增 tag 24 编码且规范类型表拒绝非具体约束）及实例方法 turbofish 语法（如 `iter.collect::<Vec<i32>>()`，拒绝空 `::<>`）。
+  - **标准转换 Trait 与 Blanket Impl**：新增 `core::convert`（`std::convert` 与 prelude 重导出），提供 `From<T>`、`Into<T>`、`TryFrom<T>`、`TryInto<T>` 及内置 blanket impl `impl<T> From<T> for T`、`impl<T, U: From<T>> Into<U> for T`、`impl<T, U: TryFrom<T>> TryInto<U> for T`（保留静态重叠/一致性检查）；统一覆盖无损数值 `From`（整数扩宽、精确整数转浮点、`f32 -> f64`、`bool -> 整数`）、可失败数值 `TryFrom`（整数互转与 `f32`/`f64` 转整数，分别返回 `TryFromIntError` / `TryFromFloatError`），以及 `string`（`&str`/`&string`/`char`）、`Option<T>`、`Box<T>`、`Vec<T>`（`[T; N]`/`&[T]`/`VecDeque<T>`/`BinaryHeap<T>`）、`VecDeque<T>`、`BinaryHeap<T>`、`HashMap<K, V>`、`BTreeMap<K, V>`、`HashSet<T>`、`BTreeSet<T>` 的 `From` 实现。
+  - **标准收集与扩展 Trait**：新增 `core::iter::{FromIterator, Extend}`（`std::iter` 与 prelude 重导出）与 `Iterator::collect<B: FromIterator<Self::Item>>(self) -> B` 默认方法，为全部 7 类标准集合及 `string`（支持 `char`、`&str`、`string` 三种元素自动消歧）实现 `FromIterator` 与 `Extend`；将既有 `Vec::from`、`Vec::extend`、`string::from` 收口至统一标准 trait，完整保留所有权 move、`&mut` 独占借用、NLL 释放与双端（解释器 / 字节码 VM / 重载 `.rilsbc`）一致语义，并同步更新 `rils-analyzer` 补全/签名提示与 VS Code TextMate 语法高亮。
 - 补齐字符串/字符转义序列并新增 Rust 风格原始字符串字面量（不改变 `.rilsbc` v9 磁盘格式）：
   - 普通字符串与字符字面量统一支持 `\n`、`\r`、`\t`、`\0`、`\\`、`\'`、`\"`（字符串内未转义 `'` 与字符内未转义 `"` 保持直接可用）、7 位 ASCII `\xNN`（`0x00..=0x7F`）与 Unicode 标量值 `\u{...}`（1～6 位十六进制、支持非前导 `_` 分隔，静态拒绝空/过长/代理区/超范围码点）；普通字符串另支持行尾 `\` 续行转义（跳过换行及后续 ASCII 空白）。
   - 新增原始字符串 `r"..."` 与 `r#"..."#`（最多 255 个 `#` 定界符，不做转义处理，多行源码 `\r\n` 统一规范为 `\n`，不影响独立标识符 `r`），可直接用于静态 `&str`、`const`/`static`、`match` 模式、格式化模板与宏 `:lit` 片段。

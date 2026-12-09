@@ -43,7 +43,13 @@ impl Interpreter {
         environment: EnvironmentRef,
         expression: &Expr,
     ) -> Result<Value, RuntimeError> {
-        let callee_value = match self.evaluate_trait_call_member(callee, arguments, &environment)? {
+        let expected = self.constructor_type(expression, &environment)?;
+        let callee_value = match self.evaluate_trait_call_member(
+            callee,
+            arguments,
+            expected.as_ref(),
+            &environment,
+        )? {
             Some(value) => value,
             None => self.evaluate(callee, environment.clone())?,
         };
@@ -126,10 +132,8 @@ impl Interpreter {
             }
         }
         if let Some(constructor) = callee_value.as_callable::<crate::value::VariantConstructor>() {
-            let expected = self.constructor_type(expression, &environment)?;
             return self.construct_tuple_variant(constructor, arguments, span, expected.as_ref());
         }
-        let expected = self.constructor_type(expression, &environment)?;
         self.call_owned_with_type(
             callee_value,
             arguments,

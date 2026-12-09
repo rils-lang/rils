@@ -419,6 +419,8 @@ impl DeclarationTypeResolver {
                     self.implementations
                         .push(obligations::ImplementationDeclaration {
                             builtin_id: None,
+                            builtin_trait_key: None,
+                            builtin_target_key: None,
                             target: target.clone(),
                             trait_type: Type::Named {
                                 name: trait_name.clone(),

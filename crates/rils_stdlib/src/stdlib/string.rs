@@ -43,8 +43,6 @@ mod native {
         }
 
         /// Copies a string slice into a new owned string.
-        #[export_rils]
-        #[rils_context(rils_stdlib::stdlib::string::context::from)]
         pub fn from(value: &str) -> String {
             Self(value.to_owned())
         }

@@ -104,6 +104,25 @@ impl DeclarationTypeResolver {
                 }
                 Type::Named { name, arguments }
             }
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => {
+                let arguments = children(arguments, visiting);
+                let bindings = bindings
+                    .iter()
+                    .map(|(item, ty)| (item.clone(), self.expand_type(ty, module, visiting)))
+                    .collect();
+                let name = self
+                    .normalized_path(name, module)
+                    .unwrap_or_else(|| name.clone());
+                Type::ConstrainedTrait {
+                    name,
+                    arguments,
+                    bindings,
+                }
+            }
             Type::Option(item) => Type::Option(child(item, visiting)),
             Type::Result(ok, error) => Type::Result(child(ok, visiting), child(error, visiting)),
             Type::Tuple(items) => Type::Tuple(children(items, visiting)),

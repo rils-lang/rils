@@ -114,6 +114,7 @@ impl CanonicalTypeTable {
             Type::Unknown
             | Type::Variable(_)
             | Type::BoundVariable { .. }
+            | Type::ConstrainedTrait { .. }
             | Type::ArrayParameter { .. }
             | Type::Associated { .. }
             | Type::IntegerVariable(_)

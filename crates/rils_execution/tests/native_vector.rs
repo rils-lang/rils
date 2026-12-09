@@ -4,8 +4,11 @@ use std::{cell::RefCell, rc::Rc};
 use rils_execution::{
     Type, Value,
     environment::StorageSlot,
-    runtime_builtins::{NativeOwnedContext, call_native_owned_symbol, call_native_symbol},
-    value::{ReferenceValue, storage::TypedStorageContext},
+    runtime_builtins::{
+        NativeOwnedContext, call_native_constructor_symbol, call_native_owned_symbol,
+        call_native_symbol,
+    },
+    value::ReferenceValue,
 };
 use rils_value::{DynamicLayout, DynamicObject, DynamicType, DynamicValue};
 
@@ -18,35 +21,41 @@ fn symbol(name: &str) -> &'static str {
         .unwrap()
 }
 
-#[test]
-fn vec_from_typed_array_constructs_native_storage() {
-    for items in [vec![], vec![2, 5]] {
-        let length = items.len();
-        let array = TypedStorageContext::new(&[], &[])
-            .construct_array(
-                &Type::Array {
-                    element: Box::new(Type::I32),
-                    length,
-                },
-                items
-                    .into_iter()
-                    .map(|value| Value::from(rils_execution::value::native_i32(value)))
-                    .collect(),
-            )
-            .unwrap();
-        let value = call_native_owned_symbol(
-            symbol("from"),
-            vec![array],
-            &NativeOwnedContext {
-                structs: Vec::new(),
-                enums: Vec::new(),
-                ..Default::default()
-            },
-        )
+fn make_vec(element: Type, items: Vec<Value>, context: &NativeOwnedContext) -> Value {
+    let vec_ty = Type::Named {
+        name: "Vec".into(),
+        arguments: vec![element],
+    };
+    let vector = call_native_constructor_symbol(symbol("new"), Vec::new(), context, Some(&vec_ty))
         .unwrap()
         .unwrap();
+    let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+    slot.borrow_mut().initialize(vector);
+    let receiver = Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), true)));
+    for item in items {
+        call_native_owned_symbol(symbol("push"), vec![receiver.clone(), item], context)
+            .unwrap()
+            .unwrap();
+    }
+    drop(receiver);
+    slot.borrow_mut().take().unwrap()
+}
+
+#[test]
+fn vec_new_and_push_construct_native_storage() {
+    let context = NativeOwnedContext::default();
+    for items in [vec![], vec![2, 5]] {
+        let length = items.len();
+        let value = make_vec(
+            Type::I32,
+            items
+                .into_iter()
+                .map(|value| Value::from(rils_execution::value::native_i32(value)))
+                .collect(),
+            &context,
+        );
         let Value::Dynamic(object) = value else {
-            panic!("Vec::from must construct native storage");
+            panic!("Vec must construct native storage");
         };
         assert_eq!(
             object.with(|payload| payload.sequence_len()),
@@ -58,22 +67,14 @@ fn vec_from_typed_array_constructs_native_storage() {
 #[test]
 fn native_vec_receiver_preserves_referenced_slots_and_rejects_reordering() {
     let context = NativeOwnedContext::default();
-    let array = context
-        .storage()
-        .construct_array(
-            &Type::Array {
-                element: Box::new(Type::I32),
-                length: 2,
-            },
-            vec![
-                Value::from(rils_execution::value::native_i32(1)),
-                Value::from(rils_execution::value::native_i32(2)),
-            ],
-        )
-        .unwrap();
-    let value = call_native_owned_symbol(symbol("from"), vec![array], &context)
-        .unwrap()
-        .unwrap();
+    let value = make_vec(
+        Type::I32,
+        vec![
+            Value::from(rils_execution::value::native_i32(1)),
+            Value::from(rils_execution::value::native_i32(2)),
+        ],
+        &context,
+    );
     let Value::Dynamic(sequence) = &value else {
         panic!("native Vec expected")
     };
@@ -207,55 +208,46 @@ fn reference_handle_stays_compact() {
 }
 
 #[test]
-fn owned_sequence_arguments_reject_aliases_borrows_and_layout_mismatches() {
+fn vec_push_rejects_shared_receivers_and_mismatched_element_types() {
     let context = NativeOwnedContext::default();
-    let make = |ty: Type, value: Value| {
-        let array = context
-            .storage()
-            .construct_array(
-                &Type::Array {
-                    element: Box::new(ty),
-                    length: 1,
-                },
-                vec![value],
-            )
-            .unwrap();
-        call_native_owned_symbol(symbol("from"), vec![array], &context)
-            .unwrap()
-            .unwrap()
-    };
     let storage = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
-    storage
-        .borrow_mut()
-        .initialize(make(Type::I32, rils_execution::value::native_i32(1).into()));
-    let receiver = Value::from_reference(Rc::new(ReferenceValue::new_storage(storage, true)));
-    let other = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
-    other
-        .borrow_mut()
-        .initialize(make(Type::I32, rils_execution::value::native_i32(2).into()));
-    let borrowed = Value::from_reference(Rc::new(ReferenceValue::new_storage(other, false)));
-    for (source, expected) in [
-        (receiver.clone(), "itself"),
-        (borrowed, "owned"),
-        (
-            make(Type::Bool, rils_execution::value::native_bool(true).into()),
-            "layout",
-        ),
-    ] {
-        let error =
-            call_native_owned_symbol(symbol("extend"), vec![receiver.clone(), source], &context)
-                .unwrap()
-                .unwrap_err();
-        assert!(error.contains(expected), "expected {expected}: {error}");
-        assert_eq!(
-            call_native_symbol(symbol("len"), std::slice::from_ref(&receiver))
-                .unwrap()
-                .unwrap()
-                .get_cloned::<usize>()
-                .unwrap(),
-            1
-        );
-    }
+    storage.borrow_mut().initialize(make_vec(
+        Type::I32,
+        vec![rils_execution::value::native_i32(1).into()],
+        &context,
+    ));
+    let receiver =
+        Value::from_reference(Rc::new(ReferenceValue::new_storage(storage.clone(), true)));
+    let shared = Value::from_reference(Rc::new(ReferenceValue::new_storage(storage, false)));
+    assert!(
+        call_native_owned_symbol(
+            symbol("push"),
+            vec![shared, rils_execution::value::native_i32(2).into()],
+            &context,
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert!(
+        call_native_owned_symbol(
+            symbol("push"),
+            vec![
+                receiver.clone(),
+                rils_execution::value::native_bool(true).into()
+            ],
+            &context,
+        )
+        .unwrap()
+        .is_err()
+    );
+    assert_eq!(
+        call_native_symbol(symbol("len"), std::slice::from_ref(&receiver))
+            .unwrap()
+            .unwrap()
+            .get_cloned::<usize>()
+            .unwrap(),
+        1
+    );
 }
 
 #[test]
@@ -270,24 +262,22 @@ fn borrowed_sequence_iteration_uses_shared_dispatch_and_retains_its_lease() {
             .native_symbol
             .unwrap();
         for length in [0, 1, 4] {
-            let value = context
-                .storage()
-                .construct_array(
-                    &Type::Array {
-                        element: Box::new(Type::I32),
-                        length,
-                    },
-                    (0..length)
-                        .map(|i| rils_execution::value::native_i32(i as i32).into())
-                        .collect(),
-                )
-                .unwrap();
+            let items: Vec<Value> = (0..length)
+                .map(|i| rils_execution::value::native_i32(i as i32).into())
+                .collect();
             let value = if array {
-                value
+                context
+                    .storage()
+                    .construct_array(
+                        &Type::Array {
+                            element: Box::new(Type::I32),
+                            length,
+                        },
+                        items,
+                    )
+                    .unwrap()
             } else {
-                call_native_owned_symbol(symbol("from"), vec![value], &context)
-                    .unwrap()
-                    .unwrap()
+                make_vec(Type::I32, items, &context)
             };
             assert!(
                 call_native_symbol(iterator_symbol, std::slice::from_ref(&value))

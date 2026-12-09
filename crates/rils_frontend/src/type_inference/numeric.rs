@@ -243,6 +243,21 @@ impl Inferencer<'_> {
                     .map(|argument| self.resolve_numeric_type(argument, defaults))
                     .collect(),
             },
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => Type::ConstrainedTrait {
+                name: name.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.resolve_numeric_type(argument, defaults))
+                    .collect(),
+                bindings: bindings
+                    .iter()
+                    .map(|(item, ty)| (item.clone(), self.resolve_numeric_type(ty, defaults)))
+                    .collect(),
+            },
             Type::Associated {
                 base,
                 trait_name,

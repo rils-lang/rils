@@ -196,6 +196,13 @@ pub enum Type {
         name: String,
         arguments: Vec<Type>,
     },
+    /// A trait bound carrying associated type equality constraints, such as
+    /// `IntoIterator<Item = T>` or `Iterator<Item = i32>`.
+    ConstrainedTrait {
+        name: String,
+        arguments: Vec<Type>,
+        bindings: Vec<(String, Type)>,
+    },
     Associated {
         base: Box<Type>,
         trait_name: Option<String>,
@@ -303,6 +310,14 @@ impl Type {
                     || return_type.contains_reference()
             }
             Self::Named { arguments, .. } => arguments.iter().any(Self::contains_reference),
+            Self::ConstrainedTrait {
+                arguments,
+                bindings,
+                ..
+            } => {
+                arguments.iter().any(Self::contains_reference)
+                    || bindings.iter().any(|(_, ty)| ty.contains_reference())
+            }
             Self::Associated {
                 base,
                 trait_arguments,
@@ -425,6 +440,21 @@ impl Type {
                 arguments: arguments
                     .iter()
                     .map(|argument| argument.substitute(substitutions))
+                    .collect(),
+            },
+            Self::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => Self::ConstrainedTrait {
+                name: name.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| argument.substitute(substitutions))
+                    .collect(),
+                bindings: bindings
+                    .iter()
+                    .map(|(assoc, ty)| (assoc.clone(), ty.substitute(substitutions)))
                     .collect(),
             },
             Self::Associated {
@@ -583,6 +613,30 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
             name: expected_name.clone(),
             arguments: merge_type_arguments(expected_arguments, actual_arguments)?,
         }),
+        (
+            Type::ConstrainedTrait {
+                name: expected_name,
+                arguments: expected_arguments,
+                bindings: expected_bindings,
+            },
+            Type::ConstrainedTrait {
+                name: actual_name,
+                arguments: actual_arguments,
+                bindings: actual_bindings,
+            },
+        ) if expected_name == actual_name && expected_bindings.len() == actual_bindings.len() => {
+            let arguments = merge_type_arguments(expected_arguments, actual_arguments)?;
+            let mut bindings = Vec::with_capacity(expected_bindings.len());
+            for (name, expected_ty) in expected_bindings {
+                let (_, actual_ty) = actual_bindings.iter().find(|(actual, _)| actual == name)?;
+                bindings.push((name.clone(), merge_types(expected_ty, actual_ty)?));
+            }
+            Some(Type::ConstrainedTrait {
+                name: expected_name.clone(),
+                arguments,
+                bindings,
+            })
+        }
         (expected, actual) if expected == actual => Some(expected.clone()),
         _ => None,
     }

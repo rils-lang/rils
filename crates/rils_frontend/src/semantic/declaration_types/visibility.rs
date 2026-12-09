@@ -94,6 +94,14 @@ impl DeclarationTypeResolver {
             Type::Named { name, arguments } => self
                 .inaccessible_type_path(name, module)
                 .or_else(|| children(arguments)),
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => self
+                .inaccessible_type_path(name, module)
+                .or_else(|| children(arguments))
+                .or_else(|| bindings.iter().find_map(|(_, ty)| child(ty))),
             Type::Tuple(types) => children(types),
             Type::Option(ty)
             | Type::Slice(ty)

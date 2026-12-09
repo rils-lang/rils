@@ -100,7 +100,10 @@ impl Analyzer {
         if self.inside_derive || callee.span().source.is_generated() {
             return;
         }
-        if let Expr::Member { object, name, span } = callee {
+        if let Expr::Member {
+            object, name, span, ..
+        } = callee
+        {
             self.result.method_sites.insert(
                 member_name_span(*span, name),
                 MethodSite {

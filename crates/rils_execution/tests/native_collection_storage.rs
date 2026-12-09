@@ -140,57 +140,6 @@ fn typed_constructor_dispatch_uses_the_same_result_witness_for_all_collections()
 }
 
 #[test]
-fn array_constructor_infers_missing_types_and_rejects_incompatible_partial_types() {
-    let context = NativeOwnedContext::default();
-    let actual = ty("Vec", Type::I32);
-    for (expected, compatible) in [
-        (None, true),
-        (Some(Type::Unknown), true),
-        (Some(ty("Vec", Type::Unknown)), true),
-        (Some(ty("VecDeque", Type::Unknown)), false),
-        (
-            Some(ty("Vec", Type::Option(Box::new(Type::Unknown)))),
-            false,
-        ),
-        (Some(actual.clone()), true),
-        (Some(ty("Vec", Type::String)), false),
-    ] {
-        let array = context
-            .storage()
-            .construct_array(
-                &Type::Array {
-                    element: Box::new(Type::I32),
-                    length: 2,
-                },
-                vec![
-                    rils_execution::value::native_i32(3).into(),
-                    rils_execution::value::native_i32(7).into(),
-                ],
-            )
-            .unwrap();
-        let result = call_native_constructor_symbol(
-            symbol("Vec", "from"),
-            vec![array],
-            &context,
-            expected.as_ref(),
-        )
-        .unwrap();
-        assert_eq!(
-            result.is_ok(),
-            compatible,
-            "expected {expected:?}: {result:?}"
-        );
-        if let Ok(value) = result {
-            assert_eq!(Type::of_value(&value), Some(actual.clone()));
-            assert_eq!(
-                value.with_native_view(|view| view.sequence_len()).unwrap(),
-                Ok(2)
-            );
-        }
-    }
-}
-
-#[test]
 fn collection_mutations_preserve_storage_on_type_and_borrow_errors() {
     for owner in COLLECTIONS {
         let value = NativeOwnedContext::default()

@@ -273,9 +273,14 @@ impl Interpreter {
                 &environment,
                 *span,
             ),
-            Expr::Member { object, name, span } => {
+            Expr::Member {
+                object,
+                name,
+                arguments,
+                span,
+            } => {
                 let field = self.field_access(expression, name);
-                if field.declared.is_some() {
+                let value = if field.declared.is_some() {
                     let owner = self.value_place(object, &environment, *span)?;
                     let owner = self.peel_place_deref_traits(
                         owner,
@@ -288,10 +293,29 @@ impl Interpreter {
                         &environment,
                         *span,
                     )?;
-                    self.read_field(owner, &field, &environment, *span)
+                    self.read_field(owner, &field, &environment, *span)?
                 } else {
-                    self.evaluate_member(object, &field, *span, environment)
+                    self.evaluate_member(object, &field, *span, environment.clone())?
+                };
+                if !arguments.is_empty()
+                    && let Some(bound) = value.as_callable::<crate::value::BoundMethod>()
+                {
+                    let specialized = self.specialize_user_function(
+                        bound.function.clone(),
+                        None,
+                        arguments,
+                        &environment,
+                        *span,
+                    )?;
+                    let function = specialized
+                        .into_callable::<UserFunction>()
+                        .expect("specialized user function");
+                    return Ok(Value::from_callable(Rc::new(BoundMethod {
+                        receiver: bound.receiver.clone(),
+                        function,
+                    })));
                 }
+                Ok(value)
             }
             Expr::Index { span, .. } => {
                 let place = self.value_place(expression, &environment, *span)?;

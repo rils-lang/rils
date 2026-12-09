@@ -135,6 +135,7 @@ impl Checker<'_> {
                 let callee = Expr::Member {
                     object: Box::new(object.clone()),
                     name: method.into(),
+                    arguments: Vec::new(),
                     span: object.span(),
                 };
                 let value = self.expression(&callee);

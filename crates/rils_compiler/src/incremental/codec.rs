@@ -314,6 +314,23 @@ impl Writer<'_> {
                 }
             }
             Type::Unknown => self.write_u8(24),
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => {
+                self.write_u8(25);
+                self.write_str(name)?;
+                self.write_usize(arguments.len())?;
+                for a in arguments {
+                    self.write_type(a, depth + 1)?;
+                }
+                self.write_usize(bindings.len())?;
+                for (assoc, value) in bindings {
+                    self.write_str(assoc)?;
+                    self.write_type(value, depth + 1)?;
+                }
+            }
         }
         Ok(())
     }
@@ -1381,6 +1398,26 @@ impl Reader<'_> {
                 Type::BoundVariable { name, bounds }
             }
             24 => Type::Unknown,
+            25 => {
+                let name = self.read_str()?;
+                let an = self.read_count(MAX_COLLECTION)?;
+                let mut arguments = Vec::with_capacity(an);
+                for _ in 0..an {
+                    arguments.push(self.read_type(depth + 1)?);
+                }
+                let bn = self.read_count(MAX_COLLECTION)?;
+                let mut bindings = Vec::with_capacity(bn);
+                for _ in 0..bn {
+                    let assoc = self.read_str()?;
+                    let value = self.read_type(depth + 1)?;
+                    bindings.push((assoc, value));
+                }
+                Type::ConstrainedTrait {
+                    name,
+                    arguments,
+                    bindings,
+                }
+            }
             _ => return Err("invalid Type tag".into()),
         })
     }

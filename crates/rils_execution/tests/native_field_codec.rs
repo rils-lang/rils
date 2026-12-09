@@ -758,21 +758,10 @@ fn empty_native_arrays_keep_transitive_element_declarations_without_runtime_cont
         .unwrap()
         .unwrap();
     assert_eq!(Type::of_value(&value), Some(ty));
-    let symbol = rils_builtins::builtin_member("Vec", "from")
-        .unwrap()
-        .native_symbol
-        .unwrap();
-    let converted = rils_execution::runtime_builtins::call_native_owned_symbol(
-        symbol,
-        vec![value],
-        &Default::default(),
-    )
-    .unwrap()
-    .unwrap();
-    let Value::Dynamic(object) = converted else {
-        panic!("native Vec")
+    let Value::Dynamic(object) = value else {
+        panic!("native array")
     };
-    let layout = object.descriptor().layout().sequence_item().unwrap();
+    let layout = object.descriptor().layout().array_item().unwrap();
     assert_eq!(layout.rils_type(), &Type::named("Item"));
     assert!(!layout.is_copy());
     assert_eq!(

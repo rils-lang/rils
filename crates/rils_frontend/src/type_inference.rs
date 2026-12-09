@@ -762,10 +762,123 @@ impl<'a> Inferencer<'a> {
         }
         match iterable_type {
             Type::Reference { inner, .. } => self.iterable_item_type(inner),
-            Type::Array { element, .. } => (**element).clone(),
+            Type::Array { element, .. } | Type::ArrayParameter { element, .. } => {
+                (**element).clone()
+            }
             _ => crate::standard_library::builtin_into_iterator_item_type(iterable_type)
                 .unwrap_or(Type::Unknown),
         }
+    }
+
+    pub(super) fn is_receiverless_trait_path(&self, callee: &Expr) -> bool {
+        let (segments, owner_arguments) = match callee {
+            Expr::Path { segments, .. } => (segments, &[][..]),
+            Expr::GenericPath {
+                segments,
+                owner_arguments,
+                ..
+            } => (segments, owner_arguments.as_slice()),
+            _ => return false,
+        };
+        let Some((method, owner)) = segments.split_last().filter(|(_, owner)| !owner.is_empty())
+        else {
+            return false;
+        };
+        let required = self.declaration_types.resolve(
+            &Type::Named {
+                name: owner.join("::"),
+                arguments: owner_arguments
+                    .iter()
+                    .map(|ty| self.syntax_type(ty))
+                    .collect(),
+            },
+            &self.module_path,
+        );
+        let Type::Named { name, .. } = &required else {
+            return false;
+        };
+        self.declaration_types.trait_parameters(name).is_some()
+            && self
+                .declaration_types
+                .trait_receiver_mode(&required, method)
+                .is_none()
+    }
+
+    pub(super) fn member_generic_parameter_names(
+        &self,
+        object_type: &Type,
+        member: &str,
+    ) -> Option<Vec<String>> {
+        let (target, _) = self
+            .declaration_types
+            .resolve_member_target(object_type, member);
+        let target = self
+            .bound_receiver(&target)
+            .unwrap_or_else(|| self.declaration_types.resolve_canonical(&target));
+        if let Some(instance) = self
+            .declaration_types
+            .source_method_instance(&target, member)
+            && !instance.method_parameters.is_empty()
+        {
+            return Some(
+                instance
+                    .method_parameters
+                    .into_iter()
+                    .map(|p| p.name)
+                    .collect(),
+            );
+        }
+        if let Type::BoundVariable { bounds, .. } = &target {
+            let candidates = self
+                .declaration_types
+                .bound_member_candidates(bounds, &target, member);
+            if let [(owner, _)] = candidates.as_slice()
+                && let Some(params) = self
+                    .declaration_types
+                    .trait_method_parameters(owner, member)
+                && !params.is_empty()
+            {
+                return Some(params.into_iter().map(|p| p.name).collect());
+            }
+        }
+        if let Some(builtin) = crate::standard_library::builtin_member_for_type(&target, member)
+            && !builtin.type_parameters.is_empty()
+        {
+            return Some(
+                builtin
+                    .type_parameters
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            );
+        }
+        let defaults = crate::standard_library::builtin_trait_default_candidates(member, |owner| {
+            self.declaration_types.implements_trait(&target, owner)
+                || self.has_declared_trait(&target, owner)
+        });
+        if let [(trait_name, _)] = defaults.as_slice()
+            && let Some(params) = self
+                .declaration_types
+                .trait_method_parameters(&Type::named(*trait_name), member)
+            && !params.is_empty()
+        {
+            return Some(params.into_iter().map(|p| p.name).collect());
+        }
+        if let Some(candidates) = self.declaration_types.member_candidates(&target, member) {
+            let eligible = candidates
+                .iter()
+                .filter(|(_, status)| *status == crate::semantic::TraitObligation::Satisfied)
+                .collect::<Vec<_>>();
+            if let [(required, _)] = eligible.as_slice()
+                && let Some(params) = self
+                    .declaration_types
+                    .trait_method_parameters(required, member)
+                && !params.is_empty()
+            {
+                return Some(params.into_iter().map(|p| p.name).collect());
+            }
+        }
+        None
     }
 
     fn define_binding(&mut self, name: &str, span: Span, binding: Binding) {
@@ -847,6 +960,21 @@ fn resolve_impl_self(ty: &Type, target: &Type) -> Type {
             arguments: arguments
                 .iter()
                 .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
+        },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: name.clone(),
+            arguments: arguments
+                .iter()
+                .map(|argument| resolve_impl_self(argument, target))
+                .collect(),
+            bindings: bindings
+                .iter()
+                .map(|(item, ty)| (item.clone(), resolve_impl_self(ty, target)))
                 .collect(),
         },
         Type::Associated {
@@ -943,6 +1071,11 @@ fn is_known(ty: &Type) -> bool {
             parameters: None, ..
         } => false,
         Type::Named { arguments, .. } => arguments.iter().all(is_known),
+        Type::ConstrainedTrait {
+            arguments,
+            bindings,
+            ..
+        } => arguments.iter().all(is_known) && bindings.iter().all(|(_, ty)| is_known(ty)),
         _ => true,
     }
 }

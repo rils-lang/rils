@@ -96,11 +96,12 @@ impl Checker<'_> {
                 self.typed_value(expression)
             }
             Expr::Variable { name, .. } => self.take_variable(name, expression),
-            Expr::Member { object, name, span }
-                if matches!(
-                    self.expression_types.get(expression),
-                    Some(Type::Function { .. })
-                ) =>
+            Expr::Member {
+                object, name, span, ..
+            } if matches!(
+                self.expression_types.get(expression),
+                Some(Type::Function { .. })
+            ) =>
             {
                 match self.receiver_mode(self.expression_types.get(object), name, None) {
                     Some(ReceiverMode::Owned) => self.expression(object),
@@ -323,7 +324,15 @@ impl Checker<'_> {
                 {
                     if let Some((root, _)) = place_root(object)
                         && let Some(binding) = self.lookup(&root)
-                        && (binding.ty.contains_reference() || may_carry_borrow(&binding.ty))
+                        && {
+                            let receiver_ty =
+                                self.expression_types.get(object).unwrap_or(&binding.ty);
+                            let target_ty = match receiver_ty {
+                                Type::Reference { inner, .. } => inner.as_ref(),
+                                other => other,
+                            };
+                            target_ty.contains_reference() || may_carry_borrow(target_ty)
+                        }
                         && self.receiver_mode(
                             self.expression_types.get(object),
                             name,

@@ -257,18 +257,38 @@ impl Interpreter {
                     .map_err(|message| RuntimeError::new(message, span))?;
             }
         }
-        if let (Some(return_type), Some(expected)) = (&function.return_type, expected)
-            && expected.is_concrete_type()
-        {
+        if let (Some(return_type), Some(expected)) = (&function.return_type, expected) {
             let known = substitutions
                 .iter()
                 .filter(|(_, ty)| !matches!(ty, Type::Unknown))
                 .map(|(name, ty)| (name.clone(), ty.clone()))
                 .collect();
-            let return_type =
-                expand_resolved_type(&return_type.substitute(&known), &function.closure, span)?;
-            infer_type_from_type(&return_type, expected, &mut substitutions)
-                .map_err(|message| RuntimeError::new(message, span))?;
+            if let (Type::Result(ok_pat, err_pat), Type::Result(ok_act, err_act)) =
+                (return_type, expected)
+            {
+                if ok_act.is_concrete_type() {
+                    let ok_pat =
+                        expand_resolved_type(&ok_pat.substitute(&known), &function.closure, span)?;
+                    infer_type_from_type(&ok_pat, ok_act, &mut substitutions)
+                        .map_err(|message| RuntimeError::new(message, span))?;
+                }
+                if err_act.is_concrete_type() {
+                    let known = substitutions
+                        .iter()
+                        .filter(|(_, ty)| !matches!(ty, Type::Unknown))
+                        .map(|(name, ty)| (name.clone(), ty.clone()))
+                        .collect();
+                    let err_pat =
+                        expand_resolved_type(&err_pat.substitute(&known), &function.closure, span)?;
+                    infer_type_from_type(&err_pat, err_act, &mut substitutions)
+                        .map_err(|message| RuntimeError::new(message, span))?;
+                }
+            } else if expected.is_concrete_type() {
+                let return_type =
+                    expand_resolved_type(&return_type.substitute(&known), &function.closure, span)?;
+                infer_type_from_type(&return_type, expected, &mut substitutions)
+                    .map_err(|message| RuntimeError::new(message, span))?;
+            }
         }
         rils_frontend::semantic::infer_callable_generics(
             &function.generic_parameters,
@@ -281,6 +301,60 @@ impl Interpreter {
             },
         )
         .map_err(|message| RuntimeError::new(message, span))?;
+        let declarations = function.closure.borrow().declaration_types();
+        for _ in 0..=function.generic_parameters.len() {
+            let mut changed = false;
+            let known: HashMap<String, Type> = substitutions
+                .iter()
+                .filter(|(_, ty)| ty.is_concrete_type())
+                .map(|(name, ty)| (name.clone(), ty.clone()))
+                .collect();
+            for parameter in &function.generic_parameters {
+                let Some(actual) = substitutions
+                    .get(&parameter.name)
+                    .filter(|ty| ty.is_concrete_type())
+                    .cloned()
+                else {
+                    continue;
+                };
+                for bound in &parameter.bounds {
+                    let resolved = declarations.resolve_canonical(
+                        &function
+                            .closure
+                            .borrow()
+                            .resolve_declaration_type(&bound.substitute(&known)),
+                    );
+                    let Type::ConstrainedTrait {
+                        name,
+                        arguments,
+                        bindings: assoc_bindings,
+                    } = resolved
+                    else {
+                        continue;
+                    };
+                    for (assoc, expected_ty) in assoc_bindings {
+                        let projected = declarations.resolve_canonical(&Type::Associated {
+                            base: Box::new(actual.clone()),
+                            trait_name: Some(name.clone()),
+                            trait_arguments: arguments.clone(),
+                            name: assoc,
+                            arguments: Vec::new(),
+                        });
+                        if projected.is_concrete_type() {
+                            let before = substitutions.clone();
+                            infer_type_from_type(&expected_ty, &projected, &mut substitutions)
+                                .map_err(|message| RuntimeError::new(message, span))?;
+                            if substitutions != before {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
         validate_generic_bounds(
             &function.generic_parameters,
             &substitutions,

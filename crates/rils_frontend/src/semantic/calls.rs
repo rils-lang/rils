@@ -131,7 +131,7 @@ pub(crate) fn resolve_project_calls(
                     if matches!(
                         expression,
                         Expr::Variable { .. } | Expr::Path { .. } | Expr::GenericPath { .. }
-                    ) && let Some(call) = resolve_callee(expression, &[], &context)
+                    ) && let Some(call) = resolve_callee(expression, &[], None, &context)
                     {
                         let call = match call {
                             ResolvedCall::Import { ref name, .. } => {
@@ -156,7 +156,8 @@ pub(crate) fn resolve_project_calls(
                 if !matches!(
                     results.resolved_call(id),
                     Some(ResolvedCall::SumConstructor { .. })
-                ) && let Some(call) = resolve_callee(callee, arguments, &context)
+                ) && let Some(call) =
+                    resolve_callee(callee, arguments, results.expression_type(id), &context)
                 {
                     results.resolve_call(id, call);
                 }
@@ -180,6 +181,7 @@ struct CallResolutionContext<'a> {
 fn resolve_callee(
     callee: &Expr,
     arguments: &[Expr],
+    call_result: Option<&Type>,
     context: &CallResolutionContext<'_>,
 ) -> Option<ResolvedCall> {
     let CallResolutionContext {
@@ -207,49 +209,138 @@ fn resolve_callee(
     }
     if let Some(definition) = callables
         .resolve(callee, expression_ids, results, namespace, *self_type)
-        .or_else(|| callables.resolve_member_call(callee, arguments, expression_ids, results))
+        .or_else(|| {
+            callables.resolve_member_call(callee, arguments, call_result, expression_ids, results)
+        })
     {
         return Some(ResolvedCall::Definition(definition));
     }
-    if let Expr::Path { segments, .. } = callee
+    if let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } = callee
         && let [.., _, member] = segments.as_slice()
-        && let Some(receiver) = arguments.first()
-        && let Some(receiver_type) = expression_ids
-            .get(receiver)
-            .and_then(|id| results.expression_type(id))
     {
+        let owner_arguments = match callee {
+            Expr::GenericPath {
+                owner_arguments, ..
+            } => owner_arguments.clone(),
+            _ => Vec::new(),
+        };
         let resolved_trait = callables.declarations.resolve(
-            &Type::named(segments[..segments.len() - 1].join("::")),
+            &Type::Named {
+                name: segments[..segments.len() - 1].join("::"),
+                arguments: owner_arguments,
+            },
             namespace,
         );
-        if let Some(call) = builtin_source_impl_call(
-            receiver_type,
-            Some(&resolved_trait),
-            member,
-            &callables.declarations,
-        ) {
-            return Some(call);
-        }
-        let receiver_type = match (
-            callables
-                .declarations
-                .trait_receiver_mode(&resolved_trait, member),
-            receiver_type,
-        ) {
-            (
-                Some(rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable),
-                Type::Reference { inner, .. },
-            ) => inner.as_ref(),
-            _ => receiver_type,
-        };
-        if let Some(definition) = callables.trait_method(receiver_type, &resolved_trait, member) {
-            return Some(ResolvedCall::Definition(definition));
-        }
-        if let Type::Named { name, .. } = &resolved_trait
-            && let Some(default) =
-                builtin_source_default_call(name, receiver_type, member, &callables.declarations)
+        if callables
+            .declarations
+            .trait_receiver_mode(&resolved_trait, member)
+            .is_some()
         {
-            return Some(default);
+            if let Some(receiver) = arguments.first()
+                && let Some(receiver_type) = expression_ids
+                    .get(receiver)
+                    .and_then(|id| results.expression_type(id))
+            {
+                if let Some(call) = builtin_source_impl_call(
+                    receiver_type,
+                    Some(&resolved_trait),
+                    member,
+                    &callables.declarations,
+                ) {
+                    return Some(call);
+                }
+                let receiver_type = match (
+                    callables
+                        .declarations
+                        .trait_receiver_mode(&resolved_trait, member),
+                    receiver_type,
+                ) {
+                    (
+                        Some(
+                            rils_builtins::ReceiverMode::Shared
+                            | rils_builtins::ReceiverMode::Mutable,
+                        ),
+                        Type::Reference { inner, .. },
+                    ) => inner.as_ref(),
+                    _ => receiver_type,
+                };
+                if let Some(definition) =
+                    callables.trait_method(receiver_type, &resolved_trait, member)
+                {
+                    return Some(ResolvedCall::Definition(definition));
+                }
+                if let Type::Named { name, .. } = &resolved_trait
+                    && let Some(default) = builtin_source_default_call(
+                        name,
+                        receiver_type,
+                        member,
+                        &callables.declarations,
+                    )
+                {
+                    return Some(default);
+                }
+            }
+        } else if let Type::Named {
+            name: trait_name, ..
+        } = &resolved_trait
+            && callables
+                .declarations
+                .trait_parameters(trait_name)
+                .is_some()
+            && let Some(result_ty) = call_result
+        {
+            let target = if crate::standard_library::builtin_trait_name(trait_name)
+                == Some("TryFrom")
+                && let Type::Result(ok, _) = result_ty
+            {
+                ok.as_ref()
+            } else {
+                result_ty
+            };
+            if target.is_type_witness() {
+                let arg_types = arguments
+                    .iter()
+                    .filter_map(|arg| {
+                        expression_ids
+                            .get(arg)
+                            .and_then(|id| results.expression_type(id))
+                            .cloned()
+                    })
+                    .collect::<Vec<_>>();
+                if arg_types.len() == arguments.len() {
+                    let candidates = callables
+                        .declarations
+                        .associated_trait_call_candidates(
+                            target,
+                            member,
+                            &arg_types,
+                            Some(result_ty),
+                        )
+                        .into_iter()
+                        .filter(|(_, candidate_trait, _)| {
+                            matches!(candidate_trait, Type::Named { name, .. } if name == trait_name
+                            || crate::standard_library::builtin_trait_name(name).is_some_and(|l| {
+                                crate::standard_library::builtin_trait_name(trait_name) == Some(l)
+                            }))
+                        })
+                        .collect::<Vec<_>>();
+                    if let [(resolved_target, resolved_trait, _)] = candidates.as_slice() {
+                        if let Some(definition) =
+                            callables.trait_method(resolved_target, resolved_trait, member)
+                        {
+                            return Some(ResolvedCall::Definition(definition));
+                        }
+                        if let Some(call) = builtin_source_impl_call(
+                            resolved_target,
+                            Some(resolved_trait),
+                            member,
+                            &callables.declarations,
+                        ) {
+                            return Some(call);
+                        }
+                    }
+                }
+            }
         }
     }
     if let Expr::Member { object, .. } = callee
@@ -317,6 +408,33 @@ fn resolve_callee(
                 builtin_source_impl_call(receiver, None, name, &callables.declarations)
             {
                 return Some(call);
+            }
+            let arg_types = arguments
+                .iter()
+                .filter_map(|arg| {
+                    expression_ids
+                        .get(arg)
+                        .and_then(|id| results.expression_type(id))
+                        .cloned()
+                })
+                .collect::<Vec<_>>();
+            if arg_types.len() == arguments.len() {
+                let candidates = callables.declarations.member_call_candidates_with_result(
+                    receiver,
+                    name,
+                    &arg_types,
+                    call_result,
+                );
+                if let [(required, _)] = candidates.as_slice()
+                    && let Some(call) = builtin_source_impl_call(
+                        receiver,
+                        Some(required),
+                        name,
+                        &callables.declarations,
+                    )
+                {
+                    return Some(call);
+                }
             }
             let intrinsic = match receiver {
                 Type::Integer(_) | Type::IntegerVariable(_) => crate::integer_method(name),
@@ -388,7 +506,7 @@ fn resolve_callee(
             if let Some((member, owner)) =
                 segments.split_last().filter(|(_, owner)| !owner.is_empty())
             {
-                let arguments = match callee {
+                let owner_arguments = match callee {
                     Expr::GenericPath {
                         owner_arguments, ..
                     } => owner_arguments.clone(),
@@ -397,10 +515,81 @@ fn resolve_callee(
                 let owner = callables.declarations.associated_owner(
                     &Type::Named {
                         name: owner.join("::"),
-                        arguments,
+                        arguments: owner_arguments,
                     },
                     namespace,
                 );
+                let mut trait_owner = owner.clone();
+                if let Type::Named {
+                    name: owner_name,
+                    arguments: owner_args,
+                } = &mut trait_owner
+                    && owner_args.is_empty()
+                {
+                    if let Some(params) = callables.declarations.type_parameter_names(owner_name) {
+                        owner_args.extend(
+                            params
+                                .into_iter()
+                                .map(|p| Type::Variable(format!("#owner:{owner_name}:{p}"))),
+                        );
+                    } else if let Some(builtin) =
+                        crate::standard_library::builtin_named_declaration(owner_name)
+                    {
+                        owner_args.extend(
+                            builtin
+                                .type_parameters
+                                .iter()
+                                .map(|p| Type::Variable(format!("#owner:{owner_name}:{p}"))),
+                        );
+                    }
+                }
+                let arg_types = arguments
+                    .iter()
+                    .filter_map(|arg| {
+                        expression_ids
+                            .get(arg)
+                            .and_then(|id| results.expression_type(id))
+                            .cloned()
+                    })
+                    .collect::<Vec<_>>();
+                if !arguments.is_empty() && arg_types.len() == arguments.len() {
+                    let candidates = callables.declarations.associated_trait_call_candidates(
+                        &trait_owner,
+                        member,
+                        &arg_types,
+                        call_result,
+                    );
+                    if let [(resolved_target, resolved_trait, _)] = candidates.as_slice() {
+                        if let Some(definition) =
+                            callables.trait_method(resolved_target, resolved_trait, member)
+                        {
+                            return Some(ResolvedCall::Definition(definition));
+                        }
+                        if let Some(call) = builtin_source_impl_call(
+                            resolved_target,
+                            Some(resolved_trait),
+                            member,
+                            &callables.declarations,
+                        ) {
+                            return Some(call);
+                        }
+                        if matches!(resolved_target, Type::Integer(_)) && member == "try_from" {
+                            let symbol = match arg_types.first() {
+                                Some(Type::Float(crate::types::FloatType::F32)) => {
+                                    "core::integer::try_from_f32"
+                                }
+                                Some(Type::Float(crate::types::FloatType::F64)) => {
+                                    "core::integer::try_from_f64"
+                                }
+                                _ => "core::integer::try_from",
+                            };
+                            return Some(ResolvedCall::NumericIntrinsic {
+                                symbol,
+                                receiver: None,
+                            });
+                        }
+                    }
+                }
                 if !matches!(&owner, Type::Named { name, .. } if callables.declarations.is_declared_type(name))
                     && let Some(import) = builtin_associated_import(&owner, member)
                 {
@@ -431,12 +620,14 @@ fn builtin_source_impl_call(
     method: &str,
     declarations: &DeclarationTypeResolver,
 ) -> Option<ResolvedCall> {
-    let (id, receiver) = declarations.builtin_impl_method(target, required, method)?;
+    let (id, receiver, trait_type) =
+        declarations.builtin_impl_method_with_trait(target, required, method)?;
     Some(ResolvedCall::BuiltinImpl {
         implementation: id.into(),
         method: method.into(),
         receiver,
         target: target.clone(),
+        trait_type,
     })
 }
 

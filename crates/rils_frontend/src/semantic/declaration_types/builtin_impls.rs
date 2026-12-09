@@ -1,5 +1,54 @@
 //! Standard-library templates enter the ordinary implementation query.
+use std::sync::OnceLock;
+
 use super::*;
+
+fn builtin_impl_declarations() -> &'static [obligations::ImplementationDeclaration] {
+    static DECLARATIONS: OnceLock<Vec<obligations::ImplementationDeclaration>> = OnceLock::new();
+    DECLARATIONS.get_or_init(|| {
+        crate::builtin_impls()
+            .iter()
+            .map(|implementation| {
+                let builtin_trait_key = match &implementation.trait_type {
+                    Type::Named { name, .. } | Type::ConstrainedTrait { name, .. } => {
+                        crate::standard_library::builtin_trait_name(name)
+                    }
+                    _ => None,
+                };
+                let builtin_target_key = match &implementation.target {
+                    Type::String => Some("string"),
+                    Type::Option(_) => Some("Option"),
+                    Type::Result(_, _) => Some("Result"),
+                    Type::Named { name, .. } => crate::standard_library::builtin_type_name(name),
+                    _ => None,
+                };
+                obligations::ImplementationDeclaration {
+                    builtin_id: Some(implementation.id),
+                    builtin_trait_key,
+                    builtin_target_key,
+                    method_locations: HashMap::new(),
+                    method_parameters: implementation
+                        .methods
+                        .iter()
+                        .map(|method| (method.name.clone(), method.generic_parameters.clone()))
+                        .collect(),
+                    target: implementation.target.clone(),
+                    trait_type: implementation.trait_type.clone(),
+                    parameters: implementation.generic_parameters.clone(),
+                    associated_types: implementation.associated_types.clone(),
+                    methods: implementation
+                        .methods
+                        .iter()
+                        .map(|method| method.name.clone())
+                        .collect(),
+                    field_traits: Vec::new(),
+                    derive_origin: None,
+                    module: implementation.module.clone(),
+                }
+            })
+            .collect()
+    })
+}
 
 impl Default for DeclarationTypeResolver {
     fn default() -> Self {
@@ -29,49 +78,35 @@ impl Default for DeclarationTypeResolver {
             host_flags: Default::default(),
             symbols: Default::default(),
             external_symbols: Default::default(),
-            implementations: crate::builtin_impls()
-                .iter()
-                .map(|implementation| obligations::ImplementationDeclaration {
-                    builtin_id: Some(implementation.id),
-                    method_locations: HashMap::new(),
-                    method_parameters: HashMap::new(),
-                    target: implementation.target.clone(),
-                    trait_type: implementation.trait_type.clone(),
-                    parameters: implementation.generic_parameters.clone(),
-                    associated_types: implementation.associated_types.clone(),
-                    methods: implementation
-                        .methods
-                        .iter()
-                        .map(|method| method.name.clone())
-                        .collect(),
-                    field_traits: Vec::new(),
-                    derive_origin: None,
-                    module: implementation.module.clone(),
-                })
-                .collect(),
+            implementations: builtin_impl_declarations().to_vec(),
         }
     }
 }
 
 impl DeclarationTypeResolver {
     pub fn builtin_impl_members(&self, target: &Type) -> Vec<(Type, String, Type)> {
-        let mut members = Vec::new();
-        for implementation in crate::builtin_impls() {
-            for method in &implementation.methods {
-                if self
-                    .builtin_impl_method(target, None, &method.name)
-                    .is_none_or(|(id, _)| id != implementation.id)
-                {
-                    continue;
+        static RECEIVER_METHODS: OnceLock<Vec<&'static str>> = OnceLock::new();
+        let receiver_methods = RECEIVER_METHODS.get_or_init(|| {
+            let mut names = Vec::new();
+            for implementation in crate::builtin_impls() {
+                for method in &implementation.methods {
+                    if crate::builtin_impls::receiver_mode(method).is_some()
+                        && !matches!(method.name.as_str(), "into" | "try_into")
+                        && !names.contains(&method.name.as_str())
+                    {
+                        names.push(Box::leak(method.name.clone().into_boxed_str()));
+                    }
                 }
-                let Some(method) =
-                    crate::specialize_builtin_impl(implementation.id, target, &method.name)
-                else {
-                    continue;
-                };
-                let Some(required) = crate::builtin_impl_trait(implementation.id, target) else {
-                    continue;
-                };
+            }
+            names
+        });
+        let mut members = Vec::new();
+        for &method_name in receiver_methods {
+            if let Some((id, Some(_), required)) =
+                self.builtin_impl_method_with_trait(target, None, method_name)
+                && let Some(method) =
+                    crate::specialize_builtin_impl(id, target, Some(&required), method_name)
+            {
                 let signature = Type::function(
                     method
                         .parameters
@@ -86,7 +121,51 @@ impl DeclarationTypeResolver {
                     method.name,
                     self.resolve_canonical(&signature),
                 ));
+            } else if method_name == "extend"
+                && !self.has_field(target, "extend")
+                && !self.has_inherent_method(target, "extend")
+                && self
+                    .member_candidates(target, "extend")
+                    .is_some_and(|candidates| {
+                        candidates
+                            .iter()
+                            .any(|(_, status)| *status == TraitObligation::Satisfied)
+                    })
+            {
+                members.push((
+                    Type::named("core::iter::Extend"),
+                    "extend".into(),
+                    Type::function(vec![Type::Variable("I".into())], Type::Unit),
+                ));
             }
+        }
+        if !self.has_field(target, "into") && !self.has_inherent_method(target, "into") {
+            members.push((
+                Type::named("core::convert::Into"),
+                "into".into(),
+                Type::function(Vec::new(), Type::Variable("T".into())),
+            ));
+        }
+        if !self.has_field(target, "try_into")
+            && !self.has_inherent_method(target, "try_into")
+            && (target.is_integer()
+                || target.is_float()
+                || self.implementations.iter().any(|declaration| {
+                    declaration.builtin_id.is_none()
+                        && declaration.builtin_trait_key == Some("TryFrom")
+                }))
+        {
+            members.push((
+                Type::named("core::convert::TryInto"),
+                "try_into".into(),
+                Type::function(
+                    Vec::new(),
+                    Type::Result(
+                        Box::new(Type::Variable("T".into())),
+                        Box::new(Type::Variable("Error".into())),
+                    ),
+                ),
+            ));
         }
         members
     }
@@ -96,7 +175,17 @@ impl DeclarationTypeResolver {
         target: &Type,
         required: Option<&Type>,
         member: &str,
-    ) -> Option<(&'static str, rils_builtins::ReceiverMode)> {
+    ) -> Option<(&'static str, Option<rils_builtins::ReceiverMode>)> {
+        self.builtin_impl_method_with_trait(target, required, member)
+            .map(|(id, receiver, _)| (id, receiver))
+    }
+
+    pub fn builtin_impl_method_with_trait(
+        &self,
+        target: &Type,
+        required: Option<&Type>,
+        member: &str,
+    ) -> Option<(&'static str, Option<rils_builtins::ReceiverMode>, Type)> {
         if !crate::builtin_impls().iter().any(|implementation| {
             implementation
                 .methods
@@ -125,14 +214,18 @@ impl DeclarationTypeResolver {
             if !declaration.methods.iter().any(|method| method == member) {
                 return None;
             }
-            self.implementation_bindings(declaration, &target, required.as_ref())?;
+            let bindings = self.implementation_bindings(declaration, &target, required.as_ref())?;
             let method = crate::builtin_impls()
                 .iter()
                 .find(|implementation| implementation.id == id)?
                 .methods
                 .iter()
                 .find(|method| method.name == member)?;
-            Some((id, crate::builtin_impls::receiver_mode(method)?))
+            let provided = self
+                .resolve(&declaration.trait_type, &declaration.module)
+                .substitute(&bindings);
+            let provided = self.trait_instance(&target, &provided).unwrap_or(provided);
+            Some((id, crate::builtin_impls::receiver_mode(method), provided))
         });
         let result = matches.next()?;
         matches.next().is_none().then_some(result)

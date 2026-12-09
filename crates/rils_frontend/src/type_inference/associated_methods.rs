@@ -38,6 +38,13 @@ impl Inferencer<'_> {
                         .iter()
                         .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
                 );
+            } else if let Some(builtin) = crate::standard_library::builtin_named_declaration(name) {
+                arguments.extend(
+                    builtin
+                        .type_parameters
+                        .iter()
+                        .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                );
             }
         }
         let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());

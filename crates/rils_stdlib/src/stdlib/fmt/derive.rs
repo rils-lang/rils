@@ -92,6 +92,7 @@ pub(super) fn expand(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseE
                             span,
                         }),
                         name: "write_derived_debug".into(),
+                        arguments: Vec::new(),
                         span,
                     }),
                     arguments: vec![Expr::Variable {

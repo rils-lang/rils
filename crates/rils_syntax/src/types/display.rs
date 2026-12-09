@@ -116,6 +116,24 @@ impl Type {
                 f.name(name, Nominal)?;
                 arguments(f, args)
             }
+            Self::ConstrainedTrait {
+                name,
+                arguments: args,
+                bindings,
+            } => {
+                f.name(name, Trait)?;
+                f.write_char('<')?;
+                list(f, args)?;
+                for (index, (assoc, ty)) in bindings.iter().enumerate() {
+                    if !args.is_empty() || index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    f.write_str(assoc)?;
+                    f.write_str(" = ")?;
+                    ty.write_type(f)?;
+                }
+                f.write_char('>')
+            }
             Self::Associated {
                 base,
                 trait_name,

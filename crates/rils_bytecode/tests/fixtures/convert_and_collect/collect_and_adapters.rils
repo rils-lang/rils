@@ -1,0 +1,113 @@
+// Iterator::collect with type annotations, method turbofish, lazy adapters, and generic functions.
+
+fn collect_generic<T, I: Iterator<Item = T>, B: FromIterator<T>>(iter: I) -> B {
+    iter.collect()
+}
+
+fn extend_generic<T, C: Extend<T>, I: IntoIterator<Item = T>>(target: &mut C, items: I) {
+    target.extend(items);
+}
+
+fn run() -> bool {
+    // 1. Target-annotated collect & turbofish collect
+    let annotated: Vec<i32> = (1i32..5i32).collect();
+    assert_eq!(annotated, Vec::from([1, 2, 3, 4]));
+
+    let turbo = (1i32..5i32).collect::<Vec<i32>>();
+    assert_eq!(turbo, Vec::from([1, 2, 3, 4]));
+
+    let dq = (10i32..13i32).collect::<VecDeque<i32>>();
+    assert_eq!(Vec::from(dq), Vec::from([10, 11, 12]));
+
+    let set = [3, 1, 2, 3, 1].into_iter().collect::<BTreeSet<i32>>();
+    assert_eq!(set.into_iter().collect::<Vec<i32>>(), Vec::from([1, 2, 3]));
+
+    let hset = [4, 5, 4, 6].into_iter().collect::<HashSet<i32>>();
+    assert_eq!(hset.len(), 3usize);
+
+    let mut heap = [2, 9, 4].into_iter().collect::<BinaryHeap<i32>>();
+    assert_eq!(heap.pop(), Some(9));
+
+    fn pair_ten(k: i32) -> (i32, i32) { (k, k * 10) }
+    let map = (1i32..4i32)
+        .map(pair_ten)
+        .collect::<BTreeMap<i32, i32>>();
+    assert_eq!(map.get_cloned(&2), Some(20));
+    assert_eq!(map.get_cloned(&3), Some(30));
+
+    fn pair_hundred(k: i32) -> (i32, i32) { (k, k + 100) }
+    let hmap = (1i32..3i32)
+        .map(pair_hundred)
+        .collect::<HashMap<i32, i32>>();
+    assert_eq!(hmap.get_cloned(&1), Some(101));
+
+    // 2. Collecting into string (chars, &str, string)
+    fn not_l(c: &char) -> bool { *c != 'l' }
+    let word = "hello".chars().filter(not_l).collect::<string>();
+    assert_eq!(word, "heo");
+
+    fn to_upper(s: &str) -> string { s.to_uppercase() }
+    let upper = ["ab", "cd"]
+        .into_iter()
+        .map(to_upper)
+        .collect::<string>();
+    assert_eq!(upper, "ABCD");
+
+    let joined: string = ["x", "y", "z"].into_iter().collect();
+    assert_eq!(joined, "xyz");
+
+    // 3. Chained lazy adapters -> collect
+    fn is_even(x: &i32) -> bool { *x % 2 == 0 }
+    fn triple(x: i32) -> i32 { x * 3 }
+    let pipeline = (0i32..20i32)
+        .filter(is_even)
+        .map(triple)
+        .skip(1usize)
+        .take(4usize)
+        .collect::<Vec<i32>>();
+    assert_eq!(pipeline, Vec::from([6, 12, 18, 24]));
+
+    let indexed = [10, 20, 30]
+        .into_iter()
+        .enumerate()
+        .collect::<BTreeMap<usize, i32>>();
+    assert_eq!(indexed.get_cloned(&0usize), Some(10));
+    assert_eq!(indexed.get_cloned(&2usize), Some(30));
+
+    fn even_half(x: i32) -> Option<i32> {
+        if x % 2 == 0 { Some(x / 2) } else { None }
+    }
+    let halves = [1, 2, 3, 4, 5, 6]
+        .into_iter()
+        .filter_map(even_half)
+        .collect::<Vec<i32>>();
+    assert_eq!(halves, Vec::from([1, 2, 3]));
+
+    let reversed = [1, 2, 3, 4]
+        .into_iter()
+        .rev()
+        .collect::<Vec<i32>>();
+    assert_eq!(reversed, Vec::from([4, 3, 2, 1]));
+
+    // 4. Generic functions with ConstrainedTrait bounds
+    fn inc(x: i32) -> i32 { x + 1 }
+    let generic_vec: Vec<i32> = collect_generic((5i32..8i32).map(inc));
+    assert_eq!(generic_vec, Vec::from([6, 7, 8]));
+
+    let mut target = Vec::from([1, 2]);
+    extend_generic(&mut target, [3, 4]);
+    extend_generic(&mut target, (5i32..7i32));
+    assert_eq!(target, Vec::from([1, 2, 3, 4, 5, 6]));
+
+    let mut text = string::from("a");
+    extend_generic(&mut text, ['b', 'c']);
+    assert_eq!(text, "abc");
+
+    // 5. FromIterator::from_iter trait-qualified call
+    let qualified_vec: Vec<i32> = FromIterator::from_iter([9, 8, 7]);
+    assert_eq!(qualified_vec, Vec::from([9, 8, 7]));
+
+    true
+}
+
+run()

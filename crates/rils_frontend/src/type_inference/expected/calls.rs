@@ -10,6 +10,228 @@ impl Inferencer<'_> {
         expected: &Type,
     ) {
         let callee_id = self.expression_ids.id(callee);
+        let call_id = self.expression_ids.id(expression);
+        if let Expr::Member {
+            object,
+            name,
+            arguments: turbofish,
+            ..
+        } = callee
+            && turbofish.is_empty()
+            && matches!(name.as_str(), "into" | "try_into")
+            && arguments.is_empty()
+            && let Some(receiver) = self
+                .result
+                .expression_types_by_id
+                .get(&self.expression_ids.id(object))
+                .cloned()
+        {
+            let target = self
+                .declaration_types
+                .member_target(&receiver, name)
+                .clone();
+            let resolved_target = self.resolve_type(&target);
+            let mut candidates = self.declaration_types.member_call_candidates_with_result(
+                &target,
+                name,
+                &[],
+                Some(expected),
+            );
+            if candidates.is_empty() && resolved_target != target {
+                candidates = self.declaration_types.member_call_candidates_with_result(
+                    &resolved_target,
+                    name,
+                    &[],
+                    Some(expected),
+                );
+                if candidates.len() == 1 {
+                    self.unify(&target, &resolved_target);
+                }
+            }
+            if let [
+                (
+                    _,
+                    Type::Function {
+                        parameters: Some(params),
+                        return_type,
+                    },
+                ),
+            ] = candidates.as_slice()
+            {
+                let callee_fn = Type::function(
+                    params.get(1..).unwrap_or(&[]).to_vec(),
+                    (**return_type).clone(),
+                );
+                self.result
+                    .expression_types_by_id
+                    .insert(callee_id, callee_fn);
+                self.unresolved.remove(&callee_id);
+                self.result
+                    .expression_types_by_id
+                    .insert(call_id, (**return_type).clone());
+                return;
+            }
+            if expected.is_type_witness() {
+                self.result
+                    .expression_types_by_id
+                    .insert(callee_id, Type::function(Vec::new(), expected.clone()));
+                self.unresolved.remove(&callee_id);
+                self.result
+                    .expression_types_by_id
+                    .insert(call_id, expected.clone());
+                return;
+            }
+        }
+        if self.is_receiverless_trait_path(callee) {
+            let (segments, owner_arguments) = match callee {
+                Expr::Path { segments, .. } => (segments, &[][..]),
+                Expr::GenericPath {
+                    segments,
+                    owner_arguments,
+                    ..
+                } => (segments, owner_arguments.as_slice()),
+                _ => unreachable!(),
+            };
+            if let Some((method, owner)) = segments.split_last() {
+                let required_trait = self.declaration_types.resolve(
+                    &Type::Named {
+                        name: owner.join("::"),
+                        arguments: owner_arguments
+                            .iter()
+                            .map(|ty| self.syntax_type(ty))
+                            .collect(),
+                    },
+                    &self.module_path,
+                );
+                if let Type::Named {
+                    name: trait_name, ..
+                } = &required_trait
+                {
+                    let target = if crate::standard_library::builtin_trait_name(trait_name)
+                        == Some("TryFrom")
+                        && let Type::Result(ok, _) = expected
+                    {
+                        ok.as_ref()
+                    } else {
+                        expected
+                    };
+                    if target.is_type_witness() {
+                        let arg_types = arguments
+                            .iter()
+                            .filter_map(|arg| {
+                                self.result
+                                    .expression_types_by_id
+                                    .get(&self.expression_ids.id(arg))
+                                    .cloned()
+                            })
+                            .collect::<Vec<_>>();
+                        if arg_types.len() == arguments.len() {
+                            let filter = |list: Vec<(Type, Type, Type)>| {
+                                list.into_iter()
+                                    .filter(|(_, candidate_trait, _)| {
+                                        matches!(candidate_trait, Type::Named { name, .. } if name == trait_name
+                                            || crate::standard_library::builtin_trait_name(name).is_some_and(|l| {
+                                                crate::standard_library::builtin_trait_name(trait_name) == Some(l)
+                                            }))
+                                    })
+                                    .collect::<Vec<_>>()
+                            };
+                            let mut candidates =
+                                filter(self.declaration_types.associated_trait_call_candidates(
+                                    target,
+                                    method,
+                                    &arg_types,
+                                    Some(expected),
+                                ));
+                            if candidates.is_empty() || candidates.len() > 1 {
+                                let fixed_args = arg_types
+                                    .iter()
+                                    .map(|ty| self.resolve_type(ty))
+                                    .collect::<Vec<_>>();
+                                if fixed_args != arg_types {
+                                    candidates = filter(
+                                        self.declaration_types.associated_trait_call_candidates(
+                                            target,
+                                            method,
+                                            &fixed_args,
+                                            Some(expected),
+                                        ),
+                                    );
+                                }
+                            }
+                            if let [(_, _, signature)] = candidates.as_slice()
+                                && let Type::Function {
+                                    parameters: Some(params),
+                                    return_type,
+                                } = signature
+                            {
+                                self.result
+                                    .expression_types_by_id
+                                    .insert(callee_id, signature.clone());
+                                self.unresolved.remove(&callee_id);
+                                for (param, argument) in params.iter().zip(arguments) {
+                                    let allow_reborrow = matches!(param, Type::Reference { .. });
+                                    self.apply_expected_type_mode(argument, param, allow_reborrow);
+                                }
+                                self.result
+                                    .expression_types_by_id
+                                    .insert(call_id, (**return_type).clone());
+                                return;
+                            }
+                            if expected.is_type_witness() {
+                                self.result
+                                    .expression_types_by_id
+                                    .insert(callee_id, Type::function(arg_types, expected.clone()));
+                                self.unresolved.remove(&callee_id);
+                                self.result
+                                    .expression_types_by_id
+                                    .insert(call_id, expected.clone());
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if matches!(callee, Expr::Path { .. } | Expr::GenericPath { .. })
+            && !self.is_receiverless_trait_path(callee)
+            && !matches!(
+                self.result.expression_types_by_id.get(&callee_id),
+                Some(Type::Function { .. })
+            )
+            && expected.is_type_witness()
+        {
+            let arg_types = arguments
+                .iter()
+                .filter_map(|arg| {
+                    self.result
+                        .expression_types_by_id
+                        .get(&self.expression_ids.id(arg))
+                        .cloned()
+                })
+                .collect::<Vec<_>>();
+            if arg_types.len() == arguments.len()
+                && let Some(signature) =
+                    self.associated_trait_call_type_with_result(callee, &arg_types, Some(expected))
+                && let Type::Function {
+                    parameters: Some(params),
+                    return_type,
+                } = &signature
+            {
+                self.result
+                    .expression_types_by_id
+                    .insert(callee_id, signature.clone());
+                self.unresolved.remove(&callee_id);
+                for (param, argument) in params.iter().zip(arguments) {
+                    let allow_reborrow = matches!(param, Type::Reference { .. });
+                    self.apply_expected_type_mode(argument, param, allow_reborrow);
+                }
+                self.result
+                    .expression_types_by_id
+                    .insert(call_id, (**return_type).clone());
+                return;
+            }
+        }
         let Some(Type::Function {
             parameters: Some(parameters),
             return_type,
@@ -35,6 +257,21 @@ impl Inferencer<'_> {
                 argument,
                 &parameter.substitute(&substitutions),
                 allow_reborrow,
+            );
+        }
+        if matches!(callee, Expr::Member { .. })
+            && !return_type.is_concrete_type()
+            && expected.is_type_witness()
+        {
+            self.result.expression_types_by_id.insert(
+                callee_id,
+                Type::function(
+                    parameters
+                        .iter()
+                        .map(|p| p.substitute(&substitutions))
+                        .collect(),
+                    expected.clone(),
+                ),
             );
         }
         self.record_compatible_type(expression, expected);

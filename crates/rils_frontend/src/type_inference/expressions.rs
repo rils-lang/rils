@@ -378,19 +378,42 @@ impl Inferencer<'_> {
                 self.expression(operand, returns);
                 self.syntax_type(target)
             }
-            Expr::Member { object, name, .. } => {
+            Expr::Member {
+                object,
+                name,
+                arguments,
+                ..
+            } => {
                 let object_type = self.expression(object, returns);
-                let member = self.field_type(&object_type, name);
+                let mut member = self.field_type(&object_type, name);
+                let mut effective_object = object_type.clone();
                 if member == Type::Unknown {
                     let resolved = self.resolve_type(&object_type);
                     if resolved != object_type {
-                        let member = self.field_type(&resolved, name);
-                        if member != Type::Unknown {
+                        let resolved_member = self.field_type(&resolved, name);
+                        if resolved_member != Type::Unknown {
                             self.unify(&object_type, &resolved);
-                            return member;
+                            member = resolved_member;
+                            effective_object = resolved;
                         }
                     }
+                }
+                if member == Type::Unknown {
+                    let resolved = self.resolve_type(&object_type);
                     self.unresolved_member(id, expression.span(), name, &resolved);
+                    return Type::Unknown;
+                }
+                if !arguments.is_empty()
+                    && let Some(param_names) =
+                        self.member_generic_parameter_names(&effective_object, name)
+                {
+                    let subs = param_names
+                        .into_iter()
+                        .zip(arguments.iter().map(|ty| self.syntax_type(ty)))
+                        .collect();
+                    member = self
+                        .declaration_types
+                        .resolve_canonical(&member.substitute(&subs));
                 }
                 member
             }
@@ -641,8 +664,18 @@ impl Inferencer<'_> {
                             .collect(),
                     ));
                 }
+                let is_integer_try_from = match callee.as_ref() {
+                    Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
+                        segments.last().is_some_and(|member| member == "try_from")
+                            && self
+                                .associated_owner(segments, &[])
+                                .is_some_and(|owner| matches!(owner, Type::Integer(_)))
+                    }
+                    _ => false,
+                };
                 let callee_type = self
                     .partial_member_call_type(callee, &argument_types, id)
+                    .or_else(|| self.associated_trait_call_type(callee, &argument_types))
                     .or_else(|| {
                         (callee_type == Type::Unknown)
                             .then(|| self.constrained_member_call_type(callee, &argument_types))
@@ -651,6 +684,15 @@ impl Inferencer<'_> {
                     .or_else(|| self.trait_call_type(callee, &argument_types))
                     .or_else(|| self.builtin_receiver_call_type(callee, &argument_types))
                     .unwrap_or(callee_type);
+                let callee_type = if is_integer_try_from
+                    && self
+                        .associated_trait_call_type(callee, &argument_types)
+                        .is_none()
+                {
+                    Type::Unknown
+                } else {
+                    callee_type
+                };
                 if matches!(callee_type, Type::Function { .. }) {
                     self.unresolved.remove(&self.expression_ids.id(callee));
                 }
@@ -697,9 +739,69 @@ impl Inferencer<'_> {
                     };
                     return self.sum_instance_type(callee, inferred);
                 }
-                let result = self.call_result(&callee_type, &argument_types);
+                let mut result = self.call_result(&callee_type, &argument_types);
+                let mut had_unbound_method_generic = false;
+                if let Expr::Member {
+                    object,
+                    name,
+                    arguments: turbofish,
+                    ..
+                } = callee.as_ref()
+                    && turbofish.is_empty()
+                    && let Some(object_ty) = self
+                        .result
+                        .expression_types_by_id
+                        .get(&self.expression_ids.id(object))
+                        .cloned()
+                    && let Some(param_names) = self.member_generic_parameter_names(&object_ty, name)
+                    && let Type::Function {
+                        parameters: Some(formal),
+                        ..
+                    } = &callee_type
+                {
+                    // Replace return-only unbound method-level type parameters (such as `B`
+                    // in `Iterator::collect<B>`) with `Type::Unknown` so inference either
+                    // resolves them from context or diagnoses them cleanly without altering
+                    // argument-inferred methods like `Option::and_then<U>`.
+                    let mut bound_by_args = HashMap::new();
+                    for (expected, actual) in formal.iter().zip(&argument_types) {
+                        infer_type_variables(expected, actual, &mut bound_by_args);
+                    }
+                    let unbound: HashMap<String, Type> = param_names
+                        .into_iter()
+                        .filter(|param| {
+                            !bound_by_args.contains_key(param) && {
+                                let probe = HashMap::from([(param.clone(), Type::Unknown)]);
+                                formal.iter().all(|p| p.substitute(&probe) == *p)
+                            }
+                        })
+                        .map(|param| (param, Type::Unknown))
+                        .collect();
+                    if !unbound.is_empty() {
+                        let replaced = result.substitute(&unbound);
+                        if replaced != result {
+                            had_unbound_method_generic = true;
+                            result = replaced;
+                        }
+                    }
+                }
                 if result == Type::Unknown {
                     self.check_call_target(callee, &callee_type);
+                }
+                let is_return_inferred_member = matches!(
+                    callee.as_ref(),
+                    Expr::Member { name, .. } if matches!(name.as_str(), "into" | "try_into")
+                );
+                if !result.is_type_witness()
+                    && matches!(callee_type, Type::Function { .. })
+                    && !self
+                        .unresolved
+                        .contains_key(&self.expression_ids.id(callee))
+                    && (had_unbound_method_generic
+                        || is_return_inferred_member
+                        || self.is_receiverless_trait_path(callee))
+                {
+                    self.require_value_type(expression, "call result");
                 }
                 if arguments.is_empty()
                     && let Expr::Path { segments, .. } = callee.as_ref()

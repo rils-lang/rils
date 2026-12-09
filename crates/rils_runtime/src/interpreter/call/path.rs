@@ -26,11 +26,17 @@ pub(super) fn resolve_associated_path(
     {
         return native_declared_member(owner, member, span);
     }
-    if let Some(selector) = builtin_impl_selector(&target, member, &environment) {
-        return Ok(selector);
-    }
-    if let Some(function) = source_associated_method(&target, member, &environment) {
-        return Ok(function);
+    let is_trait_or_alias = matches!(
+        base,
+        crate::value::Declaration::TraitType(_) | crate::value::Declaration::TypeAlias(_)
+    );
+    if !is_trait_or_alias {
+        if let Some(selector) = builtin_impl_selector(&target, member, &environment) {
+            return Ok(selector);
+        }
+        if let Some(function) = source_associated_method(&target, member, &environment) {
+            return Ok(function);
+        }
     }
     match base {
         crate::value::Declaration::TypeAlias(alias) => {
@@ -47,8 +53,19 @@ pub(super) fn resolve_associated_path(
                 span,
             )?;
             let Type::Named { name, .. } = &target else {
-                if let Some(owner) = rils_frontend::standard_library::builtin_owner_name(&target) {
+                if let Some(owner) = rils_frontend::standard_library::builtin_owner_name(&target)
+                    && rils_builtins::builtin_member(owner, member)
+                        .is_some_and(|member| member.native_symbol.is_some())
+                {
                     return native_declared_member(owner, member, span);
+                }
+                if let Some(function) = source_associated_method(&target, member, &environment) {
+                    return Ok(function);
+                }
+                if let Some(selector) =
+                    builtin_receiverless_trait_selector(&target, member, &environment)
+                {
+                    return Ok(selector);
                 }
                 return Err(RuntimeError::new(
                     format!("type `{target}` has no associated function `{member}`"),
@@ -75,6 +92,17 @@ pub(super) fn resolve_associated_path(
             )
         }
         crate::value::Declaration::StructType(definition) => {
+            if let Some(method) = definition.methods.borrow().get(member).cloned() {
+                return Ok(Value::from_callable(method));
+            }
+            if let Some(selector) = parameterized_builtin_receiverless_trait_selector(
+                &target,
+                member,
+                &definition.trait_methods,
+                &environment,
+            ) {
+                return Ok(selector);
+            }
             let method = select_method(
                 &definition.methods,
                 &definition.trait_methods,
@@ -82,14 +110,31 @@ pub(super) fn resolve_associated_path(
                 &target,
             )
             .map_err(|traits| RuntimeError::new(format!("method `{member}` {}", traits), span))?;
-            method.map(Value::from_callable).ok_or_else(|| {
-                RuntimeError::new(
-                    format!("struct `{root}` has no associated function `{member}`"),
-                    span,
-                )
-            })
+            if let Some(method) = method {
+                return Ok(Value::from_callable(method));
+            }
+            if let Some(selector) =
+                builtin_receiverless_trait_selector(&target, member, &environment)
+            {
+                return Ok(selector);
+            }
+            Err(RuntimeError::new(
+                format!("struct `{root}` has no associated function `{member}`"),
+                span,
+            ))
         }
         crate::value::Declaration::EnumType(definition) => {
+            if let Some(method) = definition.methods.borrow().get(member).cloned() {
+                return Ok(Value::from_callable(method));
+            }
+            if let Some(selector) = parameterized_builtin_receiverless_trait_selector(
+                &target,
+                member,
+                &definition.trait_methods,
+                &environment,
+            ) {
+                return Ok(selector);
+            }
             if let Some(method) = select_method(
                 &definition.methods,
                 &definition.trait_methods,
@@ -100,24 +145,32 @@ pub(super) fn resolve_associated_path(
             {
                 return Ok(Value::from_callable(method));
             }
-            let variant = definition
+            if let Some(variant) = definition
                 .variants
                 .iter()
                 .find(|variant| enum_variant_name(variant) == member)
-                .ok_or_else(|| {
-                    RuntimeError::new(format!("enum `{root}` has no variant `{member}`"), span)
-                })?;
-            match variant {
-                EnumVariant::Unit { .. }
-                | EnumVariant::Tuple { .. }
-                | EnumVariant::Record { .. } => {
-                    Ok(Value::from_callable(Rc::new(VariantConstructor {
-                        type_definition: definition,
-                        variant: member.into(),
-                        environment: owner_environment,
-                    })))
-                }
+            {
+                return match variant {
+                    EnumVariant::Unit { .. }
+                    | EnumVariant::Tuple { .. }
+                    | EnumVariant::Record { .. } => {
+                        Ok(Value::from_callable(Rc::new(VariantConstructor {
+                            type_definition: definition,
+                            variant: member.into(),
+                            environment: owner_environment,
+                        })))
+                    }
+                };
             }
+            if let Some(selector) =
+                builtin_receiverless_trait_selector(&target, member, &environment)
+            {
+                return Ok(selector);
+            }
+            Err(RuntimeError::new(
+                format!("enum `{root}` has no variant `{member}`"),
+                span,
+            ))
         }
         crate::value::Declaration::TraitType(definition) => {
             if !definition
@@ -155,6 +208,17 @@ pub(super) fn resolve_associated_path(
                 environment,
             })))
         }
+        crate::value::Declaration::BuiltinType(_) => {
+            if let Some(selector) =
+                builtin_receiverless_trait_selector(&target, member, &environment)
+            {
+                return Ok(selector);
+            }
+            Err(RuntimeError::new(
+                format!("`{root}` has no associated function `{member}`"),
+                span,
+            ))
+        }
         _ => Err(RuntimeError::new(
             format!("`{root}` is not a struct or enum type"),
             span,
@@ -176,6 +240,8 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
         return Ok(selector);
     }
     if let Some((declaration, _)) = rils_frontend::standard_library::builtin_type_arguments(&target)
+        && rils_builtins::builtin_member(declaration.path, member)
+            .is_some_and(|member| member.native_symbol.is_some())
     {
         return native_declared_member(declaration.path, member, span);
     }
@@ -191,6 +257,9 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
             environment.clone(),
             span,
         );
+    }
+    if let Some(selector) = builtin_receiverless_trait_selector(&target, member, environment) {
+        return Ok(selector);
     }
     let mut traits = rils_builtins::BUILTINS.iter().filter(|declaration| {
         declaration.kind == rils_builtins::BuiltinKind::Trait
@@ -239,12 +308,89 @@ fn builtin_impl_selector(
     environment: &EnvironmentRef,
 ) -> Option<Value> {
     let resolver = environment.borrow().declaration_types();
-    let (implementation, _) = resolver.builtin_impl_method(target, None, member)?;
-    let required =
-        resolver.resolve_canonical(&rils_frontend::builtin_impl_trait(implementation, target)?);
+    if resolver.has_inherent_method(target, member) {
+        return None;
+    }
+    let (_, receiver, required) = resolver.builtin_impl_method_with_trait(target, None, member)?;
+    receiver?;
     Some(Value::from_callable(Rc::new(TraitMethodSelector {
         target: Some(target.clone()),
         trait_name: required,
+        method_name: member.into(),
+        environment: environment.clone(),
+    })))
+}
+
+fn parameterized_builtin_receiverless_trait_selector(
+    target: &Type,
+    member: &str,
+    trait_methods: &std::cell::RefCell<HashMap<String, HashMap<String, Rc<UserFunction>>>>,
+    environment: &EnvironmentRef,
+) -> Option<Value> {
+    let mut matches = rils_builtins::BUILTINS.iter().filter(|decl| {
+        decl.kind == rils_builtins::BuiltinKind::Trait
+            && !decl.type_parameters.is_empty()
+            && decl.members.iter().any(|m| {
+                m.name == member
+                    && matches!(
+                        m.kind,
+                        rils_builtins::BuiltinMemberKind::Method
+                            | rils_builtins::BuiltinMemberKind::AssociatedFunction
+                    )
+                    && m.receiver.is_none()
+            })
+    });
+    let decl = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let has_conflicting_trait = trait_methods.borrow().iter().any(|(trait_name, methods)| {
+        let base_trait = trait_name.split('<').next().unwrap_or(trait_name);
+        methods.contains_key(member)
+            && rils_frontend::standard_library::builtin_trait_name(base_trait) != Some(decl.path)
+    });
+    if has_conflicting_trait {
+        return None;
+    }
+    builtin_receiverless_trait_selector(target, member, environment)
+}
+
+fn builtin_receiverless_trait_selector(
+    target: &Type,
+    member: &str,
+    environment: &EnvironmentRef,
+) -> Option<Value> {
+    if environment
+        .borrow()
+        .declaration_types()
+        .has_inherent_method(target, member)
+    {
+        return None;
+    }
+    let mut matches = rils_builtins::BUILTINS.iter().filter(|decl| {
+        decl.kind == rils_builtins::BuiltinKind::Trait
+            && decl.members.iter().any(|m| {
+                m.name == member
+                    && matches!(
+                        m.kind,
+                        rils_builtins::BuiltinMemberKind::Method
+                            | rils_builtins::BuiltinMemberKind::AssociatedFunction
+                    )
+                    && m.receiver.is_none()
+            })
+    });
+    let decl = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let trait_path = rils_builtins::native_definitions::TRAIT_EXPORTS
+        .iter()
+        .find(|(_, name)| *name == decl.path)
+        .map(|(module, name)| format!("{module}::{name}"))
+        .unwrap_or_else(|| decl.path.to_owned());
+    Some(Value::from_callable(Rc::new(TraitMethodSelector {
+        target: Some(target.clone()),
+        trait_name: Type::named(trait_path),
         method_name: member.into(),
         environment: environment.clone(),
     })))
