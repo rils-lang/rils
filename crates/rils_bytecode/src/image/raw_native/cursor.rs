@@ -13,14 +13,18 @@ use crate::{
         borrow::{HeapTempGuard, VmCallable, VmStrRef},
         bridge::{self, SlotReadMode},
         containers::{
-            SPLIT_EMPTY, SPLIT_SINGLE_BYTE, VmCursor, VmCursorState, VmLazyAdapter, VmLazyKind,
-            VmLazySource,
+            SPLIT_EMPTY, SPLIT_SINGLE_BYTE, VmCursor, VmCursorState, VmIntoIterPlan, VmLazyAdapter,
+            VmLazyKind, VmLazySource,
+            key_ops::{CloneDispatch, OrdDispatch},
+            resolve_lazy_source_layout,
         },
         raw_ops,
         vm_op::{DirectLocalBorrow, SlotRef},
     },
     types::{IntegerType, Type},
 };
+
+mod adapters;
 
 #[derive(Clone, Copy)]
 pub(in crate::image) enum LazySourcePlan {
@@ -34,7 +38,7 @@ pub(in crate::image) enum LazySourcePlan {
     Dynamic,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(in crate::image) enum CursorPlan {
     StrSplit,
     StrChars,
@@ -64,12 +68,73 @@ pub(in crate::image) enum CursorPlan {
         opt_layout: Option<LayoutId>,
         opt_item_offset: u32,
     },
+    Zip {
+        source: LazySourcePlan,
+        second: VmIntoIterPlan,
+        left_offset: u32,
+        right_offset: u32,
+        left_layout: LayoutId,
+        right_layout: LayoutId,
+    },
+    Chain {
+        source: LazySourcePlan,
+        second: VmIntoIterPlan,
+    },
+    FlatMap {
+        source: LazySourcePlan,
+        inner_item_layout: LayoutId,
+        iterable_layout: LayoutId,
+        into_iter: VmIntoIterPlan,
+    },
+    Flatten {
+        source: LazySourcePlan,
+        iterable_layout: LayoutId,
+        into_iter: VmIntoIterPlan,
+    },
+    TakeWhile {
+        source: LazySourcePlan,
+        ref_layout: Option<LayoutId>,
+    },
+    SkipWhile {
+        source: LazySourcePlan,
+        ref_layout: Option<LayoutId>,
+    },
+    Copied {
+        source: LazySourcePlan,
+        ref_layout: LayoutId,
+    },
+    Cloned {
+        source: LazySourcePlan,
+        ref_layout: LayoutId,
+        clone: Box<CloneDispatch>,
+    },
+    MinMax {
+        is_max: bool,
+        source: LazySourcePlan,
+        item_layout: LayoutId,
+        opt_item_offset: u32,
+        ord: Box<OrdDispatch>,
+    },
     Next {
         item_layout: LayoutId,
         item_offset: u32,
         fallback_import: u32,
         may_be_lazy: bool,
     },
+}
+
+impl CursorPlan {
+    #[inline]
+    pub(in crate::image) fn is_non_reentrant(&self) -> bool {
+        match self {
+            Self::Next {
+                may_be_lazy: true, ..
+            }
+            | Self::MinMax { .. } => false,
+            Self::Zip { second, .. } | Self::Chain { second, .. } => second.is_non_reentrant(),
+            _ => true,
+        }
+    }
 }
 
 fn is_str_ref(slot: SlotRef, layouts: &LayoutTable) -> bool {
@@ -81,44 +146,10 @@ fn resolve_lazy_source(
     layouts: &LayoutTable,
     module: &BytecodeModule,
 ) -> (LazySourcePlan, Option<LayoutId>) {
-    let layout = layouts.get(arg0.layout_id);
-    if let VmLayoutKind::VmCursor { item_layout, .. } = layout.kind {
-        return (LazySourcePlan::Cursor, item_layout);
-    }
-    if let Type::Named { name, arguments } = &layout.ty {
-        if let Some(methods) = module
-            .iterators
-            .get(&layout.ty.to_string())
-            .or_else(|| module.iterators.get(name))
-            && let Some(next_function) = methods.next
-            && let Some(next_fn) = module.functions.get(next_function)
-            && next_fn.capture_count == 0
-            && next_fn.parameter_count == 1
-            && let Some(ref_layout) = layouts.layout_id(&next_fn.parameter_types[0])
-            && let Some(option_layout) = layouts.layout_id(&next_fn.return_type)
-            && let VmLayoutKind::Option { item, item_offset } = layouts.get(option_layout).kind
-        {
-            return (
-                LazySourcePlan::Script {
-                    next_function,
-                    ref_layout,
-                    option_layout,
-                    item_offset,
-                },
-                Some(item),
-            );
-        }
-        if matches!(name.as_str(), "Range" | "core::ops::Range")
-            && arguments.len() == 1
-            && let Some(item_layout) = layouts.layout_id(&arguments[0])
-        {
-            return (LazySourcePlan::Dynamic, Some(item_layout));
-        }
-    }
-    (LazySourcePlan::Dynamic, None)
+    resolve_lazy_source_layout(arg0.layout_id, layouts, module)
 }
 
-fn callable_param0_and_return(
+pub(super) fn callable_param0_and_return(
     arg: SlotRef,
     layouts: &LayoutTable,
 ) -> Option<(Option<LayoutId>, Option<LayoutId>)> {
@@ -251,8 +282,24 @@ pub(in crate::image) fn link_cursor(
                     opt_item_offset,
                 });
             }
-            _ => {}
+            _ => {
+                if let Some(plan) = adapters::link_extra_adapters(
+                    member_name,
+                    dst_item_layout,
+                    args,
+                    layouts,
+                    module,
+                ) {
+                    return Some(plan);
+                }
+            }
         }
+    }
+
+    if owner_name == "Iterator"
+        && let Some(plan) = adapters::link_min_max(member_name, dst, args, layouts, module)
+    {
+        return Some(plan);
     }
 
     if member_name == "next"
@@ -288,7 +335,7 @@ pub(in crate::image) fn link_cursor(
 }
 
 impl VirtualMachine<'_> {
-    fn take_lazy_source(
+    pub(super) fn take_lazy_source(
         &self,
         base: *mut u8,
         frame_depth: u16,
@@ -367,7 +414,7 @@ impl VirtualMachine<'_> {
         }
     }
 
-    fn take_fn_mut_callable(
+    pub(super) fn take_fn_mut_callable(
         &self,
         base: *mut u8,
         slot: SlotRef,
@@ -399,7 +446,7 @@ impl VirtualMachine<'_> {
         base: *mut u8,
         frame_depth: u16,
         dst: SlotRef,
-        plan: CursorPlan,
+        plan: &CursorPlan,
         args: &[SlotRef],
         direct_arg0: Option<DirectLocalBorrow>,
         span: Span,
@@ -467,7 +514,7 @@ impl VirtualMachine<'_> {
             }
             CursorPlan::Take { source } => {
                 let remaining = unsafe { *base.add(args[1].byte_offset as usize).cast::<usize>() };
-                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let source = self.take_lazy_source(base, frame_depth, args[0], *source, span)?;
                 let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
                     source,
                     kind: VmLazyKind::Take { remaining },
@@ -483,12 +530,12 @@ impl VirtualMachine<'_> {
                 item_layout,
             } => {
                 let remaining = unsafe { *base.add(args[1].byte_offset as usize).cast::<usize>() };
-                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let source = self.take_lazy_source(base, frame_depth, args[0], *source, span)?;
                 let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
                     source,
                     kind: VmLazyKind::Skip {
                         remaining,
-                        item_layout,
+                        item_layout: *item_layout,
                     },
                 })));
                 unsafe {
@@ -498,7 +545,7 @@ impl VirtualMachine<'_> {
                 Ok(())
             }
             CursorPlan::Enumerate { source } => {
-                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let source = self.take_lazy_source(base, frame_depth, args[0], *source, span)?;
                 let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
                     source,
                     kind: VmLazyKind::Enumerate { index: 0 },
@@ -520,12 +567,12 @@ impl VirtualMachine<'_> {
                         return Err(err);
                     }
                 };
-                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let source = self.take_lazy_source(base, frame_depth, args[0], *source, span)?;
                 let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
                     source,
                     kind: VmLazyKind::Map {
                         func,
-                        inner_item_layout,
+                        inner_item_layout: *inner_item_layout,
                     },
                 })));
                 unsafe {
@@ -543,10 +590,13 @@ impl VirtualMachine<'_> {
                         return Err(err);
                     }
                 };
-                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let source = self.take_lazy_source(base, frame_depth, args[0], *source, span)?;
                 let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
                     source,
-                    kind: VmLazyKind::Filter { func, ref_layout },
+                    kind: VmLazyKind::Filter {
+                        func,
+                        ref_layout: *ref_layout,
+                    },
                 })));
                 unsafe {
                     ptr::write(dst_ptr.cast::<VmCursor>(), cursor);
@@ -568,14 +618,14 @@ impl VirtualMachine<'_> {
                             return Err(err);
                         }
                     };
-                let source = self.take_lazy_source(base, frame_depth, args[0], source, span)?;
+                let source = self.take_lazy_source(base, frame_depth, args[0], *source, span)?;
                 let cursor = VmCursor::new(VmCursorState::Lazy(Box::new(VmLazyAdapter {
                     source,
                     kind: VmLazyKind::FilterMap {
                         func,
-                        inner_item_layout,
-                        opt_layout,
-                        opt_item_offset,
+                        inner_item_layout: *inner_item_layout,
+                        opt_layout: *opt_layout,
+                        opt_item_offset: *opt_item_offset,
                     },
                 })));
                 unsafe {
@@ -593,14 +643,14 @@ impl VirtualMachine<'_> {
                 let Some((_, target)) =
                     self.resolve_direct_ref(base, frame_depth, args[0], direct_arg0, true, span)?
                 else {
-                    return self.exec_call_native(base, dst, fallback_import, args, span);
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
                 };
                 let cursor = unsafe { &mut *target.cast::<VmCursor>() };
                 let has_item = unsafe {
                     self.advance_cursor_into_slot(
                         cursor,
-                        dst_ptr.add(item_offset as usize),
-                        item_layout,
+                        dst_ptr.add(*item_offset as usize),
+                        *item_layout,
                         span,
                     )
                 };
@@ -612,6 +662,7 @@ impl VirtualMachine<'_> {
                 }
                 Ok(())
             }
+            other => self.exec_extra_cursor_raw(base, frame_depth, dst, other, args, span),
         }
     }
 }

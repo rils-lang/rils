@@ -737,16 +737,34 @@ impl Analyzer {
             .diagnostics
             .extend(inference.pattern_diagnostics.iter().cloned());
         self.result.pattern_diagnostics = inference.pattern_diagnostics;
+        let stdlib_generated_sources: HashSet<SourceId> = program
+            .generated_sources
+            .iter()
+            .filter(|source| {
+                source.name.starts_with("<stdlib-impl:") || source.name.starts_with("<stdlib:")
+            })
+            .map(|source| source.id)
+            .collect();
         self.result.bound_trait_members.extend(
             inference
                 .bound_receivers
                 .iter()
+                .filter(|(id, _)| {
+                    stdlib_generated_sources.is_empty()
+                        || !stdlib_generated_sources.contains(&id.source)
+                })
                 .map(|(id, receiver)| (*id, declaration_types.bound_methods(receiver))),
         );
-        self.result.collect_member_completions(
-            &declaration_types,
-            inference.expression_types_by_id.values(),
-        );
+        let completion_types = inference
+            .expression_types_by_id
+            .iter()
+            .filter(|(id, _)| {
+                stdlib_generated_sources.is_empty()
+                    || !stdlib_generated_sources.contains(&id.source)
+            })
+            .map(|(_, ty)| ty);
+        self.result
+            .collect_member_completions(&declaration_types, completion_types);
         // Every checker consumes the same immutable source AST. Canonical Host
         // identities live in side tables and must not be written back into syntax.
         let checker_expression_ids =

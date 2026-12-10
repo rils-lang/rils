@@ -571,6 +571,18 @@ impl Checker<'_> {
                 );
             }
         }
+        let _ = crate::semantic::infer_callable_generics(
+            &instance.method_parameters,
+            &mut bindings,
+            |bound, known| {
+                self.declaration_types.resolve_canonical(
+                    &self
+                        .declaration_types
+                        .resolve(bound, &instance.method_module)
+                        .substitute(known),
+                )
+            },
+        );
         self.infer_constrained_trait_bindings(&instance.method_parameters, &mut bindings);
         for parameter in &instance.method_parameters {
             let Some(actual) = bindings
@@ -617,7 +629,7 @@ impl Checker<'_> {
         }
     }
 
-    fn generic_assumptions(&self) -> HashMap<String, Type> {
+    pub(super) fn generic_assumptions(&self) -> HashMap<String, Type> {
         self.generic_bounds
             .iter()
             .map(|(name, bounds)| {
@@ -711,6 +723,23 @@ impl Checker<'_> {
                 signature = self
                     .declaration_types
                     .trait_member_type(&required, &target, name);
+            } else if let [(owner, _)] =
+                crate::standard_library::native_trait_method_candidates(name, |owner| {
+                    self.declaration_types.implements_trait(&target, owner)
+                })
+                .as_slice()
+            {
+                let required = Type::named(owner.as_str());
+                if let Some(params) = self
+                    .declaration_types
+                    .trait_method_parameters(&required, name)
+                {
+                    method_parameters = params;
+                }
+                trait_name_for_assoc = owner.clone();
+                signature = self
+                    .declaration_types
+                    .trait_member_type(&required, &target, name);
             } else if let Some(builtin) =
                 crate::standard_library::builtin_member_for_type(&target, name)
             {
@@ -794,6 +823,26 @@ impl Checker<'_> {
                 self.syntax_type(ty).substitute(&assumptions),
             );
         }
+        if crate::standard_library::builtin_trait_name(&trait_name_for_assoc) == Some("Iterator")
+            && matches!(name, "copied" | "cloned")
+            && !explicit.is_empty()
+            && let Some(inner) = crate::standard_library::iterator_copied_or_cloned_item(
+                &self.declaration_types,
+                &target,
+                name,
+            )
+            && let Some(actual_t) = bindings.get("T")
+            && actual_t.is_concrete_type()
+            && inner.is_concrete_type()
+            && actual_t != &inner
+        {
+            let message = format!(
+                "method `{name}` yields `{inner}` for this iterator, cannot instantiate as `{actual_t}`"
+            );
+            self.generic_type_diagnostics
+                .push(AnalysisDiagnostic::error(message.clone(), span));
+            self.diagnostic(message, span);
+        }
         if let Some(Type::Function {
             parameters: Some(formal),
             return_type,
@@ -818,6 +867,20 @@ impl Checker<'_> {
                 );
             }
         }
+        let _ = crate::semantic::infer_callable_generics(
+            &method_parameters,
+            &mut bindings,
+            |bound, known| {
+                let resolved = crate::trait_defaults::resolve_associated_type(
+                    self.declaration_types.resolve(bound, &method_module),
+                    &target,
+                    &trait_name_for_assoc,
+                    &[],
+                );
+                self.declaration_types
+                    .resolve_canonical(&resolved.substitute(known))
+            },
+        );
         self.infer_constrained_trait_bindings(&method_parameters, &mut bindings);
         for parameter in &method_parameters {
             let Some(actual) = bindings.get(&parameter.name).filter(|ty| {

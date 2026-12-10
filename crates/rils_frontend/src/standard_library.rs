@@ -5,7 +5,11 @@ mod instances;
 pub use associated::builtin_associated_member_type;
 pub use instances::{builtin_instance_supported, syntax_constructor, syntax_constructor_type};
 mod declarations;
+mod iterator_requirements;
 mod requirements;
+pub use iterator_requirements::{
+    iterator_copied_or_cloned_item, iterator_item_type, iterator_native_method_error,
+};
 pub use requirements::builtin_method_requirements;
 pub(crate) use requirements::method_contract;
 mod defaults;
@@ -189,6 +193,7 @@ pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
 
 /// Resolves an exported associated type using its declaration's generic arguments.
 pub fn builtin_associated_type(object: &Type, trait_name: &str, name: &str) -> Option<Type> {
+    let trait_name = builtin_trait_name(trait_name).unwrap_or(trait_name);
     let (owner, self_type, generics) = builtin_owner(object)?;
     let declaration = rils_builtins::builtin(owner)?;
     let target =
@@ -267,6 +272,15 @@ pub fn builtin_trait_member_type(trait_name: &str, object: &Type, name: &str) ->
     }
     for parameter in member.type_parameters {
         generics.insert(parameter, Type::Variable((*parameter).into()));
+    }
+    if trait_name == "Iterator"
+        && matches!(name, "copied" | "cloned")
+        && let Some(Type::Reference {
+            mutable: false,
+            inner,
+        }) = builtin_iterator_item_type(&self_type)
+    {
+        generics.insert("T", *inner);
     }
     Some(Type::function(
         signature

@@ -1509,3 +1509,109 @@ fn collection_traits_and_helper_methods_are_exported() {
         "Debug::fmt should expose a native context symbol"
     );
 }
+
+#[test]
+fn iterator_adapters_consumers_sum_and_mut_self_alignment_are_exported() {
+    let iterator = builtin("Iterator").expect("core::iter::Iterator");
+
+    for method in ["any", "all", "find", "find_map", "position", "nth"] {
+        let member = iterator
+            .member(method)
+            .unwrap_or_else(|| panic!("missing Iterator::{method}"));
+        assert_eq!(
+            member.receiver,
+            Some(rils_builtins::ReceiverMode::Mutable),
+            "Iterator::{method} should take &mut self"
+        );
+        assert!(!member.required, "Iterator::{method} should be a default");
+        assert!(
+            !member.native_bridge,
+            "Iterator::{method} should remain a Rils-bodied default"
+        );
+    }
+
+    for method in ["reduce", "partition", "sum"] {
+        let member = iterator
+            .member(method)
+            .unwrap_or_else(|| panic!("missing Iterator::{method}"));
+        assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Owned));
+        assert!(!member.required);
+        assert!(!member.native_bridge);
+    }
+
+    for method in [
+        "take",
+        "skip",
+        "enumerate",
+        "map",
+        "filter",
+        "filter_map",
+        "zip",
+        "chain",
+        "flat_map",
+        "flatten",
+        "take_while",
+        "skip_while",
+        "copied",
+        "cloned",
+        "min",
+        "max",
+    ] {
+        let member = iterator
+            .member(method)
+            .unwrap_or_else(|| panic!("missing native default Iterator::{method}"));
+        assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Owned));
+        assert!(!member.required);
+        assert!(member.native_bridge, "Iterator::{method} should be native");
+        assert_eq!(
+            member.native_symbol,
+            Some(format!("Iterator::{method}").as_str()),
+            "Iterator::{method} native symbol"
+        );
+    }
+
+    let sum_trait = builtin("Sum").expect("core::iter::Sum");
+    assert_eq!(sum_trait.kind, BuiltinKind::Trait);
+    assert_eq!(sum_trait.type_parameters, &["A"]);
+    assert!(
+        sum_trait
+            .source
+            .expect("Sum source")
+            .contains("pub trait Sum<A=Self>"),
+        "Sum should default A = Self"
+    );
+    assert!(
+        BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == "core::iter")
+            .expect("core::iter")
+            .members
+            .contains(&"Sum")
+    );
+    assert!(
+        BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == "std::iter")
+            .expect("std::iter")
+            .members
+            .contains(&"Sum")
+    );
+    assert!(
+        !BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == "prelude")
+            .expect("prelude")
+            .members
+            .contains(&"Sum"),
+        "Sum should not be injected into prelude"
+    );
+
+    let sum_impl_count = rils_builtins::BUILTIN_IMPLS
+        .iter()
+        .filter(|decl| decl.module == "core::iter" && decl.id.contains("core::iter::Sum<"))
+        .count();
+    assert_eq!(
+        sum_impl_count, 28,
+        "14 numeric types x (owned + borrowed) Sum impls"
+    );
+}

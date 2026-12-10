@@ -43,7 +43,82 @@ impl FunctionLowerer<'_> {
             self.generated.observe_callback(&req);
             self.generated.callbacks.borrow_mut().insert(req);
         }
+        self.remember_iterator_adapter_types(symbol, arguments);
         self.remember_fixed_callbacks(symbol, span)
+    }
+
+    fn remember_iterator_adapter_types(&self, symbol: &str, arguments: &[Option<Type>]) {
+        let Some(method) = symbol.strip_prefix("Iterator::") else {
+            return;
+        };
+        let resolve_arg = |index: usize| {
+            arguments
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|ty| self.resolved_signature_type(ty))
+                .filter(Type::is_concrete_type)
+        };
+        let remember_iterable = |iterable: &Type| {
+            self.remember_concrete_type(iterable);
+            let into_iter = self.declaration_types.resolve_canonical(&Type::Associated {
+                base: Box::new(iterable.clone()),
+                trait_name: Some("core::iter::IntoIterator".into()),
+                trait_arguments: Vec::new(),
+                name: "IntoIter".into(),
+                arguments: Vec::new(),
+            });
+            if into_iter.is_concrete_type() && !matches!(into_iter, Type::Associated { .. }) {
+                self.remember_concrete_type(&into_iter);
+            }
+        };
+        if let Some(receiver_ty) = resolve_arg(0) {
+            self.remember_concrete_type(&receiver_ty);
+            match method {
+                "min" | "max" => {
+                    if let Some(item_ty) = rils_frontend::standard_library::iterator_item_type(
+                        self.declaration_types,
+                        &receiver_ty,
+                    ) && item_ty.is_concrete_type()
+                    {
+                        self.remember_concrete_type(&item_ty);
+                    }
+                }
+                "cloned" => {
+                    if let Some(inner_ty) =
+                        rils_frontend::standard_library::iterator_copied_or_cloned_item(
+                            self.declaration_types,
+                            &receiver_ty,
+                            "cloned",
+                        )
+                        && inner_ty.is_concrete_type()
+                    {
+                        self.remember_concrete_type(&inner_ty);
+                    }
+                }
+                "flatten" => {
+                    if let Some(item_ty) = rils_frontend::standard_library::iterator_item_type(
+                        self.declaration_types,
+                        &receiver_ty,
+                    ) && item_ty.is_concrete_type()
+                    {
+                        remember_iterable(&item_ty);
+                    }
+                }
+                "zip" | "chain" => {
+                    if let Some(other_ty) = resolve_arg(1) {
+                        remember_iterable(&other_ty);
+                    }
+                }
+                "flat_map" => {
+                    if let Some(Type::Function { return_type, .. }) = resolve_arg(1)
+                        && return_type.is_concrete_type()
+                    {
+                        remember_iterable(&return_type);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn callback_argument_type(
@@ -180,10 +255,19 @@ impl FunctionLowerer<'_> {
                     self.remember_type(argument, ancestors);
                 }
             }
-            Type::Option(inner)
-            | Type::Slice(inner)
-            | Type::Reference { inner, .. }
-            | Type::Array { element: inner, .. } => self.remember_type(inner, ancestors),
+            Type::Reference { inner, .. } => {
+                if matches!(inner.as_ref(), Type::Slice(_)) && ty.is_concrete_type() {
+                    self.generated.observe_concrete_type(ty);
+                    self.generated
+                        .concrete_types
+                        .borrow_mut()
+                        .insert(ty.clone());
+                }
+                self.remember_type(inner, ancestors);
+            }
+            Type::Option(inner) | Type::Slice(inner) | Type::Array { element: inner, .. } => {
+                self.remember_type(inner, ancestors);
+            }
             Type::Tuple(items) => {
                 for item in items {
                     self.remember_type(item, ancestors);

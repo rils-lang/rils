@@ -767,13 +767,25 @@ impl Inferencer<'_> {
                     for (expected, actual) in formal.iter().zip(&argument_types) {
                         infer_type_variables(expected, actual, &mut bound_by_args);
                     }
+                    let resolved_object = self
+                        .bound_receiver(&object_ty)
+                        .unwrap_or_else(|| self.declaration_types.resolve_canonical(&object_ty));
+                    let inferred_by_item = matches!(name.as_str(), "copied" | "cloned")
+                        && crate::standard_library::iterator_copied_or_cloned_item(
+                            &self.declaration_types,
+                            &resolved_object,
+                            name,
+                        )
+                        .is_some();
                     let unbound: HashMap<String, Type> = param_names
                         .into_iter()
                         .filter(|param| {
-                            !bound_by_args.contains_key(param) && {
-                                let probe = HashMap::from([(param.clone(), Type::Unknown)]);
-                                formal.iter().all(|p| p.substitute(&probe) == *p)
-                            }
+                            !(inferred_by_item && param == "T")
+                                && !bound_by_args.contains_key(param)
+                                && {
+                                    let probe = HashMap::from([(param.clone(), Type::Unknown)]);
+                                    formal.iter().all(|p| p.substitute(&probe) == *p)
+                                }
                         })
                         .map(|param| (param, Type::Unknown))
                         .collect();

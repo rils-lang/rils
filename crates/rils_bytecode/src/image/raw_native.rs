@@ -24,7 +24,7 @@ use super::{
 };
 
 pub(in crate::image) mod collections;
-mod cursor;
+pub(in crate::image) mod cursor;
 mod float;
 mod maps;
 mod numeric;
@@ -94,13 +94,7 @@ impl RawNativePlan {
                     | option_result::OptionResultPlan::ResultErr { .. }
                     | option_result::OptionResultPlan::ResultUnwrapOr { .. }
             ),
-            Self::Cursor(plan) => !matches!(
-                plan,
-                cursor::CursorPlan::Next {
-                    may_be_lazy: true,
-                    ..
-                }
-            ),
+            Self::Cursor(plan) => plan.is_non_reentrant(),
             Self::SeqCollection(plan) => plan.is_non_reentrant(),
             Self::MapSet(plan) => plan.is_non_reentrant(),
             Self::DirectFn { .. } => false,
@@ -621,7 +615,7 @@ impl VirtualMachine<'_> {
                 self.exec_option_result_raw(base, dst, *plan, args, span)
             }
             RawNativePlan::Cursor(plan) => {
-                self.exec_cursor_raw(base, frame_depth, dst, *plan, args, direct_arg0, span)
+                self.exec_cursor_raw(base, frame_depth, dst, plan, args, direct_arg0, span)
             }
             RawNativePlan::SeqCollection(plan) => self.exec_seq_collection_raw(
                 base,

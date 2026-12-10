@@ -378,7 +378,7 @@ impl Parser<'_> {
                 .generic_scopes
                 .last_mut()
                 .expect("generic scope exists") = parameters.clone();
-            if self.take(&TokenKind::Comma).is_none() {
+            if self.take(&TokenKind::Comma).is_none() || self.check(&TokenKind::Greater) {
                 break;
             }
         }

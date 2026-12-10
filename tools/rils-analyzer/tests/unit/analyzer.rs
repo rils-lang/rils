@@ -11,6 +11,7 @@ mod collection_traits_and_methods;
 mod declared_ranges;
 mod external_function_exports;
 mod generic_type_defaults;
+mod iterator_adapters_and_consumers;
 mod macro_delimiters_and_builtins;
 mod native_callback;
 mod option_result_methods;

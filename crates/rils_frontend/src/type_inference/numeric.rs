@@ -65,9 +65,8 @@ impl Inferencer<'_> {
                     self.unify(left, right);
                 }
             }
-            (Type::Array { element: left, .. }, Type::Array { element: right, .. }) => {
-                self.unify(left, right)
-            }
+            (Type::Array { element: left, .. }, Type::Array { element: right, .. })
+            | (Type::Slice(left), Type::Slice(right)) => self.unify(left, right),
             (Type::Reference { inner: left, .. }, Type::Reference { inner: right, .. }) => {
                 self.unify(left, right)
             }
@@ -220,6 +219,9 @@ impl Inferencer<'_> {
                 element: Box::new(self.resolve_numeric_type(element, defaults)),
                 length: *length,
             },
+            Type::Slice(element) => {
+                Type::Slice(Box::new(self.resolve_numeric_type(element, defaults)))
+            }
             Type::Reference { mutable, inner } => Type::Reference {
                 mutable: *mutable,
                 inner: Box::new(self.resolve_numeric_type(inner, defaults)),

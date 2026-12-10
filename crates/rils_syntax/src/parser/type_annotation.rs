@@ -44,7 +44,7 @@ impl Parser<'_> {
             if self.take(&TokenKind::Less).is_some() {
                 loop {
                     arguments.push(self.type_annotation()?);
-                    if self.take(&TokenKind::Comma).is_none() {
+                    if self.take(&TokenKind::Comma).is_none() || self.check(&TokenKind::Greater) {
                         break;
                     }
                 }
@@ -254,7 +254,8 @@ impl Parser<'_> {
             if parser.take(&TokenKind::Less).is_some() {
                 loop {
                     arguments.push(parser.type_annotation()?);
-                    if parser.take(&TokenKind::Comma).is_none() {
+                    if parser.take(&TokenKind::Comma).is_none() || parser.check(&TokenKind::Greater)
+                    {
                         break;
                     }
                 }
@@ -360,7 +361,9 @@ impl Parser<'_> {
                                 }
                                 arguments.push(self.type_annotation()?);
                             }
-                            if self.take(&TokenKind::Comma).is_none() {
+                            if self.take(&TokenKind::Comma).is_none()
+                                || self.check(&TokenKind::Greater)
+                            {
                                 break;
                             }
                         }

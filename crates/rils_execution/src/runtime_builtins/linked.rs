@@ -19,6 +19,15 @@ pub trait NativeCallbacks<E> {
         method: &str,
         arguments: Vec<Value>,
     ) -> Result<Option<Value>, E>;
+    fn invoke_owned_trait(
+        &mut self,
+        _receiver: Value,
+        _trait_type: &Type,
+        _method: &str,
+        _arguments: Vec<Value>,
+    ) -> Result<Option<Value>, E> {
+        Ok(None)
+    }
 }
 
 pub struct LinkedNative<E>(Target<E>);
@@ -28,6 +37,7 @@ enum Target<E> {
     CursorNextBorrowed(Borrowed),
     Owned(Owned),
     LazyAdapter(&'static str),
+    IteratorConsumer(&'static str),
     Constructor(Constructor),
     Callback {
         call: Callback<E>,
@@ -83,6 +93,10 @@ impl<E> LinkedNative<E> {
             let static_sym =
                 rils_builtins::native_member(symbol).and_then(|member| member.native_symbol)?;
             Target::LazyAdapter(static_sym)
+        } else if super::lazy_adapters::is_iterator_consumer_symbol(symbol) {
+            let static_sym =
+                rils_builtins::native_member(symbol).and_then(|member| member.native_symbol)?;
+            Target::IteratorConsumer(static_sym)
         } else if let Some(call) = native::link_context_owned_symbol(symbol) {
             Target::Context(ContextTarget::Owned(
                 call,
@@ -141,7 +155,10 @@ impl<E> LinkedNative<E> {
     pub fn needs_result_type(&self) -> bool {
         matches!(
             self.0,
-            Target::Constructor(_) | Target::Callback { .. } | Target::LazyAdapter(_)
+            Target::Constructor(_)
+                | Target::Callback { .. }
+                | Target::LazyAdapter(_)
+                | Target::IteratorConsumer(_)
         )
     }
 
@@ -169,13 +186,26 @@ impl<E> LinkedNative<E> {
                 call(&arguments)
             }
             Target::Owned(call) => call(arguments, declarations),
-            Target::LazyAdapter(symbol) => super::lazy_adapters::construct_lazy_adapter(
-                symbol,
-                arguments,
-                declarations,
-                expected,
-                None,
-            ),
+            Target::LazyAdapter(symbol) => {
+                return super::lazy_adapters::construct_lazy_adapter_with_callbacks(
+                    symbol,
+                    arguments,
+                    declarations,
+                    expected,
+                    None,
+                    callbacks,
+                );
+            }
+            Target::IteratorConsumer(symbol) => {
+                return super::lazy_adapters::eval_iterator_consumer(
+                    symbol,
+                    arguments,
+                    declarations,
+                    expected,
+                    None,
+                    callbacks,
+                );
+            }
             Target::Constructor(call) => call(arguments, declarations, expected),
             Target::Callback {
                 call,

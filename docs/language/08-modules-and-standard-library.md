@@ -302,7 +302,7 @@ std::{collections, convert, fs, io, iter}
 prelude
 ```
 
-`core::convert`（`std::convert` 重导出）提供标准转换 trait `From`、`Into`、`TryFrom`、`TryInto`，`core::iter`（`std::iter` 重导出）提供 `Iterator`、`IntoIterator`、`Iter`、`Range`、`FromIterator` 与 `Extend`，以上常用 trait 均由 prelude 自动引入。
+`core::convert`（`std::convert` 重导出）提供标准转换 trait `From`、`Into`、`TryFrom`、`TryInto`，`core::iter`（`std::iter` 重导出）提供 `Iterator`、`IntoIterator`、`Iter`、`Range`、`FromIterator`、`Extend` 与 `Sum<A = Self>`；除 `Sum` 遵循 Rust 标准库惯例需显式 `use core::iter::Sum;`（或 `std::iter::Sum`）引入外，其余常用 trait 均由 prelude 自动引入（`Iterator::sum()` 本身可直接点号调用）。
 
 `core::option` 与 `core::result` 分别导出对应类型与枚举变体（`Some`/`None`/`Ok`/`Err`），并由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或 `value.unwrap_or(default)`；旧全局状态函数及独立 `unwrap`/`clone` 等导出已移除。`core::assert`、`core::format`、`std::io::print`、`std::io::println` 提供运行时/宿主内置宏入口（`assert!`、`format!`、`print!`、`println!`），`vec!`、`matches!`、`assert_eq!`、`assert_ne!` 则由 `rils_builtins` 统一声明并在语法层展开。
 

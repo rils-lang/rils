@@ -218,7 +218,7 @@ impl 方法会登记为带 receiver 元数据的模块函数。关联函数、st
 `<Type as Trait>::method(...)` UFCS 均进入普通调用帧；`self`/`mut self` 执行 move，`&self`/
 `&mut self` 自动创建相应引用。泛型 impl 方法与自由函数共用编译期实例缓存，分别推导 owner 与方法的类型参数；实例签名和函数体解析关联类型投影。泛型 trait 与迭代入口按实际用到的具体类型登记，字节码中的目标名称包含完整类型实参。方法自身仍有未绑定参数时，只能通过具体调用生成实例，不能作为单一动态 trait 入口。
 
-标准库默认方法通过共享 trait 声明查询安装，以实际 receiver 类型实例化，并从声明解析关联类型；调用保留 trait 身份，显式原生入口和覆盖方法优先。方法语法、trait 路径及 UFCS 共用普通函数实例化与调用指令，不增加磁盘格式字段。Range、原生 Iter 和用户迭代器分别解析 `Iterator::Item`；`take`/`skip`/`enumerate`/`map`/`filter`/`filter_map` 通过原生默认适配器链接为 VM 惰性拉取游标（`VmCursorState::Lazy`），支持内建游标、集合迭代器和用户 `Iterator` 的零预先收集链式组合，同时保留用户覆盖优先级与词法借用/逃逸检查。
+标准库默认方法通过共享 trait 声明查询安装，以实际 receiver 类型实例化，并从声明解析关联类型；调用保留 trait 身份，显式原生入口和覆盖方法优先。方法语法、trait 路径及 UFCS 共用普通函数实例化与调用指令，不增加磁盘格式字段。Range、原生 Iter 和用户迭代器分别解析 `Iterator::Item`；`take`/`skip`/`enumerate`/`map`/`filter`/`filter_map`/`zip`/`chain`/`flat_map`/`flatten`/`take_while`/`skip_while`/`copied`/`cloned` 通过原生默认适配器链接为 VM 惰性拉取游标（`VmCursorState::Lazy` + `VmIntoIterPlan`），`min`/`max` 链接为零-`Value` `CursorPlan::MinMax`（复用 `OrdDispatch` 与可重入保护），支持内建游标、集合/数组/切片/Range 与用户 `IntoIterator`/`Iterator` 的零预先收集链式组合，同时保留用户覆盖优先级与词法借用/逃逸检查。
 
 本地 trait 对内建类型、结构类型及引用的实现也走上述函数调用路径。方法体按共享声明身份查找，
 完整 Self 区分 `Vec<i32>` 与 `Vec<bool>` 等实例；不依赖值存储类别或仅含构造器名称的表。

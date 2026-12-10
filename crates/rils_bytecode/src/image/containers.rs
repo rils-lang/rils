@@ -19,7 +19,8 @@ pub(in crate::image) mod ordered_buf;
 pub(in crate::image) mod raw_buf;
 
 pub(in crate::image) use lazy_cursor::{
-    VmLazyAdapter, VmLazyKind, VmLazySource, lazy_adapter_to_value,
+    VmIntoIterPlan, VmLazyAdapter, VmLazyKind, VmLazySource, lazy_adapter_to_value,
+    resolve_into_iter_plan, resolve_lazy_source_layout,
 };
 
 use hash_table::RawHashTable;

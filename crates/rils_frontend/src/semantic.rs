@@ -26,7 +26,7 @@ pub(crate) use function_references::FunctionReferences;
 pub(crate) use function_references::callee_span;
 use function_references::{callee_definition, lexical_callee_definition};
 mod syntax_ids;
-mod visit;
+pub(crate) mod visit;
 
 pub use declaration_types::{
     DeclarationTypeResolver, SourceMethodId, TraitObligation, requires_storage_declaration,

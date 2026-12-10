@@ -44,6 +44,51 @@ impl Checker<'_> {
         while let Type::Reference { inner, .. } = target {
             target = *inner;
         }
+        if bound_receiver
+            && !expression.span().source.is_generated()
+            && !self.derived_origins.contains(&expression.span())
+            && matches!(
+                name.as_str(),
+                "min" | "max" | "flatten" | "copied" | "cloned"
+            )
+        {
+            let assumptions = self
+                .generic_bounds
+                .iter()
+                .map(|(name, bounds)| {
+                    (
+                        name.clone(),
+                        Type::BoundVariable {
+                            name: name.clone(),
+                            bounds: bounds.iter().map(|bound| self.syntax_type(bound)).collect(),
+                        },
+                    )
+                })
+                .collect();
+            let check_target = target.substitute(&assumptions);
+            if self
+                .declaration_types
+                .implements_trait(&check_target, "core::iter::Iterator")
+                && !self
+                    .declaration_types
+                    .has_inherent_method(&check_target, name)
+                && let Some(message) = crate::standard_library::iterator_native_method_error(
+                    &self.declaration_types,
+                    &check_target,
+                    name,
+                )
+                && !self.generic_type_diagnostics.iter().any(|diagnostic| {
+                    diagnostic.span == expression.span() && diagnostic.message == message
+                })
+            {
+                self.generic_type_diagnostics
+                    .push(AnalysisDiagnostic::error(
+                        message.clone(),
+                        expression.span(),
+                    ));
+                self.diagnostic(message, expression.span());
+            }
+        }
         if matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
         {
             return;
@@ -147,6 +192,22 @@ impl Checker<'_> {
                             ));
                         self.diagnostic(message, expression.span());
                     }
+                } else if canonical_trait == "Iterator"
+                    && let Some(message) = crate::standard_library::iterator_native_method_error(
+                        &self.declaration_types,
+                        &receiver_self,
+                        name,
+                    )
+                    && !self.generic_type_diagnostics.iter().any(|diagnostic| {
+                        diagnostic.span == expression.span() && diagnostic.message == message
+                    })
+                {
+                    self.generic_type_diagnostics
+                        .push(AnalysisDiagnostic::error(
+                            message.clone(),
+                            expression.span(),
+                        ));
+                    self.diagnostic(message, expression.span());
                 }
             }
             return;

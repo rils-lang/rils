@@ -165,7 +165,7 @@ fn compile_program_with_host_and_sources_and_entry(
 ) -> Result<mir::MirProgram, CompileError> {
     check_loaded_modules(&program.statements)?;
     let mut program = program.clone();
-    rils_frontend::append_bytecode_builtin_impls(&mut program, SourceId::UNKNOWN);
+    rils_frontend::append_reachable_bytecode_builtin_impls(&mut program, &[], SourceId::UNKNOWN);
     let mut analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
         &program,
         SourceId::UNKNOWN,
@@ -182,7 +182,11 @@ fn compile_program_with_host_and_sources_and_entry(
         ));
     }
     if analysis.typeck_results.has_trait_default_calls() {
-        rils_frontend::append_bytecode_trait_defaults(&mut program, SourceId::UNKNOWN);
+        rils_frontend::append_reachable_bytecode_trait_defaults(
+            &mut program,
+            &[],
+            SourceId::UNKNOWN,
+        );
         analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
             &program,
             SourceId::UNKNOWN,

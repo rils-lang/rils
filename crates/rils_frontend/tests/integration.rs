@@ -32,6 +32,7 @@ mod generic_trait_projections;
 mod generic_type_defaults;
 mod hash_contracts;
 mod inherited_members;
+mod iterator_adapters_and_consumers;
 mod layout_contracts;
 mod macro_delimiters_and_builtins;
 mod method_requirements;

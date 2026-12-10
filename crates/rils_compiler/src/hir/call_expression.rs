@@ -123,9 +123,10 @@ impl<'a> FunctionLowerer<'a> {
                         rils_builtins::builtin_member(trait_name, member)
                             .filter(|member| member.native_bridge)
                     })
-                && (rils_frontend::standard_library::builtin_owner_name(&target).is_some()
-                    || !matches!(&target, Type::Named { .. }))
-                && !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+                && ((!declaration.required && declaration.native_bridge)
+                    || ((rils_frontend::standard_library::builtin_owner_name(&target).is_some()
+                        || !matches!(&target, Type::Named { .. }))
+                        && !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))))
                 && self
                     .declaration_types
                     .trait_obligation(&target, &resolved_trait)
