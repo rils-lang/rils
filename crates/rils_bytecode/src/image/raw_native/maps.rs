@@ -16,7 +16,10 @@ use crate::image::{
 };
 
 mod btree_ops;
+mod extra_ops;
 mod hash_ops;
+mod retain;
+mod traits;
 
 pub(in crate::image) enum MapSetPlan {
     New {
@@ -30,6 +33,14 @@ pub(in crate::image) enum MapSetPlan {
         fallback_import: u32,
     },
     Clear {
+        fallback_import: u32,
+    },
+    CollectionClone {
+        clone: CloneDispatch,
+        fallback_import: u32,
+    },
+    CollectionEq {
+        eq: EqDispatch,
         fallback_import: u32,
     },
     // --- HashMap<K, V> ---
@@ -81,6 +92,11 @@ pub(in crate::image) enum MapSetPlan {
         val_offset: u32,
         dst_ref0_offset: u32,
         dst_ref1_offset: u32,
+        mutable: bool,
+        fallback_import: u32,
+    },
+    HashMapFieldIter {
+        field_offset: u32,
         mutable: bool,
         fallback_import: u32,
     },
@@ -168,6 +184,11 @@ pub(in crate::image) enum MapSetPlan {
         mutable: bool,
         fallback_import: u32,
     },
+    BTreeMapFieldIter {
+        field_offset: u32,
+        mutable: bool,
+        fallback_import: u32,
+    },
     BTreeMapIntoIter,
     // --- BTreeSet<T> ---
     BTreeSetInsert {
@@ -199,6 +220,17 @@ pub(in crate::image) enum MapSetPlan {
         fallback_import: u32,
     },
     BTreeSetIntoIter,
+    OrderedPopBoundary {
+        first: bool,
+        opt_item_offset: u32,
+        fallback_import: u32,
+    },
+    Retain {
+        kind: VmCollectionKind,
+        key_offset: u32,
+        val_offset: u32,
+        fallback_import: u32,
+    },
 }
 
 impl MapSetPlan {
@@ -210,13 +242,16 @@ impl MapSetPlan {
             | Self::IsEmpty { .. }
             | Self::Clear { .. }
             | Self::HashMapIter { .. }
+            | Self::HashMapFieldIter { .. }
             | Self::HashMapIntoIter
             | Self::HashSetIter { .. }
             | Self::HashSetIntoIter
             | Self::BTreeMapIter { .. }
+            | Self::BTreeMapFieldIter { .. }
             | Self::BTreeMapIntoIter
             | Self::BTreeSetIter { .. }
-            | Self::BTreeSetIntoIter => true,
+            | Self::BTreeSetIntoIter
+            | Self::OrderedPopBoundary { .. } => true,
             Self::HashMapInsert { hash, eq, .. }
             | Self::HashMapContainsKey { hash, eq, .. }
             | Self::HashMapRemove { hash, eq, .. }
@@ -240,6 +275,9 @@ impl MapSetPlan {
             }
             Self::BTreeMapBoundaryKey { clone_key, .. } => clone_key.is_builtin(),
             Self::BTreeSetBoundary { clone_elem, .. } => clone_elem.is_builtin(),
+            Self::CollectionClone { clone, .. } => clone.is_builtin(),
+            Self::CollectionEq { eq, .. } => eq.is_builtin(),
+            Self::Retain { .. } => false,
         }
     }
 
@@ -250,10 +288,12 @@ impl MapSetPlan {
                 self,
                 Self::New { .. }
                     | Self::HashMapIter { .. }
+                    | Self::HashMapFieldIter { .. }
                     | Self::HashMapIntoIter
                     | Self::HashSetIter { .. }
                     | Self::HashSetIntoIter
                     | Self::BTreeMapIter { .. }
+                    | Self::BTreeMapFieldIter { .. }
                     | Self::BTreeMapIntoIter
                     | Self::BTreeSetIter { .. }
                     | Self::BTreeSetIntoIter
@@ -295,7 +335,7 @@ impl MapSetPlan {
                 } | Self::BTreeSetRemove {
                     str_ref_key: false,
                     ..
-                }
+                } | Self::CollectionEq { .. }
             )
     }
 }
@@ -431,6 +471,17 @@ pub(in crate::image) fn link_map_set(
     module: &BytecodeModule,
     fallback_import: u32,
 ) -> Option<MapSetPlan> {
+    if let Some(plan) = traits::link_trait_call(
+        owner_name,
+        member_name,
+        dst,
+        args,
+        layouts,
+        module,
+        fallback_import,
+    ) {
+        return Some(plan);
+    }
     let expected_kind = match owner_name {
         "HashMap" => VmCollectionKind::HashMap,
         "HashSet" => VmCollectionKind::HashSet,
@@ -499,6 +550,40 @@ pub(in crate::image) fn link_map_set(
                 return Some(MapSetPlan::Clear { fallback_import });
             }
             return None;
+        }
+        "clone" | "eq" => {
+            return traits::link_member_trait_call(
+                expected_kind,
+                member_name,
+                dst,
+                args,
+                layouts,
+                module,
+                fallback_import,
+            );
+        }
+        "keys" | "values" | "values_mut" => {
+            return extra_ops::link_map_field_iter(
+                expected_kind,
+                member_name,
+                dst,
+                args,
+                layouts,
+                fallback_import,
+            );
+        }
+        "pop_first" | "pop_last" => {
+            return extra_ops::link_ordered_pop_boundary(
+                expected_kind,
+                member_name,
+                dst,
+                args,
+                layouts,
+                fallback_import,
+            );
+        }
+        "retain" => {
+            return retain::link_retain(expected_kind, dst, args, layouts, fallback_import);
         }
         _ => {}
     }
@@ -614,6 +699,50 @@ impl VirtualMachine<'_> {
                 Ok(())
             }
 
+            MapSetPlan::CollectionClone { .. } | MapSetPlan::CollectionEq { .. } => self
+                .exec_map_set_trait_raw(
+                    base,
+                    frame_depth,
+                    dst,
+                    plan,
+                    args,
+                    direct_arg0,
+                    direct_arg1,
+                    span,
+                ),
+            MapSetPlan::HashMapFieldIter { .. } | MapSetPlan::BTreeMapFieldIter { .. } => {
+                self.exec_map_field_iter_raw(base, dst, plan, args, span)
+            }
+            MapSetPlan::OrderedPopBoundary {
+                first,
+                opt_item_offset,
+                fallback_import,
+            } => self.exec_ordered_pop_boundary_raw(
+                base,
+                frame_depth,
+                dst,
+                *first,
+                *opt_item_offset,
+                *fallback_import,
+                args,
+                direct_arg0,
+                span,
+            ),
+            MapSetPlan::Retain {
+                kind,
+                key_offset,
+                val_offset,
+                fallback_import,
+            } => self.exec_map_set_retain_raw(
+                base,
+                dst,
+                *kind,
+                *key_offset,
+                *val_offset,
+                *fallback_import,
+                args,
+                span,
+            ),
             MapSetPlan::HashMapInsert { .. }
             | MapSetPlan::HashMapGetCloned { .. }
             | MapSetPlan::HashMapContainsKey { .. }

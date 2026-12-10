@@ -15,11 +15,12 @@ mod map;
 mod set;
 pub use heap::{heap_peek_cloned, heap_pop, heap_push};
 pub use map::{
-    map_contains, map_first_key_cloned, map_get_cloned, map_insert, map_last_key_cloned, map_remove,
+    map_contains, map_first_key_cloned, map_get_cloned, map_insert, map_last_key_cloned,
+    map_pop_first, map_pop_last, map_remove,
 };
 pub use set::{
-    set_difference, set_disjoint, set_first_cloned, set_intersection, set_last_cloned, set_subset,
-    set_superset, set_symmetric_difference, set_union,
+    set_difference, set_disjoint, set_first_cloned, set_intersection, set_last_cloned,
+    set_pop_first, set_pop_last, set_subset, set_superset, set_symmetric_difference, set_union,
 };
 
 struct OrderedAccess<'a, C: NativeCallContext> {
@@ -115,6 +116,31 @@ impl<C: NativeCallContext> OrderedAccess<'_, C> {
         let mut context = self.context.borrow_mut();
         let cloned = crate::stdlib::clone::context::clone_value(&mut **context, &value)?;
         context.encode_owned(cloned, layout)
+    }
+
+    fn pop_entry(&mut self, first: bool) -> Result<Option<DynamicValue>, C::Error> {
+        self.context
+            .borrow()
+            .with_storage_mut(self.owner, |mut storage| {
+                let len = storage.sequence_len()?;
+                if len == 0 {
+                    return Ok(None);
+                }
+                let index = if first { 0 } else { len - 1 };
+                storage.take_sequence_item(index).map(Some)
+            })
+    }
+}
+
+impl<C: NativeCallContext> super::SequencePopBoundary for OrderedAccess<'_, C> {
+    type PopBoundaryOutput = Result<Option<DynamicValue>, C::Error>;
+
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput {
+        self.pop_entry(true)
+    }
+
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput {
+        self.pop_entry(false)
     }
 }
 

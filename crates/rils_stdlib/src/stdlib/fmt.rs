@@ -77,6 +77,7 @@ pub(crate) mod native {
     #[rils_trait]
     pub trait Debug: ::std::fmt::Debug {
         /// Writes the diagnostic representation into a formatter.
+        #[rils_context(rils_stdlib::stdlib::fmt::context::debug_fmt)]
         fn fmt(&self, formatter: &mut Formatter) -> Result<(), FormatError>;
     }
 

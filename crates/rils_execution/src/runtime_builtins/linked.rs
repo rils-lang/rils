@@ -58,11 +58,8 @@ impl ContextTarget {
         if let Self::Owned(_, arity) = self {
             context_call::check_mutable_receiver(*arity, &arguments)?;
         }
-        let mut invoke = |receiver: &Value, ty: &Type, method: &str, args| {
-            callbacks.invoke_trait(receiver, ty, method, args)
-        };
         let mut context =
-            context_call::Context::with_declarations(&arguments, &mut invoke, declarations)?;
+            context_call::Context::with_callbacks(&arguments, callbacks, declarations)?;
         context.services = services;
         match self {
             Self::Borrowed(call) => call.call(&arguments, &mut context),

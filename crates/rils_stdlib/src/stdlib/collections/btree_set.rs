@@ -34,6 +34,24 @@ mod native {
             Self::new()
         }
     }
+    #[rils_impl]
+    impl<T: Clone, S: Clone> Clone for BTreeSet<T, S> {
+        /// Clones every element into a new BTreeSet.
+        #[rils_context(rils_stdlib::stdlib::clone::context::clone)]
+        fn clone(&self) -> Self {
+            Self::with_storage(self.0.clone())
+        }
+    }
+    #[rils_impl]
+    impl<T: PartialEq, S: PartialEq> PartialEq for BTreeSet<T, S> {
+        /// Compares elements in sorted order.
+        #[rils_sequence_context(rils_stdlib::stdlib::comparison::context::sequence_eq)]
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    #[rils_impl]
+    impl<T: Eq, S: Eq> Eq for BTreeSet<T, S> {}
     impl<T, S: rils_stdlib::storage::SequenceRead> BTreeSet<T, S> {
         /// Returns the number of entries.
         #[export_rils]
@@ -52,6 +70,19 @@ mod native {
         #[rils_return(())]
         pub fn clear(&mut self) -> S::ClearOutput {
             self.0.clear()
+        }
+    }
+    impl<T, S> BTreeSet<T, S> {
+        /// Retains only the elements specified by the predicate.
+        #[export_rils]
+        #[rils_where(F: core::ops::FnMut<(&T,), bool>)]
+        #[rils_sequence_context(rils_stdlib::storage::retain::set_retain)]
+        #[rils_return(())]
+        pub fn retain<F>(&mut self, predicate: F) -> S::RetainOutput
+        where
+            S: rils_stdlib::storage::SequenceRetain<F>,
+        {
+            self.0.retain(predicate)
         }
     }
     impl<T, S: rils_stdlib::storage::SequenceIter> BTreeSet<T, S> {
@@ -220,6 +251,22 @@ mod native {
             self.0.back_cloned()
         }
     }
+    impl<T, S: rils_stdlib::storage::SequencePopBoundary> BTreeSet<T, S> {
+        /// Removes and returns the smallest element.
+        #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_pop_first)]
+        #[rils_return(Option<T>)]
+        pub fn pop_first(&mut self) -> S::PopBoundaryOutput {
+            self.0.pop_first()
+        }
+        /// Removes and returns the largest element.
+        #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::set_pop_last)]
+        #[rils_return(Option<T>)]
+        pub fn pop_last(&mut self) -> S::PopBoundaryOutput {
+            self.0.pop_last()
+        }
+    }
     impl<T> std::ops::Deref for BTreeSet<T> {
         type Target = std::collections::BTreeSet<T>;
         fn deref(&self) -> &Self::Target {
@@ -261,3 +308,26 @@ mod native {
     }
 }
 pub use native::{BTreeSet, BTreeSetIntoIter};
+
+pub const NATIVE_FORMAT_BTREESET: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::view(
+        |layout| btree_set_layout::matches(layout.rils_type()) && layout.is_sequence(),
+        super::format::format_set_view,
+    )
+    .with_capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        match ty {
+            Type::Named { name, arguments }
+                if name == "BTreeSet" && arguments.len() == 1 && kind == FormatKind::Debug =>
+            {
+                Some(arguments.clone())
+            }
+            _ => None,
+        }
+    });
+
+pub const NATIVE_EQUALITY_BTREESET: rils_native::EqualityRegistration =
+    rils_native::EqualityRegistration::view(
+        |layout| btree_set_layout::matches(layout.rils_type()) && layout.is_sequence(),
+        super::equality::sequence_equal,
+    );

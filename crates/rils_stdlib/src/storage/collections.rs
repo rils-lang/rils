@@ -87,3 +87,19 @@ pub trait MapValues {
     type ValuesOutput;
     fn values_cloned(&self) -> Self::ValuesOutput;
 }
+
+pub trait SequencePopBoundary {
+    type PopBoundaryOutput;
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput;
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput;
+}
+
+pub trait MapRetain<F> {
+    type RetainOutput;
+    fn retain(&mut self, predicate: F) -> Self::RetainOutput;
+}
+
+pub trait SequenceRetain<F> {
+    type RetainOutput;
+    fn retain(&mut self, predicate: F) -> Self::RetainOutput;
+}

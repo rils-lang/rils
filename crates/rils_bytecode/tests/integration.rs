@@ -11,6 +11,7 @@ mod callable_capabilities;
 mod callable_owner_identity;
 mod capability_function_values;
 mod collection_defaults;
+mod collection_traits_and_methods;
 mod compact_storage;
 mod comparison_contracts;
 mod composite_clone_callbacks;

@@ -126,6 +126,7 @@ pub struct DocumentAnalysis {
     pub(super) method_sites: HashMap<Span, super::method_hover::MethodSite>,
     pub(super) selected_methods: HashMap<Span, super::SelectedMethod>,
     pub(super) native_trait_members: HashMap<Type, Vec<(String, String)>>,
+    pub(super) unsatisfied_builtin_members: HashMap<Type, Vec<String>>,
     pub(super) declared_trait_members: HashMap<Type, Vec<(Type, String, Type)>>,
     pub(super) inherent_completions: HashMap<Type, Vec<(String, String)>>,
     pub(super) declared_fields: HashMap<Type, Vec<(String, Type)>>,
@@ -188,6 +189,18 @@ impl DocumentAnalysis {
             .get(receiver)
             .map_or(&[], Vec::as_slice)
     }
+
+    /// Returns false when a native built-in method's receiver trait bounds are unsatisfied.
+    pub fn builtin_member_available(&self, receiver: &Type, member: &str) -> bool {
+        let key = match receiver {
+            Type::Reference { inner, .. } => inner.as_ref(),
+            other => other,
+        };
+        !self
+            .unsatisfied_builtin_members
+            .get(key)
+            .is_some_and(|blocked| blocked.iter().any(|name| name == member))
+    }
     /// Returns the first blocking diagnostic in source order.
     pub fn first_error(&self) -> Option<&AnalysisDiagnostic> {
         self.diagnostics
@@ -200,6 +213,8 @@ impl DocumentAnalysis {
         self.associated_owners.extend(other.associated_owners);
         self.method_sites.extend(other.method_sites);
         self.native_trait_members.extend(other.native_trait_members);
+        self.unsatisfied_builtin_members
+            .extend(other.unsatisfied_builtin_members);
         self.declared_trait_members
             .extend(other.declared_trait_members);
         self.bound_trait_members.extend(other.bound_trait_members);

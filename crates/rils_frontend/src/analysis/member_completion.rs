@@ -65,6 +65,41 @@ impl DocumentAnalysis {
                         inherent.push((name, signature));
                     }
                 }
+                if !self.unsatisfied_builtin_members.contains_key(candidate_ty)
+                    && let Some(owner) = crate::standard_library::builtin_owner_name(candidate_ty)
+                    && let Some(declaration) = rils_builtins::builtin(owner)
+                {
+                    let mut blocked = Vec::new();
+                    for member in declaration
+                        .members
+                        .iter()
+                        .filter(|member| member.kind == rils_builtins::BuiltinMemberKind::Method)
+                    {
+                        let unsatisfied = crate::standard_library::builtin_method_requirements(
+                            candidate_ty,
+                            member,
+                            &Type::Unknown,
+                            true,
+                        )
+                        .into_iter()
+                        .any(|(actual, required)| {
+                            let actual = declaration_types.resolve_canonical(&actual);
+                            actual.is_concrete_type()
+                                && required.is_concrete_type()
+                                && declaration_types.trait_obligation(&actual, &required)
+                                    != crate::semantic::TraitObligation::Satisfied
+                        });
+                        if unsatisfied {
+                            blocked.push(member.name.to_owned());
+                        }
+                    }
+                    if !blocked.is_empty() {
+                        blocked.sort();
+                        blocked.dedup();
+                        self.unsatisfied_builtin_members
+                            .insert(candidate_ty.clone(), blocked);
+                    }
+                }
             }
             if !inherent.is_empty() {
                 self.inherent_completions.insert(receiver.clone(), inherent);

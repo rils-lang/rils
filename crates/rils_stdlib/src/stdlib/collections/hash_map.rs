@@ -3,6 +3,8 @@ use rils_stdlib_macros::decl_rils;
 
 #[decl_rils(core::collections)]
 mod native {
+    use ::core::hash::Hash;
+
     /// An owned hash map.
     #[rils_struct]
     pub struct HashMap<
@@ -35,6 +37,25 @@ mod native {
             Self::new()
         }
     }
+    #[rils_impl]
+    impl<K: Clone, V: Clone, S: Clone> Clone for HashMap<K, V, S> {
+        /// Clones every key-value pair into a new HashMap.
+        #[rils_context(rils_stdlib::stdlib::clone::context::clone)]
+        fn clone(&self) -> Self {
+            Self::with_storage(self.0.clone())
+        }
+    }
+    #[rils_impl]
+    impl<K: Eq + Hash, V: PartialEq, S: PartialEq> PartialEq for HashMap<K, V, S> {
+        /// Compares entries independent of iteration order.
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_eq)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    #[rils_impl]
+    impl<K: Eq + Hash, V: Eq, S: Eq> Eq for HashMap<K, V, S> {}
     impl<K, V, S: rils_stdlib::storage::SequenceRead> HashMap<K, V, S> {
         /// Returns the number of entries.
         #[export_rils]
@@ -55,11 +76,36 @@ mod native {
             self.0.clear()
         }
     }
+    impl<K, V, S> HashMap<K, V, S> {
+        /// Retains only the entries specified by the predicate.
+        #[export_rils]
+        #[rils_where(F: core::ops::FnMut<(&K, &mut V), bool>)]
+        #[rils_sequence_context(rils_stdlib::storage::retain::map_retain)]
+        #[rils_return(())]
+        pub fn retain<F>(&mut self, predicate: F) -> S::RetainOutput
+        where
+            S: rils_stdlib::storage::MapRetain<F>,
+        {
+            self.0.retain(predicate)
+        }
+    }
     impl<K, V, S: rils_stdlib::storage::SequenceIter> HashMap<K, V, S> {
         /// Borrows each entry without consuming the collection.
         #[export_rils]
         #[rils_return(Iter<(&K, &V)>)]
         pub fn iter(&self) -> S::IterOutput<'_> {
+            self.0.iter()
+        }
+        /// Borrows each key without consuming the collection.
+        #[export_rils]
+        #[rils_return(Iter<&K>)]
+        pub fn keys(&self) -> S::IterOutput<'_> {
+            self.0.iter()
+        }
+        /// Borrows each value without consuming the collection.
+        #[export_rils]
+        #[rils_return(Iter<&V>)]
+        pub fn values(&self) -> S::IterOutput<'_> {
             self.0.iter()
         }
     }
@@ -68,6 +114,12 @@ mod native {
         #[export_rils]
         #[rils_return(Iter<(&K, &mut V)>)]
         pub fn iter_mut(&mut self) -> S::IterMutOutput<'_> {
+            self.0.iter_mut()
+        }
+        /// Borrows each value mutably without consuming the collection.
+        #[export_rils]
+        #[rils_return(Iter<&mut V>)]
+        pub fn values_mut(&mut self) -> S::IterMutOutput<'_> {
             self.0.iter_mut()
         }
     }
@@ -198,7 +250,11 @@ mod native {
 pub use native::{HashMap, HashMapIntoIter};
 
 pub const NATIVE_FORMAT_HASHMAP: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::capability(|ty, kind| {
+    rils_native::FormatRegistration::view(
+        |layout| hash_map_layout::matches(layout.rils_type()) && layout.is_sequence(),
+        super::format::format_map_view,
+    )
+    .with_capability(|ty, kind| {
         use rils_syntax::{Type, format::FormatKind};
         match ty {
             Type::Named { name, arguments }

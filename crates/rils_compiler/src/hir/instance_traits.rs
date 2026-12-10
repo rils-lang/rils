@@ -107,6 +107,19 @@ impl FunctionLowerer<'_> {
                     {
                         return;
                     }
+                    // HashMap/HashSet equality (including derived PartialEq) may re-hash keys via DefaultHasher.
+                    if ((name == "HashMap" && arguments.len() == 2)
+                        || (name == "HashSet" && arguments.len() == 1))
+                        && self
+                            .declaration_types
+                            .implements_trait(&arguments[0], "core::hash::Hash")
+                    {
+                        let hasher = Type::named("DefaultHasher");
+                        self.remember_type(&hasher, ancestors);
+                        let req = ("core::hash::Hash".into(), "hash".into(), vec![hasher]);
+                        self.generated.observe_callback(&req);
+                        self.generated.callbacks.borrow_mut().insert(req);
+                    }
                     // A field's concrete instance may never appear as an
                     // expression (for example, an inactive enum variant).
                     if ancestors.insert(name.clone()) {

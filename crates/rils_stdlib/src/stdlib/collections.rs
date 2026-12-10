@@ -5,6 +5,8 @@ use rils_stdlib_macros::decl_rils;
 pub mod btree_map;
 pub mod btree_set;
 pub mod deque;
+pub(super) mod equality;
+pub(super) mod format;
 pub mod hash;
 pub mod hash_map;
 pub mod hash_set;

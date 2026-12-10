@@ -10,6 +10,7 @@ mod canonical_native_types;
 mod collection_constructors;
 mod collection_defaults;
 mod collection_inference;
+mod collection_traits_and_methods;
 mod comparison_contracts;
 mod conditional_traits;
 mod convert_and_collect_traits;

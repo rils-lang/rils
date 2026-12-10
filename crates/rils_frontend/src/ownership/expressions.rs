@@ -406,6 +406,8 @@ impl Checker<'_> {
                             | "swap_remove"
                             | "pop_front"
                             | "pop_back"
+                            | "pop_first"
+                            | "pop_last"
                     )
                 );
                 let is_shared_value_extract = matches!(
@@ -415,6 +417,10 @@ impl Checker<'_> {
                             | "get_cloned"
                             | "first_key_cloned"
                             | "last_key_cloned"
+                            | "first_cloned"
+                            | "last_cloned"
+                            | "front_cloned"
+                            | "back_cloned"
                             | "peek_cloned"
                             | "keys_cloned"
                             | "values_cloned"

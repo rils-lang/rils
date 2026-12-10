@@ -6,9 +6,7 @@ use crate::image::{
     BytecodeError, BytecodeModule, LayoutTable, Span, VirtualMachine, VmLayoutKind,
     containers::{
         ContainerBorrowLease, RawCollectionCell, RawCollectionData, VmCollection, VmCollectionKind,
-        VmCursor, VmCursorState,
-        key_ops::{CloneDispatch, EqDispatch},
-        raw_buf::RawBuf,
+        VmCursor, VmCursorState, key_ops::EqDispatch, raw_buf::RawBuf,
     },
     raw_ops,
     vm_op::{DirectLocalBorrow, SlotRef},
@@ -177,16 +175,6 @@ pub(super) fn link_vec_specific(
                 eq: EqDispatch::resolve(elem0, layouts, module),
                 fallback_import,
             })
-        }
-        "clone" if args.len() == 1 => {
-            let elem = ref_to_collection(args[0], false, VmCollectionKind::Vec, layouts)?;
-            let (kind, dst_elem) = collection_layout(dst.layout_id, layouts)?;
-            (kind == VmCollectionKind::Vec && elem == dst_elem).then_some(
-                SeqCollectionPlan::VecClone {
-                    clone: CloneDispatch::resolve(dst.layout_id, layouts, module),
-                    fallback_import,
-                },
-            )
         }
         "iter" | "iter_mut" if args.len() == 1 => {
             let mutable = member_name == "iter_mut";
@@ -701,7 +689,7 @@ impl VirtualMachine<'_> {
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), same?) };
                 Ok(())
             }
-            SeqCollectionPlan::VecClone {
+            SeqCollectionPlan::CollectionClone {
                 clone,
                 fallback_import,
             } => {

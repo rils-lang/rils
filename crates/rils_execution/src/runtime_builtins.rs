@@ -13,6 +13,7 @@ pub(crate) mod cursor;
 mod enum_call;
 pub use context_call::{
     NativeServices, TraitCallback, call as call_native_context_symbol,
+    call_owned_with_callbacks as call_native_context_owned_symbol_with_callbacks,
     call_owned_with_declarations as call_native_context_owned_symbol,
     call_with_declarations as call_native_context_symbol_with_declarations,
     call_with_services as call_native_context_symbol_with_services, compare_script, publish_native,

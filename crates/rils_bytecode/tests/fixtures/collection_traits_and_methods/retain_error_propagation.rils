@@ -1,0 +1,13 @@
+use core::collections::HashMap;
+
+let mut m: HashMap<i32, i32> = HashMap::new();
+m.insert(1, 10);
+m.insert(2, 0);
+
+fn explode(_k: &i32, v: &mut i32) -> bool {
+    let _ = 100 / *v;
+    true
+}
+
+m.retain(explode);
+true

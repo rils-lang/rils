@@ -37,7 +37,7 @@
 
 ### 基础类型与标准库
 
-- **集合与迭代器辅助能力**：为 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet`/`BinaryHeap` 补齐 `Clone`/`PartialEq`/`Eq` 及 `BTree*`/`BinaryHeap` 的 `Debug`，补充 `keys`/`values` 借用迭代、`retain`、`pop_first`/`pop_last`、`BinaryHeap::peek`；为 `Iterator` 补齐 `zip`/`chain`/`flat_map`/`flatten`/`take_while`/`skip_while`/`copied`/`cloned`/`min`/`max`/`sum`/`reduce`/`find_map`/`partition`（并评估 `any`/`all`/`position` 对齐 `&mut self`）。
+- **迭代器辅助能力**：为 `Iterator` 补齐 `zip`/`chain`/`flat_map`/`flatten`/`take_while`/`skip_while`/`copied`/`cloned`/`min`/`max`/`sum`/`reduce`/`find_map`/`partition`，并将 `any`/`all`/`position`/`find` 对齐为 `&mut self`。
 - 评估 `HashMap` / `BTreeMap` / `HashSet` 的借用查询（`get` / `get_mut`）与索引 place（遵守词法引用不逃逸规则）。
 - 补充常用字符串解析（`FromStr` / `str::parse`）、拆分/修改辅助方法（`split_whitespace`、`rsplit`/`rsplit_once`、`as_bytes`、`char_indices`、`string::pop`/`truncate`/`with_capacity`）、格式化和 Unicode 操作（不引入隐式深拷贝），并评估将 `string` 成员转发收口到 `Deref<Target = str>`。
 - 补齐 `Hasher` 的其他 Rust 风格方法。

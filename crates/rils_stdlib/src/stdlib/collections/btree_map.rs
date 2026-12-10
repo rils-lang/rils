@@ -35,6 +35,24 @@ mod native {
             Self::new()
         }
     }
+    #[rils_impl]
+    impl<K: Clone, V: Clone, S: Clone> Clone for BTreeMap<K, V, S> {
+        /// Clones every key-value pair into a new BTreeMap.
+        #[rils_context(rils_stdlib::stdlib::clone::context::clone)]
+        fn clone(&self) -> Self {
+            Self::with_storage(self.0.clone())
+        }
+    }
+    #[rils_impl]
+    impl<K: PartialEq, V: PartialEq, S: PartialEq> PartialEq for BTreeMap<K, V, S> {
+        /// Compares entries in sorted key order.
+        #[rils_sequence_context(rils_stdlib::stdlib::comparison::context::sequence_eq)]
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    #[rils_impl]
+    impl<K: Eq, V: Eq, S: Eq> Eq for BTreeMap<K, V, S> {}
     impl<K, V, S: rils_stdlib::storage::SequenceRead> BTreeMap<K, V, S> {
         /// Returns the number of entries.
         #[export_rils]
@@ -55,11 +73,36 @@ mod native {
             self.0.clear()
         }
     }
+    impl<K, V, S> BTreeMap<K, V, S> {
+        /// Retains only the entries specified by the predicate.
+        #[export_rils]
+        #[rils_where(F: core::ops::FnMut<(&K, &mut V), bool>)]
+        #[rils_sequence_context(rils_stdlib::storage::retain::map_retain)]
+        #[rils_return(())]
+        pub fn retain<F>(&mut self, predicate: F) -> S::RetainOutput
+        where
+            S: rils_stdlib::storage::MapRetain<F>,
+        {
+            self.0.retain(predicate)
+        }
+    }
     impl<K, V, S: rils_stdlib::storage::SequenceIter> BTreeMap<K, V, S> {
         /// Borrows each entry without consuming the collection.
         #[export_rils]
         #[rils_return(Iter<(&K, &V)>)]
         pub fn iter(&self) -> S::IterOutput<'_> {
+            self.0.iter()
+        }
+        /// Borrows each key in sorted order without consuming the collection.
+        #[export_rils]
+        #[rils_return(Iter<&K>)]
+        pub fn keys(&self) -> S::IterOutput<'_> {
+            self.0.iter()
+        }
+        /// Borrows each value in sorted key order without consuming the collection.
+        #[export_rils]
+        #[rils_return(Iter<&V>)]
+        pub fn values(&self) -> S::IterOutput<'_> {
             self.0.iter()
         }
     }
@@ -68,6 +111,12 @@ mod native {
         #[export_rils]
         #[rils_return(Iter<(&K, &mut V)>)]
         pub fn iter_mut(&mut self) -> S::IterMutOutput<'_> {
+            self.0.iter_mut()
+        }
+        /// Borrows each value mutably in sorted key order without consuming the collection.
+        #[export_rils]
+        #[rils_return(Iter<&mut V>)]
+        pub fn values_mut(&mut self) -> S::IterMutOutput<'_> {
             self.0.iter_mut()
         }
     }
@@ -148,6 +197,22 @@ mod native {
             self.0.last_key_cloned()
         }
     }
+    impl<K, V, S: rils_stdlib::storage::SequencePopBoundary> BTreeMap<K, V, S> {
+        /// Removes and returns the smallest key-value pair.
+        #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_pop_first)]
+        #[rils_return(Option<(K, V)>)]
+        pub fn pop_first(&mut self) -> S::PopBoundaryOutput {
+            self.0.pop_first()
+        }
+        /// Removes and returns the largest key-value pair.
+        #[export_rils]
+        #[rils_sequence_context(rils_stdlib::storage::ordered::map_pop_last)]
+        #[rils_return(Option<(K, V)>)]
+        pub fn pop_last(&mut self) -> S::PopBoundaryOutput {
+            self.0.pop_last()
+        }
+    }
     impl<K, V> std::ops::Deref for BTreeMap<K, V> {
         type Target = std::collections::BTreeMap<K, V>;
         fn deref(&self) -> &Self::Target {
@@ -190,3 +255,26 @@ mod native {
     }
 }
 pub use native::{BTreeMap, BTreeMapIntoIter};
+
+pub const NATIVE_FORMAT_BTREEMAP: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::view(
+        |layout| btree_map_layout::matches(layout.rils_type()) && layout.is_sequence(),
+        super::format::format_map_view,
+    )
+    .with_capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        match ty {
+            Type::Named { name, arguments }
+                if name == "BTreeMap" && arguments.len() == 2 && kind == FormatKind::Debug =>
+            {
+                Some(arguments.clone())
+            }
+            _ => None,
+        }
+    });
+
+pub const NATIVE_EQUALITY_BTREEMAP: rils_native::EqualityRegistration =
+    rils_native::EqualityRegistration::view(
+        |layout| btree_map_layout::matches(layout.rils_type()) && layout.is_sequence(),
+        super::equality::sequence_equal,
+    );

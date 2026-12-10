@@ -352,3 +352,58 @@ impl<K: Ord + Clone, V> MapBoundary for BTreeMap<K, V> {
         option(self.last_key_value().map(|(key, _)| key.clone()))
     }
 }
+
+impl<K: Ord, V> SequencePopBoundary for BTreeMap<K, V> {
+    type PopBoundaryOutput = RilsOption<(K, V)>;
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_first())
+    }
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_last())
+    }
+}
+
+impl<T: Ord> SequencePopBoundary for BTreeSet<T> {
+    type PopBoundaryOutput = RilsOption<T>;
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_first())
+    }
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_last())
+    }
+}
+
+impl<K, V, F: FnMut(&K, &mut V) -> bool> MapRetain<F> for HashMap<K, V> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        HashMap::retain(self, predicate);
+    }
+}
+
+impl<K: Ord, V, F: FnMut(&K, &mut V) -> bool> MapRetain<F> for BTreeMap<K, V> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        BTreeMap::retain(self, predicate);
+    }
+}
+
+impl<T, F: FnMut(&T) -> bool> SequenceRetain<F> for HashSet<T> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        HashSet::retain(self, predicate);
+    }
+}
+
+impl<T: Ord, F: FnMut(&T) -> bool> SequenceRetain<F> for BTreeSet<T> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        BTreeSet::retain(self, predicate);
+    }
+}
+
+impl<T: Ord, F: FnMut(&T) -> bool> SequenceRetain<F> for std::collections::BinaryHeap<T> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        std::collections::BinaryHeap::retain(self, predicate);
+    }
+}
