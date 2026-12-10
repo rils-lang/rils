@@ -1,0 +1,189 @@
+use core::cmp::Ordering;
+use core::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+
+#[derive(PartialEq, Eq)]
+struct Priority {
+    rank: i32,
+    name: string,
+}
+
+impl PartialOrd for Priority {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Priority {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.rank.cmp(&other.rank)
+    }
+}
+
+fn check_hash_map_retain() -> bool {
+    let mut m: HashMap<string, i32> = HashMap::new();
+    m.insert("a".to_string(), 1);
+    m.insert("b".to_string(), 2);
+    m.insert("c".to_string(), 3);
+    m.insert("d".to_string(), 4);
+
+    let mut visited = 0;
+    fn keep_even_and_double(k: &string, v: &mut i32) -> bool {
+        visited = visited + 1;
+        if *v % 2 == 0 {
+            *v = *v * 10 + i32::try_from(k.len()).unwrap();
+            true
+        } else {
+            false
+        }
+    }
+    m.retain(keep_even_and_double);
+    assert!(visited == 4);
+    assert!(m.len() == 2usize);
+    assert!(!m.contains_key("a"));
+    assert!(!m.contains_key("c"));
+    assert!(m.get_cloned("b") == Some(21));
+    assert!(m.get_cloned("d") == Some(41));
+
+    // Inserting after retain rebuilds index cleanly.
+    m.insert("e".to_string(), 50);
+    assert!(m.get_cloned("e") == Some(50));
+
+    // Retain none -> empty and reusable.
+    fn drop_all(_k: &string, _v: &mut i32) -> bool { false }
+    m.retain(drop_all);
+    assert!(m.is_empty());
+    m.insert("fresh".to_string(), 99);
+    assert!(m.get_cloned("fresh") == Some(99));
+    true
+}
+
+fn check_btree_map_retain() -> bool {
+    // Multi-chunk (> 128) BTreeMap where retain drops entire chunks and mutates kept values.
+    let mut m: BTreeMap<i32, i32> = BTreeMap::new();
+    let mut i = 0;
+    while i < 200 {
+        m.insert(i, i);
+        i = i + 1;
+    }
+
+    fn keep_edges_and_shift(k: &i32, v: &mut i32) -> bool {
+        if *k < 5 || *k >= 195 {
+            *v = *v + 1000;
+            true
+        } else {
+            false
+        }
+    }
+    m.retain(keep_edges_and_shift);
+    assert!(m.len() == 10usize);
+    let mut expected_keys: Vec<i32> = vec![0, 1, 2, 3, 4, 195, 196, 197, 198, 199];
+    let mut actual_keys: Vec<i32> = Vec::new();
+    for k in m.keys() {
+        actual_keys.push(*k);
+    }
+    assert!(actual_keys == expected_keys);
+    assert!(m.get_cloned(&0) == Some(1000));
+    assert!(m.get_cloned(&199) == Some(1199));
+    assert!(!m.contains_key(&100));
+
+    // Retain all is a no-op on structure while still running mutations.
+    fn keep_all_plus_one(_k: &i32, v: &mut i32) -> bool {
+        *v = *v + 1;
+        true
+    }
+    m.retain(keep_all_plus_one);
+    assert!(m.get_cloned(&0) == Some(1001));
+    assert!(m.get_cloned(&199) == Some(1200));
+    let _ = expected_keys.pop();
+    true
+}
+
+fn check_hash_set_retain() -> bool {
+    let mut s: HashSet<i32> = HashSet::new();
+    let mut i = 0;
+    while i < 10 {
+        s.insert(i);
+        i = i + 1;
+    }
+    let mut seen = 0;
+    fn keep_div_three(x: &i32) -> bool {
+        seen = seen + 1;
+        *x % 3 == 0
+    }
+    s.retain(keep_div_three);
+    assert!(seen == 10);
+    assert!(s.len() == 4usize);
+    assert!(s.contains(&0) && s.contains(&3) && s.contains(&6) && s.contains(&9));
+    assert!(!s.contains(&1) && !s.contains(&5));
+    s.insert(12);
+    assert!(s.contains(&12));
+    true
+}
+
+fn check_btree_set_retain() -> bool {
+    let mut s: BTreeSet<i32> = BTreeSet::new();
+    let mut i = 0;
+    while i < 180 {
+        s.insert(i);
+        i = i + 1;
+    }
+    fn keep_sparse(x: &i32) -> bool {
+        *x == 2 || *x == 175
+    }
+    s.retain(keep_sparse);
+    assert!(s.len() == 2usize);
+    assert!(s.pop_first() == Some(2));
+    assert!(s.pop_last() == Some(175));
+    assert!(s.is_empty());
+    true
+}
+
+fn check_binary_heap_retain() -> bool {
+    // 1. Primitive i32 heap: remove top and middle values, verify max-heap pop order.
+    let mut h: BinaryHeap<i32> = BinaryHeap::new();
+    let mut i = 1;
+    while i <= 20 {
+        h.push(i);
+        i = i + 1;
+    }
+    fn keep_odd_under_15(x: &i32) -> bool {
+        *x < 15 && *x % 2 == 1
+    }
+    h.retain(keep_odd_under_15);
+    assert!(h.len() == 7usize);
+    let mut popped: Vec<i32> = Vec::new();
+    while let Some(v) = h.pop() {
+        popped.push(v);
+    }
+    assert!(popped == vec![13, 11, 9, 7, 5, 3, 1]);
+
+    // 2. Non-Copy / non-Clone custom Ord struct heap: tests script Ord heapify!
+    let mut ph: BinaryHeap<Priority> = BinaryHeap::new();
+    ph.push(Priority { rank: 5, name: "five".to_string() });
+    ph.push(Priority { rank: 20, name: "twenty".to_string() });
+    ph.push(Priority { rank: 10, name: "ten".to_string() });
+    ph.push(Priority { rank: 15, name: "fifteen".to_string() });
+    ph.push(Priority { rank: 1, name: "one".to_string() });
+    ph.push(Priority { rank: 12, name: "twelve".to_string() });
+
+    let mut count = 0;
+    fn drop_highest_and_lowest(p: &Priority) -> bool {
+        count = count + 1;
+        p.rank > 1 && p.rank < 20
+    }
+    ph.retain(drop_highest_and_lowest);
+    assert!(count == 6);
+    assert!(ph.len() == 4usize);
+    let mut ranks: Vec<i32> = Vec::new();
+    while let Some(p) = ph.pop() {
+        ranks.push(p.rank);
+    }
+    assert!(ranks == vec![15, 12, 10, 5]);
+    true
+}
+
+check_hash_map_retain()
+    && check_btree_map_retain()
+    && check_hash_set_retain()
+    && check_btree_set_retain()
+    && check_binary_heap_retain()

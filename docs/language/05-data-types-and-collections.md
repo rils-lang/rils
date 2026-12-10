@@ -208,7 +208,7 @@ let repeated = vec![0; 4];
 
 借用迭代器和它产出的引用不能超过源集合的词法作用域。借用迭代期间不能结构修改集合；
 `Vec`、`VecDeque`、数组 `[T; N]` 与切片 `[T]` 均提供共享借用迭代 `iter() -> Iter<&T>` 与可变借用迭代 `iter_mut() -> Iter<&mut T>`；
-`HashMap` 与 `BTreeMap` 提供 `iter() -> Iter<(&K, &V)>` 与 `iter_mut() -> Iter<(&K, &mut V)>`（键保持不可变 `&K`，值可原位修改）；
+`HashMap` 与 `BTreeMap` 提供 `iter() -> Iter<(&K, &V)>`、`iter_mut() -> Iter<(&K, &mut V)>`（键保持不可变 `&K`，值可原位修改）以及 `keys() -> Iter<&K>`、`values() -> Iter<&V>`、`values_mut() -> Iter<&mut V>`；
 `BinaryHeap`、`HashSet` 和 `BTreeSet` 提供共享借用迭代 `iter() -> Iter<&T>`，为保持堆/哈希/有序不变量不提供 `iter_mut()`。
 
 ## `&str`、`string` 与内建迭代器
@@ -260,8 +260,8 @@ text.extend(['!', '?']);
 
 `VecDeque<T>` 提供双端 `push_front/push_back`、`pop_front/pop_back`、`front_cloned/back_cloned`、
 `iter()` 与 `iter_mut()`，适合队列。`VecDeque<T>::into_iter()` 返回 `core::collections::VecDequeIntoIter<T>`；`for` 也会消费队列，并从队首到队尾产出元素；`iter()` / `iter_mut()` 则按队首到队尾逻辑顺序借用元素而不消费队列。
-`BinaryHeap<T>` 是最大优先队列，提供 `new/len/is_empty/push/pop/peek_cloned/clear/iter`；
-`pop` 每次取出最大元素，`peek_cloned` 显式克隆堆顶。排序操作要求 `T: Ord`，`peek_cloned` 还要求 `T: Clone`；可以使用实现这些 trait 的用户类型。`BinaryHeap<T>::into_iter()` 返回 `core::collections::BinaryHeapIntoIter<T>`，`iter()` 借用内部存储顺序的 `&T` 而不消费堆；`for` 也会消费堆，遍历顺序不保证排序；需要从大到小取值时使用 `pop`。
+`BinaryHeap<T>` 是最大优先队列，实现了 `Default`、`Clone`（`T: Clone`）、`Debug`（`T: Debug`，以 `[...]` 格式化）、`IntoIterator`、`FromIterator`、`Extend` 与 `From`（对齐 Rust 标准库惯例不实现 `PartialEq`/`Eq`），提供 `new/len/is_empty/push/pop/peek/peek_cloned/retain/clear/iter`；
+`pop` 每次取出最大元素，`peek` 借用堆顶元素（返回受词法借用与 NLL 约束的 `Option<&T>`），`peek_cloned` 显式克隆堆顶，`retain(predicate)`（`FnMut<(&T,), bool>`）按谓词原地筛选并重建最大堆。排序操作（`push`/`pop`/`retain`）要求 `T: Ord`，`peek_cloned` 要求 `T: Clone`；可以使用实现这些 trait 的用户类型。`BinaryHeap<T>::into_iter()` 返回 `core::collections::BinaryHeapIntoIter<T>`，`iter()` 借用内部存储顺序的 `&T` 而不消费堆；`for` 也会消费堆，遍历顺序不保证排序；需要从大到小取值时使用 `pop`。
 两个类型都可由 prelude 或 `std::collections` 访问。
 
 ```rust
@@ -273,12 +273,12 @@ let highest = priorities.pop(); // Some(5)
 
 ## BTreeMap
 
-`BTreeMap<K, V>` 是按键排序的拥有型 Map，可从 prelude 或 `std::collections` 访问。
-支持 `new/len/is_empty/clear/contains_key/insert/get_cloned/remove`，
-`first_key_cloned/last_key_cloned` 返回两端键的显式克隆；`into_iter()` 或直接用于 `for` 会消费 Map，
+`BTreeMap<K, V>` 是按键排序的拥有型 Map，可从 prelude 或 `std::collections` 访问，实现了 `Default`、`Clone`（`K: Clone, V: Clone`）、`PartialEq`（`K: PartialEq, V: PartialEq`，按键序比较、不要求 `Ord`）、`Eq`（`K: Eq, V: Eq`）、`Debug`（`K: Debug, V: Debug`，以 `{k: v, ...}` 格式化）、`IntoIterator`、`FromIterator`、`Extend` 与 `From`。
+支持 `new/len/is_empty/clear/contains_key/insert/get_cloned/remove/retain`，
+`first_key_cloned/last_key_cloned` 返回两端键的显式克隆，`pop_first/pop_last` 原地移除并返回最小/最大键值对 `Option<(K, V)>`（不要求额外 trait 约束）；`into_iter()` 或直接用于 `for` 会消费 Map，
 按键从小到大产生 `(K, V)`，返回的具体类型是 `core::collections::BTreeMapIntoIter<K, V>`。
-`iter()` 按键顺序借用并产生 `(&K, &V)`，`iter_mut()` 按键顺序借用并产生 `(&K, &mut V)`，均不会消费 Map。
-键操作要求 `K: Ord`，包括用户定义的 `Ord` 实现；`get_cloned` 要求 `V: Clone`，
+`iter()`、`iter_mut()`、`keys()`、`values()`、`values_mut()` 分别按键序借用产出 `(&K, &V)`、`(&K, &mut V)`、`&K`、`&V` 与 `&mut V`，均不会消费 Map；`retain(predicate)`（`FnMut<(&K, &mut V), bool>`）按键序原地筛选并允许修改值，不要求 `K: Ord`。
+键查找/插入/删除要求 `K: Ord`，包括用户定义的 `Ord` 实现；`get_cloned` 要求 `V: Clone`，
 两端键的克隆要求 `K: Clone`。浮点类型只实现偏序，不能直接用于这些有序键操作。
 
 ```rust
@@ -291,8 +291,8 @@ for entry in scores {
 }
 ```
 
-`BTreeSet<T>` 使用相同的有序元素约束，提供
-`new/len/is_empty/clear/contains/insert/remove`、`first_cloned/last_cloned`，
+`BTreeSet<T>` 实现了 `Default`、`Clone`（`T: Clone`）、`PartialEq`（`T: PartialEq`，按升序比较、不要求 `Ord`）、`Eq`（`T: Eq`）、`Debug`（`T: Debug`，以 `{v, ...}` 格式化）、`IntoIterator`、`FromIterator`、`Extend` 与 `From`，提供
+`new/len/is_empty/clear/contains/insert/remove/retain`、`first_cloned/last_cloned`、`pop_first/pop_last`（无额外 trait 约束），
 以及 `is_subset/is_superset/is_disjoint/union/intersection/difference/symmetric_difference`。
 集合运算返回新的拥有型 Set；`into_iter()` 返回 `core::collections::BTreeSetIntoIter<T>`，直接用于 `for` 也会消费 Set 并按升序遍历。
 `iter()` 产生按升序排列的 `&T`，且保留原 Set。
@@ -339,7 +339,10 @@ let first = ranks.first_cloned().unwrap(); // first.number == 2
 
 | 操作 | 条件 |
 | --- | --- |
-| `new`、`default`、`len`、`is_empty`、`clear`、`iter`、`into_iter` | 不要求键实现 `Eq`、`Hash` 或 `Clone` |
+| `new`、`default`、`len`、`is_empty`、`clear`、`iter`、`iter_mut`、`keys`、`values`、`values_mut`、`retain`、`into_iter` | 不要求键实现 `Eq`、`Hash` 或 `Clone` |
+| `Clone` | Map 要求 `K: Clone, V: Clone`；Set 要求 `T: Clone`（不要求 `Eq + Hash`） |
+| `PartialEq` / `Eq` | Map 要求 `K: Eq + Hash` 且 `V: PartialEq`（`Eq` 要求 `V: Eq`）；Set 要求 `T: Eq + Hash`（与插入顺序无关） |
+| `Debug`（`{:?}` / `{:#?}`） | Map 要求 `K: Debug, V: Debug`（`{k: v}`）；Set 要求 `T: Debug`（`{v}`） |
 | Map 的 `insert`、`remove`、`contains_key` | `K: Eq + Hash` |
 | Map 的 `get_cloned` | `K: Eq + Hash` 且 `V: Clone` |
 | Map 的 `keys_cloned` / `values_cloned` | 分别要求 `K: Clone` / `V: Clone` |
@@ -394,11 +397,11 @@ tags.insert("player".to_string());
 tags.insert("online".to_string());
 ```
 
-Map 提供 `len/is_empty/clear/contains_key/insert/get_cloned/remove`。Map value 可以在局部作用域中携带引用；
+Map 提供 `len/is_empty/clear/contains_key/insert/get_cloned/remove/retain` 以及借用迭代器 `iter`/`iter_mut`/`keys`/`values`/`values_mut`。Map value 可以在局部作用域中携带引用；
 `get_cloned` 返回对应值的副本（引用值会复制引用本身）。`keys_cloned`、`values_cloned`
 和消费 Map 的 `into_iter` 分别产生键、值以及 `(K, V)` 的拥有型迭代器；`string` 键的查询与删除均接受 `&str`（以及 `&string`）实现零分配查找。
 
-Set 还提供 `is_subset/is_superset/is_disjoint` 与
+Set 还提供 `retain`、`is_subset/is_superset/is_disjoint` 与
 `union/intersection/difference/symmetric_difference`。集合代数返回新的拥有型 Set。Map 和 Set
 都可直接用于 `for`（消费集合）或通过 `iter()` 借用遍历。借用查询回调与 Map 索引 place
 留待后续实现。

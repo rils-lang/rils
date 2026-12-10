@@ -184,6 +184,9 @@ pub(super) fn link_heap_specific(
                 ))
             .then_some(SeqCollectionPlan::HeapIntoIter)
         }
+        "retain" => {
+            super::heap_retain::link_heap_retain(dst, args, layouts, module, fallback_import)
+        }
         _ => None,
     }
 }

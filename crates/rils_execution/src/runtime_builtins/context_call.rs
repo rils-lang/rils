@@ -38,8 +38,13 @@ pub fn same_trait(left: &str, right: &str) -> bool {
         })
 }
 
+pub(crate) enum ContextCallbacks<'a, E> {
+    TraitOnly(&'a mut TraitCallback<'a, E>),
+    Full(&'a mut dyn super::NativeCallbacks<E>),
+}
+
 pub(crate) struct Context<'a, E> {
-    callback: &'a mut TraitCallback<'a, E>,
+    callbacks: ContextCallbacks<'a, E>,
     codec: NativeRecordCodec,
     hosts: Vec<Rc<crate::value::HostType>>,
     pub(super) services: NativeServices,
@@ -58,8 +63,28 @@ impl<'a, E> Context<'a, E> {
         callback: &'a mut TraitCallback<'a, E>,
         declarations: &super::NativeOwnedContext,
     ) -> Result<Self, String> {
+        Self::from_callbacks(
+            arguments,
+            ContextCallbacks::TraitOnly(callback),
+            declarations,
+        )
+    }
+
+    pub(super) fn with_callbacks(
+        arguments: &[Value],
+        callbacks: &'a mut dyn super::NativeCallbacks<E>,
+        declarations: &super::NativeOwnedContext,
+    ) -> Result<Self, String> {
+        Self::from_callbacks(arguments, ContextCallbacks::Full(callbacks), declarations)
+    }
+
+    fn from_callbacks(
+        arguments: &[Value],
+        callbacks: ContextCallbacks<'a, E>,
+        declarations: &super::NativeOwnedContext,
+    ) -> Result<Self, String> {
         let mut context = Self {
-            callback,
+            callbacks,
             codec: NativeRecordCodec::with_definitions(&declarations.structs, &declarations.enums),
             hosts: declarations.hosts.clone(),
             services: NativeServices::default(),
@@ -211,6 +236,25 @@ pub fn call_owned_with_declarations<E>(
         return Some(Err(error.into()));
     }
     let mut context = match Context::with_declarations(&arguments, callback, declarations) {
+        Ok(context) => context,
+        Err(error) => return Some(Err(error.into())),
+    };
+    super::native::call_context_owned_symbol(symbol, arguments, &mut context)
+}
+
+pub fn call_owned_with_callbacks<E>(
+    symbol: &str,
+    arguments: Vec<Value>,
+    declarations: &super::NativeOwnedContext,
+    callbacks: &mut dyn super::NativeCallbacks<E>,
+) -> Option<Result<Value, NativeCallError<E>>> {
+    if !super::native::is_context_owned_symbol(symbol) {
+        return None;
+    }
+    if let Err(error) = check_mutable_receiver(mutable_receiver_arity(symbol), &arguments) {
+        return Some(Err(error.into()));
+    }
+    let mut context = match Context::with_callbacks(&arguments, callbacks, declarations) {
         Ok(context) => context,
         Err(error) => return Some(Err(error.into())),
     };
@@ -430,10 +474,15 @@ impl<E> NativeCallContext for Context<'_, E> {
 
     fn project(&self, value: &Value, step: DynamicPathStep) -> Result<Value, Self::Error> {
         let reference = if let Some(reference) = value.as_reference() {
-            reference
-                .project_native_step(step)?
-                .ok_or("value has no native projection")?
-                .reborrow(false)?
+            if let Some(projected) = reference.project_native_step(step)? {
+                projected.reborrow(false)?
+            } else if let Some(Value::Dynamic(object)) = reference.external_snapshot()? {
+                NativeInstancePlace::new(object.into_shared())?
+                    .project(step)?
+                    .borrow(false, None)?
+            } else {
+                return Err("value has no native projection".into());
+            }
         } else if let Value::Dynamic(object) = value {
             NativeInstancePlace::new(object.clone().into_shared())?
                 .project(step)?
@@ -441,6 +490,16 @@ impl<E> NativeCallContext for Context<'_, E> {
         } else {
             return Err("value has no native projection".into());
         };
+        Ok(Value::from_reference(Rc::new(reference)))
+    }
+
+    fn project_mut(&self, value: &Value, step: DynamicPathStep) -> Result<Value, Self::Error> {
+        let reference = value
+            .as_reference()
+            .ok_or("mutable projection requires a mutable reference")?
+            .project_native_step(step)?
+            .ok_or("value has no native projection")?
+            .reborrow(true)?;
         Ok(Value::from_reference(Rc::new(reference)))
     }
 
@@ -509,11 +568,35 @@ impl<E> NativeCallContext for Context<'_, E> {
         method: &str,
         arguments: Vec<Value>,
     ) -> Result<Option<Value>, Self::Error> {
-        let result = (self.callback)(receiver, trait_name, method, arguments)
-            .map_err(NativeCallError::Callback)?;
+        let result = match &mut self.callbacks {
+            ContextCallbacks::TraitOnly(callback) => {
+                (callback)(receiver, trait_name, method, arguments)
+            }
+            ContextCallbacks::Full(callbacks) => {
+                callbacks.invoke_trait(receiver, trait_name, method, arguments)
+            }
+        }
+        .map_err(NativeCallError::Callback)?;
         if let Some(value) = &result {
             self.retain(value)?;
         }
+        Ok(result)
+    }
+
+    fn call_callable(
+        &mut self,
+        callee: &Value,
+        arguments: Vec<Value>,
+    ) -> Result<Value, Self::Error> {
+        let ContextCallbacks::Full(callbacks) = &mut self.callbacks else {
+            return Err("callable invocation is unavailable in this native context"
+                .to_owned()
+                .into());
+        };
+        let result = callbacks
+            .invoke(callee, arguments)
+            .map_err(NativeCallError::Callback)?;
+        self.retain(&result)?;
         Ok(result)
     }
 

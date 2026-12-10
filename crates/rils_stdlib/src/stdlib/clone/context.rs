@@ -12,7 +12,12 @@ enum ClonePlan {
     Some(Rc<DynamicLayout>, Rc<DynamicLayout>),
     Variant(Rc<DynamicLayout>, usize, Rc<DynamicLayout>),
     Record(Rc<DynamicLayout>, Vec<Rc<DynamicLayout>>),
-    Sequence(Rc<DynamicLayout>, usize, Rc<DynamicLayout>),
+    Sequence(
+        Rc<DynamicLayout>,
+        usize,
+        Rc<DynamicLayout>,
+        rils_value::SequenceIteratorLease,
+    ),
 }
 
 /// Context implementation of the standard `Clone::clone` declaration.
@@ -96,7 +101,8 @@ pub fn clone_value<C: NativeCallContext>(
                 Type::Named { .. } if layout.is_sequence() => {
                     let item = layout.sequence_item()?.clone();
                     let len = view.sequence_len()?;
-                    Ok(ClonePlan::Sequence(layout, len, item))
+                    let lease = view.sequence_borrows()?.begin_iteration()?;
+                    Ok(ClonePlan::Sequence(layout, len, item, lease))
                 }
                 Type::Named { .. } if layout.is_variant() && layout.is_copy() => {
                     let index = view.variant_index()?;
@@ -141,7 +147,7 @@ pub fn clone_value<C: NativeCallContext>(
             }
             context.publish(DynamicValue::record(layout, result)?)
         }
-        ClonePlan::Sequence(layout, len, item) => {
+        ClonePlan::Sequence(layout, len, item, _lease) => {
             let mut result = Vec::with_capacity(len);
             for index in 0..len {
                 let child = context.project(&receiver, DynamicPathStep::Index(index))?;

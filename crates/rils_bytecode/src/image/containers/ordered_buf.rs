@@ -264,10 +264,22 @@ pub(in crate::image) unsafe fn heap_sift_up_in_place(
 #[inline]
 pub(in crate::image) unsafe fn heap_sift_down_in_place(
     buf: &mut RawBuf,
+    cmp_ptrs: impl FnMut(*const u8, *const u8) -> Ordering,
+) {
+    unsafe { heap_sift_down_from_in_place(buf, 0, cmp_ptrs) };
+}
+
+/// Sifts the element at `start` down within `buf` to restore max-heap order.
+///
+/// Only for non-reentrant built-in comparators.
+#[inline]
+pub(in crate::image) unsafe fn heap_sift_down_from_in_place(
+    buf: &mut RawBuf,
+    start: usize,
     mut cmp_ptrs: impl FnMut(*const u8, *const u8) -> Ordering,
 ) {
     let len = buf.len();
-    let mut parent = 0usize;
+    let mut parent = start;
     loop {
         let left = parent * 2 + 1;
         if left >= len {

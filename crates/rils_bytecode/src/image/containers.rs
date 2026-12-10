@@ -469,6 +469,12 @@ pub(in crate::image) enum VmCursorState {
         dst_ref1_offset: u32,
         mutable: bool,
     },
+    MapFieldBorrow {
+        lease: Rc<ContainerBorrowLease>,
+        index: usize,
+        field_offset: u32,
+        mutable: bool,
+    },
     OrderedSetBorrow {
         lease: Rc<ContainerBorrowLease>,
         chunk_idx: usize,
@@ -482,6 +488,13 @@ pub(in crate::image) enum VmCursorState {
         val_offset: u32,
         dst_ref0_offset: u32,
         dst_ref1_offset: u32,
+        mutable: bool,
+    },
+    OrderedMapFieldBorrow {
+        lease: Rc<ContainerBorrowLease>,
+        chunk_idx: usize,
+        elem_idx: usize,
+        field_offset: u32,
         mutable: bool,
     },
     SeqOwned {

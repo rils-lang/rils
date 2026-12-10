@@ -12,11 +12,12 @@ mod map;
 mod set;
 pub(super) use index::KeyIndex;
 pub use map::{
-    map_contains, map_get_cloned, map_insert, map_keys_cloned, map_remove, map_values_cloned,
+    map_contains, map_eq, map_equal_values, map_get_cloned, map_insert, map_keys_cloned,
+    map_remove, map_values_cloned,
 };
 pub use set::{
-    set_difference, set_disjoint, set_intersection, set_subset, set_superset,
-    set_symmetric_difference, set_union,
+    set_difference, set_disjoint, set_eq, set_equal_values, set_intersection, set_subset,
+    set_superset, set_symmetric_difference, set_union,
 };
 
 struct HashAccess<'a, C: NativeCallContext> {

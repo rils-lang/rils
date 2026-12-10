@@ -204,3 +204,69 @@ algebra_handler!(set_union, union);
 algebra_handler!(set_intersection, intersection);
 algebra_handler!(set_difference, difference);
 algebra_handler!(set_symmetric_difference, symmetric_difference);
+
+const HASH_SET_SCHEMA: EntrySchema = EntrySchema {
+    target: None,
+    owner: "HashSet",
+    parameters: 1,
+    entry: crate::storage::EntryShape::Parameter(0),
+};
+
+impl<C: NativeCallContext> HashAccess<'_, C> {
+    fn set_equal(&self, other: &Self) -> Result<bool, C::Error> {
+        let _left_lease = self.lease()?;
+        let _right_lease = other.lease()?;
+        let (left_len, right_len, _) = self.compatible(other)?;
+        if left_len != right_len {
+            return Ok(false);
+        }
+        for index in 0..left_len {
+            let item = self.parameter(index, 0)?;
+            if other.position(&item)?.slot.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub fn set_equal_values<C: NativeCallContext>(
+    context: &mut C,
+    left: &C::Value,
+    right: &C::Value,
+) -> Result<bool, C::Error> {
+    let shared = Rc::new(RefCell::new(&mut *context));
+    let a = HashAccess {
+        context: shared.clone(),
+        owner: left,
+        schema: &HASH_SET_SCHEMA,
+    };
+    let b = HashAccess {
+        context: shared.clone(),
+        owner: right,
+        schema: &HASH_SET_SCHEMA,
+    };
+    a.set_equal(&b)
+}
+
+pub fn set_eq<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let (left, right) = args(arguments)?;
+    let shared = Rc::new(RefCell::new(&mut *context));
+    let a = HashAccess {
+        context: shared.clone(),
+        owner: &left,
+        schema,
+    };
+    let b = HashAccess {
+        context: shared.clone(),
+        owner: &right,
+        schema,
+    };
+    let result = a.set_equal(&b)?;
+    drop(shared);
+    publish_bool(context, result)
+}

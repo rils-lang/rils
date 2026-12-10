@@ -173,13 +173,16 @@ impl Interpreter {
             .map_err(|message| RuntimeError::new(message, span));
         }
         if crate::runtime_builtins::is_native_context_owned_symbol(symbol) {
-            return crate::runtime_builtins::call_native_context_owned_symbol(
+            let mut callbacks = InterpreterCallbacks {
+                interpreter: self,
+                environment,
+                span,
+            };
+            return crate::runtime_builtins::call_native_context_owned_symbol_with_callbacks(
                 symbol,
                 arguments,
                 &context,
-                &mut |receiver, trait_name, method, arguments| {
-                    self.invoke_context_trait(receiver, trait_name, method, arguments, span)
-                },
+                &mut callbacks,
             )
             .expect("context symbol was checked")
             .map_err(|error| match error {

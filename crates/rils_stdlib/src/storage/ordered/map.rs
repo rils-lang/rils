@@ -245,3 +245,52 @@ macro_rules! boundary_handler {
 }
 boundary_handler!(map_first_key_cloned, first_key_cloned);
 boundary_handler!(map_last_key_cloned, last_key_cloned);
+
+fn publish_entry_option<C: NativeCallContext>(
+    context: &C,
+    owner: &C::Value,
+    schema: &EntrySchema,
+    value: Option<DynamicValue>,
+) -> Result<C::Value, C::Error> {
+    let entry_layout = context.read(owner, |read| match read {
+        NativeRead::View(view) => {
+            let layout = view.layout()?;
+            schema.validate(&layout)?;
+            layout.sequence_item()
+        }
+        _ => Err("ordered collection requires native sequence storage".into()),
+    })?;
+    let layout = DynamicLayout::option(entry_layout)?;
+    context.publish(match value {
+        Some(value) => DynamicValue::some(layout, value)?,
+        None => DynamicValue::none(layout)?,
+    })
+}
+
+macro_rules! pop_boundary_handler {
+    ($name:ident, $method:ident) => {
+        pub fn $name<C: NativeCallContext>(
+            context: &mut C,
+            arguments: Vec<C::Value>,
+            schema: &EntrySchema,
+        ) -> Result<C::Value, C::Error> {
+            let owner = arguments
+                .into_iter()
+                .next()
+                .ok_or_else(|| String::from("missing receiver"))?;
+            let storage = OrderedAccess {
+                context: Rc::new(RefCell::new(&mut *context)),
+                owner: &owner,
+                schema,
+            };
+            let result =
+                crate::stdlib::collections::BTreeMap::<C::Value, C::Value, _>::with_storage(
+                    storage,
+                )
+                .$method()?;
+            publish_entry_option(context, &owner, schema, result)
+        }
+    };
+}
+pop_boundary_handler!(map_pop_first, pop_first);
+pop_boundary_handler!(map_pop_last, pop_last);

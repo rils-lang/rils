@@ -114,6 +114,17 @@ pub trait NativeCallContext {
         value: &Self::Value,
         step: DynamicPathStep,
     ) -> Result<Self::Value, Self::Error>;
+    /// Project a mutable checked layout step from a mutable reference value.
+    fn project_mut(
+        &self,
+        value: &Self::Value,
+        step: DynamicPathStep,
+    ) -> Result<Self::Value, Self::Error> {
+        let _ = (value, step);
+        Err("mutable projection is unavailable in this native context"
+            .to_owned()
+            .into())
+    }
     fn reference(&self, value: Self::Value, mutable: bool) -> Result<Self::Value, Self::Error>;
     /// Reborrow an existing value without moving or cloning its language payload.
     fn shared_reference(&self, value: &Self::Value) -> Result<Self::Value, Self::Error>;
@@ -130,6 +141,17 @@ pub trait NativeCallContext {
         method: &str,
         arguments: Vec<Self::Value>,
     ) -> Result<Option<Self::Value>, Self::Error>;
+    /// Invoke a Rils function or closure value with the supplied arguments.
+    fn call_callable(
+        &mut self,
+        callee: &Self::Value,
+        arguments: Vec<Self::Value>,
+    ) -> Result<Self::Value, Self::Error> {
+        let _ = (callee, arguments);
+        Err("callable invocation is unavailable in this native context"
+            .to_owned()
+            .into())
+    }
     fn invoke_native(
         &self,
         receiver: &Self::Value,

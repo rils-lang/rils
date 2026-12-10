@@ -1423,3 +1423,89 @@ fn vec_array_and_slice_helper_methods_and_traits_are_exported() {
         );
     }
 }
+
+#[test]
+fn collection_traits_and_helper_methods_are_exported() {
+    for (collection, expected_traits, forbidden_traits, expected_native_methods) in [
+        (
+            "HashMap",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &["keys", "values", "values_mut", "retain"][..],
+        ),
+        (
+            "BTreeMap",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &[
+                "keys",
+                "values",
+                "values_mut",
+                "pop_first",
+                "pop_last",
+                "retain",
+            ][..],
+        ),
+        (
+            "HashSet",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &["retain"][..],
+        ),
+        (
+            "BTreeSet",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &["pop_first", "pop_last", "retain"][..],
+        ),
+        (
+            "BinaryHeap",
+            &["Clone", "Default", "IntoIterator"][..],
+            &["PartialEq", "Eq"][..],
+            &["retain"][..],
+        ),
+    ] {
+        let decl = builtin(collection).unwrap_or_else(|| panic!("missing `{collection}`"));
+        for trait_name in expected_traits {
+            assert!(
+                decl.trait_impls
+                    .iter()
+                    .any(|imp| imp.trait_name.ends_with(trait_name)),
+                "{collection} should declare trait impl `{trait_name}`"
+            );
+        }
+        for trait_name in forbidden_traits {
+            assert!(
+                !decl
+                    .trait_impls
+                    .iter()
+                    .any(|imp| imp.trait_name.ends_with(trait_name)),
+                "{collection} should not declare trait impl `{trait_name}`"
+            );
+        }
+        for method in expected_native_methods {
+            let member = builtin_member(collection, method)
+                .unwrap_or_else(|| panic!("missing native {collection}::{method}"));
+            assert!(
+                member.native_symbol.is_some(),
+                "{collection}::{method} should expose a native symbol"
+            );
+        }
+    }
+
+    let heap_peek_count = rils_builtins::BUILTIN_IMPLS
+        .iter()
+        .filter(|decl| {
+            decl.module == "core::collections"
+                && decl.source.contains("BinaryHeap")
+                && decl.method_docs.iter().any(|(m, _)| *m == "peek")
+        })
+        .count();
+    assert_eq!(heap_peek_count, 1, "BinaryHeap::peek source impl");
+
+    let debug_fmt = builtin_member("Debug", "fmt").expect("core::fmt::Debug::fmt");
+    assert!(
+        debug_fmt.native_symbol.is_some(),
+        "Debug::fmt should expose a native context symbol"
+    );
+}

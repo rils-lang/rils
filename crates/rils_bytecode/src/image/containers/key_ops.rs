@@ -627,6 +627,17 @@ pub(in crate::image) enum EqDispatch {
     Vec {
         item: Box<EqDispatch>,
     },
+    OrderedCollection {
+        item: Box<EqDispatch>,
+    },
+    HashCollection {
+        is_map: bool,
+        key_offset: u32,
+        val_offset: u32,
+        key_hash: Box<HashDispatch>,
+        key_eq: Box<EqDispatch>,
+        val_eq: Option<Box<EqDispatch>>,
+    },
     Script {
         fn_idx: usize,
         ref_layout: LayoutId,
@@ -731,6 +742,47 @@ impl EqDispatch {
             } => Self::Vec {
                 item: Box::new(Self::resolve(*elem, layouts, module)),
             },
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::BTreeMap | VmCollectionKind::BTreeSet,
+                entry_layout: Some(elem),
+                ..
+            } => Self::OrderedCollection {
+                item: Box::new(Self::resolve(*elem, layouts, module)),
+            },
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::HashMap,
+                entry_layout: Some(entry),
+                key_layout: Some(key_layout),
+                val_layout: Some(val_layout),
+                ..
+            } => {
+                if let VmLayoutKind::Tuple { fields, .. } = &layouts.get(*entry).kind
+                    && fields.len() == 2
+                {
+                    Self::HashCollection {
+                        is_map: true,
+                        key_offset: fields[0].offset,
+                        val_offset: fields[1].offset,
+                        key_hash: Box::new(HashDispatch::resolve(*key_layout, layouts, module)),
+                        key_eq: Box::new(Self::resolve(*key_layout, layouts, module)),
+                        val_eq: Some(Box::new(Self::resolve(*val_layout, layouts, module))),
+                    }
+                } else {
+                    Self::DynamicFallback(layout_id)
+                }
+            }
+            VmLayoutKind::VmCollection {
+                kind: VmCollectionKind::HashSet,
+                entry_layout: Some(elem),
+                ..
+            } => Self::HashCollection {
+                is_map: false,
+                key_offset: 0,
+                val_offset: 0,
+                key_hash: Box::new(HashDispatch::resolve(*elem, layouts, module)),
+                key_eq: Box::new(Self::resolve(*elem, layouts, module)),
+                val_eq: None,
+            },
             _ => Self::DynamicFallback(layout_id),
         }
     }
@@ -738,8 +790,8 @@ impl EqDispatch {
     #[inline]
     pub(in crate::image) fn is_builtin(&self) -> bool {
         match self {
-            Self::Script { .. } | Self::DynamicFallback(_) => false,
-            Self::Vec { item } => item.is_builtin(),
+            Self::Script { .. } | Self::DynamicFallback(_) | Self::HashCollection { .. } => false,
+            Self::Vec { item } | Self::OrderedCollection { item } => item.is_builtin(),
             _ => true,
         }
     }
@@ -854,7 +906,12 @@ impl EqDispatch {
                 }
                 true
             }
-            Self::Script { .. } | Self::DynamicFallback(_) => unreachable!(),
+            Self::OrderedCollection { item } => unsafe {
+                collection_ops::eq_ordered_builtin(item, a, b)
+            },
+            Self::Script { .. } | Self::DynamicFallback(_) | Self::HashCollection { .. } => {
+                unreachable!()
+            }
         }
     }
 
@@ -930,6 +987,30 @@ impl EqDispatch {
                 }
                 Ok(true)
             }
+            Self::OrderedCollection { item } if !item.is_builtin() => unsafe {
+                collection_ops::eq_ordered_vm(item, vm, a, b, span)
+            },
+            Self::HashCollection {
+                is_map,
+                key_offset,
+                val_offset,
+                key_hash,
+                key_eq,
+                val_eq,
+            } => unsafe {
+                collection_ops::eq_hash_vm(
+                    *is_map,
+                    *key_offset,
+                    *val_offset,
+                    key_hash,
+                    key_eq,
+                    val_eq.as_deref(),
+                    vm,
+                    a,
+                    b,
+                    span,
+                )
+            },
             Self::DynamicFallback(layout_id) => {
                 let va = unsafe {
                     bridge::slot_to_value_mode(a, *layout_id, SlotReadMode::Snapshot, vm.linked)
@@ -961,6 +1042,7 @@ impl EqDispatch {
     }
 }
 
+mod collection_ops;
 mod ord_clone;
 pub(in crate::image) use ord_clone::{CloneDispatch, OrdDispatch};
 

@@ -250,6 +250,13 @@ impl ReferenceValue {
             .with_mut(|value| Ok(callback(value.view_path_mut(&path.path)?)))?
     }
 
+    pub(crate) fn external_snapshot(&self) -> Result<Option<Value>, String> {
+        match &self.target {
+            ReferenceTarget::External(external) => external.snapshot().map(Some),
+            _ => Ok(None),
+        }
+    }
+
     pub fn native_layout(&self) -> Result<Option<Rc<DynamicLayout>>, String> {
         let _scan = enter_scan(self, 1)?;
         if let ReferenceTarget::Storage(target) = &self.target {

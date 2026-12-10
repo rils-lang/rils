@@ -243,3 +243,5 @@ macro_rules! boundary_handler {
 }
 boundary_handler!(set_first_cloned, first_cloned);
 boundary_handler!(set_last_cloned, last_cloned);
+boundary_handler!(set_pop_first, pop_first);
+boundary_handler!(set_pop_last, pop_last);

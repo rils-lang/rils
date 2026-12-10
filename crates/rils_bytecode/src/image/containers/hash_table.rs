@@ -34,6 +34,17 @@ impl RawHashTable {
         }
     }
 
+    pub(in crate::image) fn from_unindexed_entries(entries: RawBuf) -> Self {
+        let indexed = entries.is_empty();
+        Self {
+            entries,
+            hashes: Vec::new(),
+            buckets: Vec::new(),
+            occupied_or_tombstone: 0,
+            indexed,
+        }
+    }
+
     #[inline]
     pub(in crate::image) fn len(&self) -> usize {
         self.entries.len()

@@ -243,6 +243,7 @@ impl Server {
                                 .flat_map(|declaration| declaration.members)
                                 .filter(|member| {
                                     member.kind == rils_builtins::BuiltinMemberKind::Method
+                                        && member.trait_name.is_none()
                                         && member.name.starts_with(&member_prefix)
                                         && (*outer
                                             || member.receiver
@@ -252,6 +253,12 @@ impl Server {
                                             member.name,
                                         )
                                         .is_some()
+                                        && current_analysis.is_none_or(|analysis| {
+                                            analysis.builtin_member_available(
+                                                peeled_candidate,
+                                                member.name,
+                                            )
+                                        })
                                 })
                                 .filter_map(|member| builtin_member_completion(candidate, member)),
                         );

@@ -103,7 +103,127 @@ fn write_child<C: NativeCallContext>(
     if invoke(context, buffer, value, "Debug")? {
         return Ok(());
     }
+    if try_format_native_collection(context, buffer, value)? {
+        return Ok(());
+    }
     write_native_child(context, buffer, value)
+}
+
+pub fn debug_fmt<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, formatter] = arguments else {
+        return Err("Debug::fmt expects two arguments".to_owned().into());
+    };
+    let buffer = context.with_mut::<Formatter, _>(formatter, |formatter| formatter.buffer())?;
+    write_child(context, &buffer, receiver)?;
+    success(context)
+}
+
+fn try_format_native_collection<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    value: &C::Value,
+) -> Result<bool, C::Error> {
+    enum CollectionDebugKind {
+        Map,
+        Set,
+        List,
+    }
+    let kind = context.read(value, |read| {
+        let NativeRead::View(view) = read else {
+            return Ok(None);
+        };
+        let layout = view.layout()?;
+        if !layout.is_sequence() {
+            return Ok(None);
+        }
+        Ok(match layout.rils_type() {
+            Type::Named { name, arguments }
+                if (name == "HashMap" || name == "BTreeMap") && arguments.len() == 2 =>
+            {
+                Some(CollectionDebugKind::Map)
+            }
+            Type::Named { name, arguments }
+                if (name == "HashSet" || name == "BTreeSet") && arguments.len() == 1 =>
+            {
+                Some(CollectionDebugKind::Set)
+            }
+            Type::Named { name, arguments } if name == "BinaryHeap" && arguments.len() == 1 => {
+                Some(CollectionDebugKind::List)
+            }
+            _ => None,
+        })
+    })?;
+    match kind {
+        Some(CollectionDebugKind::Map) => {
+            write_collection_map(context, buffer, value)?;
+            Ok(true)
+        }
+        Some(CollectionDebugKind::Set) => {
+            write_collection_set(context, buffer, value)?;
+            Ok(true)
+        }
+        Some(CollectionDebugKind::List) => {
+            write_collection_list(context, buffer, value)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn sequence_len_and_lease<C: NativeCallContext>(
+    context: &C,
+    value: &C::Value,
+) -> Result<(usize, rils_value::SequenceIteratorLease), C::Error> {
+    context.read(value, |read| {
+        let NativeRead::View(view) = read else {
+            return Err("collection Debug requires native sequence storage".into());
+        };
+        let lease = view.sequence_borrows()?.begin_iteration()?;
+        Ok((view.sequence_len()?, lease))
+    })
+}
+
+fn write_collection_map<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    receiver: &C::Value,
+) -> Result<(), C::Error> {
+    let (len, _lease) = sequence_len_and_lease(context, receiver)?;
+    buffer.write_debug_map(0..len, |index, write_sep| {
+        let entry = context.project(receiver, DynamicPathStep::Index(index))?;
+        let key = context.project(&entry, DynamicPathStep::Field(0))?;
+        let value = context.project(&entry, DynamicPathStep::Field(1))?;
+        write_child(context, buffer, &key)?;
+        write_sep(": ");
+        write_child(context, buffer, &value)
+    })
+}
+
+fn write_collection_set<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    receiver: &C::Value,
+) -> Result<(), C::Error> {
+    let (len, _lease) = sequence_len_and_lease(context, receiver)?;
+    buffer.write_debug_set(0..len, |index| {
+        let item = context.project(receiver, DynamicPathStep::Index(index))?;
+        write_child(context, buffer, &item)
+    })
+}
+
+fn write_collection_list<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    receiver: &C::Value,
+) -> Result<(), C::Error> {
+    let (len, _lease) = sequence_len_and_lease(context, receiver)?;
+    buffer.write_debug_list(0..len, |index| {
+        let item = context.project(receiver, DynamicPathStep::Index(index))?;
+        write_child(context, buffer, &item)
+    })
 }
 
 pub fn format_script<C: NativeCallContext>(
@@ -116,10 +236,12 @@ pub fn format_script<C: NativeCallContext>(
     };
     let buffer = Rc::new(FormatterBuffer::new(spec.alternate));
     if invoke(context, &buffer, value, trait_name)? {
-        Ok(Some(super::finish_rendered(buffer.finish(), spec)))
-    } else {
-        Ok(None)
+        return Ok(Some(super::finish_rendered(buffer.finish(), spec)));
     }
+    if spec.kind == FormatKind::Debug && try_format_native_collection(context, &buffer, value)? {
+        return Ok(Some(super::finish_rendered(buffer.finish(), spec)));
+    }
+    Ok(None)
 }
 
 pub fn native_formatter(buffer: Rc<FormatterBuffer>) -> Result<DynamicValue, String> {

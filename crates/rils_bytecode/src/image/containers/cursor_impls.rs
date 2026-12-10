@@ -100,8 +100,10 @@ impl VmCursor {
             }
             VmCursorState::SeqBorrow { lease, .. }
             | VmCursorState::MapBorrow { lease, .. }
+            | VmCursorState::MapFieldBorrow { lease, .. }
             | VmCursorState::OrderedSetBorrow { lease, .. }
-            | VmCursorState::OrderedMapBorrow { lease, .. } => {
+            | VmCursorState::OrderedMapBorrow { lease, .. }
+            | VmCursorState::OrderedMapFieldBorrow { lease, .. } => {
                 if lease.root_depth != BorrowHeader::STATIC_DEPTH
                     && lease.root_depth > max_allowed_depth
                 {
@@ -409,6 +411,29 @@ impl VmCursor {
                 }
                 Ok(true)
             }
+            VmCursorState::MapFieldBorrow {
+                lease,
+                index,
+                field_offset,
+                mutable,
+            } => {
+                let data = unsafe { &*lease.cell.data.get() };
+                let RawCollectionData::HashMap(table) = data else {
+                    return Err("invalid map field borrow cursor".into());
+                };
+                if *index >= table.entries.len() {
+                    return Ok(false);
+                }
+                let entry_ptr = unsafe { table.entries.elem_ptr(*index) };
+                *index += 1;
+                let field_ref = VmRef::new_container(
+                    unsafe { NonNull::new_unchecked(entry_ptr.add(*field_offset as usize)) },
+                    Rc::clone(lease),
+                    *mutable,
+                );
+                unsafe { ptr::write(dst_ptr.cast::<VmRef>(), field_ref) };
+                Ok(true)
+            }
             VmCursorState::OrderedSetBorrow {
                 lease,
                 chunk_idx,
@@ -482,6 +507,36 @@ impl VmCursor {
                         v_ref,
                     );
                 }
+                Ok(true)
+            }
+            VmCursorState::OrderedMapFieldBorrow {
+                lease,
+                chunk_idx,
+                elem_idx,
+                field_offset,
+                mutable,
+            } => {
+                let data = unsafe { &*lease.cell.data.get() };
+                let RawCollectionData::BTreeMap(ordered) = data else {
+                    return Err("invalid ordered map field borrow cursor".into());
+                };
+                while *chunk_idx < ordered.chunks.len()
+                    && *elem_idx >= ordered.chunks[*chunk_idx].len()
+                {
+                    *chunk_idx += 1;
+                    *elem_idx = 0;
+                }
+                let Some(chunk) = ordered.chunks.get(*chunk_idx) else {
+                    return Ok(false);
+                };
+                let entry_ptr = unsafe { chunk.elem_ptr(*elem_idx) };
+                *elem_idx += 1;
+                let field_ref = VmRef::new_container(
+                    unsafe { NonNull::new_unchecked(entry_ptr.add(*field_offset as usize)) },
+                    Rc::clone(lease),
+                    *mutable,
+                );
+                unsafe { ptr::write(dst_ptr.cast::<VmRef>(), field_ref) };
                 Ok(true)
             }
             VmCursorState::SeqOwned { cell, index } => {

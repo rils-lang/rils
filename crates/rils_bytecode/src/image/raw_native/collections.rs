@@ -16,6 +16,7 @@ use crate::image::{
 };
 
 mod deque_heap;
+mod heap_retain;
 mod vec_ops;
 
 pub(in crate::image) enum SeqCollectionPlan {
@@ -83,7 +84,7 @@ pub(in crate::image) enum SeqCollectionPlan {
         eq: EqDispatch,
         fallback_import: u32,
     },
-    VecClone {
+    CollectionClone {
         clone: CloneDispatch,
         fallback_import: u32,
     },
@@ -136,6 +137,10 @@ pub(in crate::image) enum SeqCollectionPlan {
         clone: CloneDispatch,
         fallback_import: u32,
     },
+    HeapRetain {
+        ord: OrdDispatch,
+        fallback_import: u32,
+    },
     HeapIntoIter,
 }
 
@@ -168,11 +173,12 @@ impl SeqCollectionPlan {
             | Self::DequeIntoIter
             | Self::HeapIntoIter => true,
             Self::VecContains { eq, .. } | Self::VecEq { eq, .. } => eq.is_builtin(),
-            Self::VecClone { clone, .. }
+            Self::CollectionClone { clone, .. }
             | Self::DequeFrontCloned { clone, .. }
             | Self::DequeBackCloned { clone, .. }
             | Self::HeapPeekCloned { clone, .. } => clone.is_builtin(),
             Self::HeapPush { ord, .. } | Self::HeapPop { ord, .. } => ord.is_builtin(),
+            Self::HeapRetain { .. } => false,
         }
     }
 
@@ -240,12 +246,12 @@ pub(in crate::image) fn link_seq_collection(
     fallback_import: u32,
 ) -> Option<SeqCollectionPlan> {
     if owner_name == "Clone" && member_name == "clone" && args.len() == 1 {
-        if let Some(elem) = ref_to_collection(args[0], false, VmCollectionKind::Vec, layouts)
-            && let Some((VmCollectionKind::Vec, dst_elem)) =
-                collection_layout(dst.layout_id, layouts)
+        if let Some((kind @ (VmCollectionKind::Vec | VmCollectionKind::BinaryHeap), dst_elem)) =
+            collection_layout(dst.layout_id, layouts)
+            && let Some(elem) = ref_to_collection(args[0], false, kind, layouts)
             && elem == dst_elem
         {
-            return Some(SeqCollectionPlan::VecClone {
+            return Some(SeqCollectionPlan::CollectionClone {
                 clone: CloneDispatch::resolve(dst.layout_id, layouts, module),
                 fallback_import,
             });
@@ -289,6 +295,23 @@ pub(in crate::image) fn link_seq_collection(
                 && ref_to_collection(args[0], true, expected_kind, layouts).is_some() =>
         {
             Some(SeqCollectionPlan::Clear { fallback_import })
+        }
+        "clone"
+            if args.len() == 1
+                && matches!(
+                    expected_kind,
+                    VmCollectionKind::Vec | VmCollectionKind::BinaryHeap
+                ) =>
+        {
+            let elem = ref_to_collection(args[0], false, expected_kind, layouts)?;
+            let (dst_kind, dst_elem) = collection_layout(dst.layout_id, layouts)?;
+            if dst_kind == expected_kind && elem == dst_elem {
+                return Some(SeqCollectionPlan::CollectionClone {
+                    clone: CloneDispatch::resolve(dst.layout_id, layouts, module),
+                    fallback_import,
+                });
+            }
+            None
         }
         _ => match expected_kind {
             VmCollectionKind::Vec => {
@@ -464,7 +487,7 @@ impl VirtualMachine<'_> {
             | SeqCollectionPlan::VecFromArray { .. }
             | SeqCollectionPlan::VecContains { .. }
             | SeqCollectionPlan::VecEq { .. }
-            | SeqCollectionPlan::VecClone { .. }
+            | SeqCollectionPlan::CollectionClone { .. }
             | SeqCollectionPlan::VecIter { .. }
             | SeqCollectionPlan::VecIntoIter
             | SeqCollectionPlan::HeapIntoIter => self.exec_vec_raw(
@@ -477,6 +500,10 @@ impl VirtualMachine<'_> {
                 direct_arg1,
                 span,
             ),
+            SeqCollectionPlan::HeapRetain {
+                ord,
+                fallback_import,
+            } => self.exec_heap_retain_raw(base, dst, ord, *fallback_import, args, span),
             _ => self.exec_deque_heap_raw(base, frame_depth, dst, plan, args, direct_arg0, span),
         }
     }

@@ -18,6 +18,9 @@ pub fn equal_storage(
 ) -> Result<bool, String> {
     match (left, right) {
         (NativeRead::View(left), NativeRead::View(right)) => {
+            if is_unordered_hash_collection(&left, &right)? {
+                return equal_unordered_storage(&left, &right, leaves);
+            }
             match plan_views(&left, &right, leaves)? {
                 Comparison::Result(value) => Ok(value),
                 Comparison::Children(children) => {
@@ -41,6 +44,57 @@ pub fn equal_storage(
     }
 }
 
+fn is_unordered_hash_collection(
+    left: &DynamicValueRef<'_>,
+    right: &DynamicValueRef<'_>,
+) -> Result<bool, String> {
+    let left_layout = left.layout()?;
+    let right_layout = right.layout()?;
+    if left_layout.rils_type() != right_layout.rils_type() || !left_layout.is_sequence() {
+        return Ok(false);
+    }
+    Ok(matches!(
+        left_layout.rils_type(),
+        rils_syntax::Type::Named { name, arguments }
+            if (name == "HashMap" && arguments.len() == 2)
+                || (name == "HashSet" && arguments.len() == 1)
+    ))
+}
+
+fn equal_unordered_storage(
+    left: &DynamicValueRef<'_>,
+    right: &DynamicValueRef<'_>,
+    leaves: LeafEquality,
+) -> Result<bool, String> {
+    let len = left.sequence_len()?;
+    if len != right.sequence_len()? {
+        return Ok(false);
+    }
+    let mut matched = vec![false; len];
+    for left_index in 0..len {
+        let left_item = left.sequence_item(left_index)?;
+        let mut found = false;
+        for (right_index, slot_used) in matched.iter_mut().enumerate() {
+            if *slot_used {
+                continue;
+            }
+            if equal_storage(
+                NativeRead::View(left_item.clone()),
+                NativeRead::View(right.sequence_item(right_index)?),
+                leaves,
+            )? {
+                *slot_used = true;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 enum Comparison {
     Result(bool),
     Children(Vec<DynamicPathStep>),
@@ -51,6 +105,30 @@ pub(super) fn equal<C: NativeCallContext>(
     left: &C::Value,
     right: &C::Value,
 ) -> Result<bool, C::Error> {
+    let hash_kind = context.read_pair(left, right, |left, right| {
+        if let (NativeRead::View(left), NativeRead::View(right)) = (left, right) {
+            let left_layout = left.layout()?;
+            let right_layout = right.layout()?;
+            if left_layout.rils_type() == right_layout.rils_type() && left_layout.is_sequence() {
+                if let rils_syntax::Type::Named { name, arguments } = left_layout.rils_type() {
+                    if name == "HashMap" && arguments.len() == 2 {
+                        return Ok(Some(true));
+                    }
+                    if name == "HashSet" && arguments.len() == 1 {
+                        return Ok(Some(false));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    })?;
+    if let Some(is_map) = hash_kind {
+        return if is_map {
+            crate::storage::hashed::map_equal_values(context, left, right)
+        } else {
+            crate::storage::hashed::set_equal_values(context, left, right)
+        };
+    }
     let comparison = context.read_pair(left, right, |left, right| plan(left, right, equal_leaf))?;
     match comparison {
         Comparison::Result(value) => Ok(value),

@@ -3,6 +3,8 @@ use rils_stdlib_macros::decl_rils;
 
 #[decl_rils(core::collections)]
 mod native {
+    use ::core::hash::Hash;
+
     /// An owned hash set.
     #[rils_struct]
     pub struct HashSet<
@@ -34,6 +36,25 @@ mod native {
             Self::new()
         }
     }
+    #[rils_impl]
+    impl<T: Clone, S: Clone> Clone for HashSet<T, S> {
+        /// Clones every element into a new HashSet.
+        #[rils_context(rils_stdlib::stdlib::clone::context::clone)]
+        fn clone(&self) -> Self {
+            Self::with_storage(self.0.clone())
+        }
+    }
+    #[rils_impl]
+    impl<T: Eq + Hash, S: PartialEq> PartialEq for HashSet<T, S> {
+        /// Compares elements independent of iteration order.
+        #[rils_sequence_context(rils_stdlib::storage::hashed::set_eq)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
+        fn eq(&self, other: &Self) -> bool {
+            self.0 == other.0
+        }
+    }
+    #[rils_impl]
+    impl<T: Eq + Hash, S: Eq> Eq for HashSet<T, S> {}
     impl<T, S: rils_stdlib::storage::SequenceRead> HashSet<T, S> {
         /// Returns the number of entries.
         #[export_rils]
@@ -52,6 +73,19 @@ mod native {
         #[rils_return(())]
         pub fn clear(&mut self) -> S::ClearOutput {
             self.0.clear()
+        }
+    }
+    impl<T, S> HashSet<T, S> {
+        /// Retains only the elements specified by the predicate.
+        #[export_rils]
+        #[rils_where(F: core::ops::FnMut<(&T,), bool>)]
+        #[rils_sequence_context(rils_stdlib::storage::retain::set_retain)]
+        #[rils_return(())]
+        pub fn retain<F>(&mut self, predicate: F) -> S::RetainOutput
+        where
+            S: rils_stdlib::storage::SequenceRetain<F>,
+        {
+            self.0.retain(predicate)
         }
     }
     impl<T, S: rils_stdlib::storage::SequenceIter> HashSet<T, S> {
@@ -251,7 +285,11 @@ mod native {
 pub use native::{HashSet, HashSetIntoIter};
 
 pub const NATIVE_FORMAT_HASHSET: rils_native::FormatRegistration =
-    rils_native::FormatRegistration::capability(|ty, kind| {
+    rils_native::FormatRegistration::view(
+        |layout| hash_set_layout::matches(layout.rils_type()) && layout.is_sequence(),
+        super::format::format_set_view,
+    )
+    .with_capability(|ty, kind| {
         use rils_syntax::{Type, format::FormatKind};
         match ty {
             Type::Named { name, arguments }
