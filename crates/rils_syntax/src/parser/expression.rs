@@ -251,7 +251,9 @@ impl Parser<'_> {
                 if !self.check(&TokenKind::RightParen) {
                     loop {
                         arguments.push(self.expression()?);
-                        if self.take(&TokenKind::Comma).is_none() {
+                        if self.take(&TokenKind::Comma).is_none()
+                            || self.check(&TokenKind::RightParen)
+                        {
                             break;
                         }
                     }

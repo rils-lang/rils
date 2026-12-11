@@ -715,6 +715,7 @@ impl<'a> Checker<'a> {
                         receiver,
                         Type::Integer(_) | Type::IntegerVariable(_) | Type::Unknown
                     ) && rils_builtins::float_method(name).is_none()
+                        && !self.has_non_primitive_member(&receiver, name)
                     {
                         self.diagnostic(
                             format!("integer intrinsic `{name}` is not available on `{receiver}`"),
@@ -731,6 +732,7 @@ impl<'a> Checker<'a> {
                         receiver,
                         Type::Float(_) | Type::FloatVariable(_) | Type::Unknown
                     ) && rils_builtins::integer_method(name).is_none()
+                        && !self.has_non_primitive_member(&receiver, name)
                     {
                         self.diagnostic(
                             format!("float intrinsic `{name}` is not available on `{receiver}`"),
@@ -920,6 +922,7 @@ impl<'a> Checker<'a> {
                 target,
                 trait_name,
                 trait_arguments,
+                member,
                 span,
                 ..
             } => {
@@ -938,14 +941,28 @@ impl<'a> Checker<'a> {
                     && !self.derived_origins.contains(span)
                     && target.is_concrete_type()
                     && required.is_concrete_type()
-                    && self.declaration_types.trait_obligation(&target, &required)
-                        == crate::semantic::TraitObligation::Unsatisfied
                 {
-                    let message =
-                        format!("type `{target}` does not implement required trait `{required}`");
-                    self.generic_type_diagnostics
-                        .push(AnalysisDiagnostic::error(message.clone(), *span));
-                    self.diagnostic(message, *span);
+                    if self.declaration_types.trait_obligation(&target, &required)
+                        == crate::semantic::TraitObligation::Unsatisfied
+                    {
+                        let message = format!(
+                            "type `{target}` does not implement required trait `{required}`"
+                        );
+                        self.generic_type_diagnostics
+                            .push(AnalysisDiagnostic::error(message.clone(), *span));
+                        self.diagnostic(message, *span);
+                    } else if let Type::Named { name, .. } = &required
+                        && crate::standard_library::builtin_trait_name(name) == Some("Iterator")
+                        && let Some(message) = crate::standard_library::iterator_native_method_error(
+                            &self.declaration_types,
+                            &target,
+                            member,
+                        )
+                    {
+                        self.generic_type_diagnostics
+                            .push(AnalysisDiagnostic::error(message.clone(), *span));
+                        self.diagnostic(message, *span);
+                    }
                 }
             }
             Expr::Literal { .. }
@@ -1128,6 +1145,34 @@ impl<'a> Checker<'a> {
                 .map(|argument| self.expand(argument))
                 .collect(),
         }
+    }
+
+    fn has_non_primitive_member(&self, receiver: &Type, name: &str) -> bool {
+        let assumptions = self.generic_assumptions();
+        let resolved = self
+            .declaration_types
+            .resolve_canonical(receiver)
+            .substitute(&assumptions);
+        let (target, _) = self
+            .declaration_types
+            .resolve_member_target(&resolved, name);
+        self.declaration_types.has_inherent_method(&target, name)
+            || self.declaration_types.has_field(&target, name)
+            || matches!(&target, Type::BoundVariable { bounds, .. }
+                if !self.declaration_types.bound_member_candidates(bounds, &target, name).is_empty())
+            || crate::standard_library::builtin_member_for_type(&target, name).is_some()
+            || self
+                .declaration_types
+                .member_candidates(&target, name)
+                .is_some_and(|candidates| !candidates.is_empty())
+            || !crate::standard_library::builtin_trait_default_candidates(name, |owner| {
+                self.declaration_types.implements_trait(&target, owner)
+            })
+            .is_empty()
+            || !crate::standard_library::native_trait_method_candidates(name, |owner| {
+                self.declaration_types.implements_trait(&target, owner)
+            })
+            .is_empty()
     }
 
     fn ty(&self, expression: &Expr) -> Type {

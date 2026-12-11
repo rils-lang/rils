@@ -2,8 +2,9 @@ pub mod analysis;
 mod builtin_impls;
 mod callable_analysis;
 pub use builtin_impls::{
-    BuiltinImpl, append_bytecode_builtin_impls, builtin_impl_function_name,
-    builtin_impl_method_with, builtin_impl_trait, builtin_impls, specialize_builtin_impl,
+    BuiltinImpl, append_bytecode_builtin_impls, append_reachable_bytecode_builtin_impls,
+    builtin_impl_function_name, builtin_impl_method_with, builtin_impl_trait, builtin_impls,
+    specialize_builtin_impl,
 };
 pub mod constant_data;
 mod control_flow;
@@ -30,8 +31,8 @@ mod static_type_check;
 mod trait_check;
 mod trait_defaults;
 pub use trait_defaults::{
-    append_bytecode_trait_defaults, builtin_default_function_name, builtin_trait_default,
-    specialize_builtin_trait_default,
+    append_bytecode_trait_defaults, append_reachable_bytecode_trait_defaults,
+    builtin_default_function_name, builtin_trait_default, specialize_builtin_trait_default,
 };
 mod type_inference;
 

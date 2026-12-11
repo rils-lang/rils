@@ -5,7 +5,7 @@ use crate::{
 
 use super::qualified_name;
 
-pub(super) fn visit_statements(
+pub(crate) fn visit_statements(
     statements: &[Stmt],
     namespace: &mut Vec<String>,
     self_type: Option<&str>,

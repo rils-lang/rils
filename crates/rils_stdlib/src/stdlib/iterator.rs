@@ -3,6 +3,7 @@
 use rils_stdlib_macros::decl_rils;
 
 mod output;
+pub mod sum;
 
 /// The standard sequence cursor type, with its complete yielded item type.
 pub fn iter_type(item: crate::Type) -> crate::Type {
@@ -165,6 +166,54 @@ mod native {
             self,
             transform: F,
         ) -> Iter<U>;
+        /// Lazily zips two iterators into pairs until either iterator ends.
+        #[rils_native_default]
+        fn zip<U: core::iter::IntoIterator>(
+            self,
+            other: U,
+        ) -> Iter<(
+            <Self as Iterator>::Item,
+            <U as core::iter::IntoIterator>::Item,
+        )>;
+        /// Lazily chains this iterator with another iterable of the same item type.
+        #[rils_native_default]
+        fn chain<U: core::iter::IntoIterator<Item = <Self as Iterator>::Item>>(
+            self,
+            other: U,
+        ) -> Iter<<Self as Iterator>::Item>;
+        /// Lazily maps each item to an iterable and flattens one level.
+        #[rils_native_default]
+        fn flat_map<U: core::iter::IntoIterator, F: FnMut<(<Self as Iterator>::Item,), U>>(
+            self,
+            transform: F,
+        ) -> Iter<<U as core::iter::IntoIterator>::Item>;
+        /// Lazily flattens one level of nested iterables.
+        #[rils_native_default]
+        fn flatten(self) -> Iter<<<Self as Iterator>::Item as core::iter::IntoIterator>::Item>;
+        /// Lazily yields items while the predicate returns true, then stops.
+        #[rils_native_default]
+        fn take_while<F: FnMut<(&<Self as Iterator>::Item,), bool>>(
+            self,
+            predicate: F,
+        ) -> Iter<<Self as Iterator>::Item>;
+        /// Lazily skips items while the predicate returns true, then yields the rest.
+        #[rils_native_default]
+        fn skip_while<F: FnMut<(&<Self as Iterator>::Item,), bool>>(
+            self,
+            predicate: F,
+        ) -> Iter<<Self as Iterator>::Item>;
+        /// Lazily copies every immutable reference yielded by this iterator.
+        #[rils_native_default]
+        fn copied<T: Copy>(self) -> Iter<T>;
+        /// Lazily clones every immutable reference yielded by this iterator.
+        #[rils_native_default]
+        fn cloned<T: Clone>(self) -> Iter<T>;
+        /// Consumes the iterator and returns the minimum element.
+        #[rils_native_default]
+        fn min(self) -> Option<<Self as Iterator>::Item>;
+        /// Consumes the iterator and returns the maximum element.
+        #[rils_native_default]
+        fn max(self) -> Option<<Self as Iterator>::Item>;
         /// Accumulates all remaining items from an initial value.
         fn fold<U, F: FnMut<(U, <Self as Iterator>::Item), U>>(
             self,
@@ -194,10 +243,9 @@ mod native {
             }
         }
         /// Returns true when any item satisfies the predicate.
-        fn any<F: FnMut<(<Self as Iterator>::Item,), bool>>(self, predicate: F) -> bool {
-            let mut iterator = self;
+        fn any<F: FnMut<(<Self as Iterator>::Item,), bool>>(&mut self, predicate: F) -> bool {
             loop {
-                let item = core::iter::Iterator::next(&mut iterator);
+                let item = core::iter::Iterator::next(self);
                 if item.is_none() {
                     return false;
                 }
@@ -207,10 +255,9 @@ mod native {
             }
         }
         /// Returns true when every item satisfies the predicate.
-        fn all<F: FnMut<(<Self as Iterator>::Item,), bool>>(self, predicate: F) -> bool {
-            let mut iterator = self;
+        fn all<F: FnMut<(<Self as Iterator>::Item,), bool>>(&mut self, predicate: F) -> bool {
             loop {
-                let item = core::iter::Iterator::next(&mut iterator);
+                let item = core::iter::Iterator::next(self);
                 if item.is_none() {
                     return true;
                 }
@@ -221,12 +268,11 @@ mod native {
         }
         /// Returns the first item satisfying the predicate.
         fn find<F: FnMut<(&<Self as Iterator>::Item,), bool>>(
-            self,
+            &mut self,
             predicate: F,
         ) -> Option<<Self as Iterator>::Item> {
-            let mut iterator = self;
             loop {
-                let item = core::iter::Iterator::next(&mut iterator);
+                let item = core::iter::Iterator::next(self);
                 if item.is_none() {
                     return None;
                 }
@@ -236,15 +282,30 @@ mod native {
                 }
             }
         }
+        /// Applies a function to each item and returns the first non-none result.
+        fn find_map<B, F: FnMut<(<Self as Iterator>::Item,), Option<B>>>(
+            &mut self,
+            transform: F,
+        ) -> Option<B> {
+            loop {
+                let item = core::iter::Iterator::next(self);
+                if item.is_none() {
+                    return None;
+                }
+                let mapped = transform(item.unwrap());
+                if mapped.is_some() {
+                    return mapped;
+                }
+            }
+        }
         /// Returns the index of the first item satisfying the predicate.
         fn position<F: FnMut<(<Self as Iterator>::Item,), bool>>(
-            self,
+            &mut self,
             predicate: F,
         ) -> Option<usize> {
-            let mut iterator = self;
             let mut index = 0usize;
             loop {
-                let item = core::iter::Iterator::next(&mut iterator);
+                let item = core::iter::Iterator::next(self);
                 if item.is_none() {
                     return None;
                 }
@@ -253,6 +314,60 @@ mod native {
                 }
                 index = index + 1usize;
             }
+        }
+        /// Reduces the elements to a single one by repeatedly applying a reducing operation.
+        fn reduce<
+            F: FnMut<(<Self as Iterator>::Item, <Self as Iterator>::Item), <Self as Iterator>::Item>,
+        >(
+            self,
+            accumulate: F,
+        ) -> Option<<Self as Iterator>::Item> {
+            let mut iterator = self;
+            let first = core::iter::Iterator::next(&mut iterator);
+            if first.is_none() {
+                return None;
+            }
+            let mut result = first.unwrap();
+            loop {
+                let item = core::iter::Iterator::next(&mut iterator);
+                if item.is_none() {
+                    break;
+                }
+                result = accumulate(result, item.unwrap());
+            }
+            Some(result)
+        }
+        /// Consumes the iterator, creating two collections from it based on a predicate.
+        fn partition<
+            B: core::default::Default + core::iter::Extend<<Self as Iterator>::Item>,
+            F: FnMut<(&<Self as Iterator>::Item,), bool>,
+        >(
+            self,
+            predicate: F,
+        ) -> (B, B) {
+            let mut iterator = self;
+            let mut left: B = <B as core::default::Default>::default();
+            let mut right: B = <B as core::default::Default>::default();
+            loop {
+                let item = core::iter::Iterator::next(&mut iterator);
+                if item.is_none() {
+                    break;
+                }
+                let value = item.unwrap();
+                if predicate(&value) {
+                    <B as core::iter::Extend<<Self as Iterator>::Item>>::extend(&mut left, [value]);
+                } else {
+                    <B as core::iter::Extend<<Self as Iterator>::Item>>::extend(
+                        &mut right,
+                        [value],
+                    );
+                }
+            }
+            (left, right)
+        }
+        /// Sums the elements of an iterator.
+        fn sum<S: core::iter::Sum<<Self as Iterator>::Item>>(self) -> S {
+            <S as core::iter::Sum<<Self as Iterator>::Item>>::sum(self)
         }
         /// Lazily yields each remaining item together with its zero-based index.
         #[rils_native_default]
@@ -541,3 +656,4 @@ mod native {
 }
 
 pub use native::{Extend, FromIterator, IntoIterator, Iter, Iterator};
+pub use sum::Sum;

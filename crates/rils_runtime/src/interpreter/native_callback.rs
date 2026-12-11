@@ -26,6 +26,46 @@ impl crate::runtime_builtins::NativeCallbacks<RuntimeError> for InterpreterCallb
         self.interpreter
             .invoke_context_trait(receiver, trait_type, method, arguments, self.span)
     }
+
+    fn invoke_owned_trait(
+        &mut self,
+        receiver: Value,
+        trait_type: &Type,
+        method: &str,
+        arguments: Vec<Value>,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let target = Type::of_value(&receiver);
+        if arguments.is_empty()
+            && method == "into_iter"
+            && let Type::Named { name, .. } = trait_type
+            && rils_frontend::standard_library::builtin_trait_name(name) == Some("IntoIterator")
+            && let Some(target) = target
+        {
+            let selector = Value::from_callable(Rc::new(TraitMethodSelector {
+                target: Some(target),
+                trait_name: Type::named("core::iter::IntoIterator"),
+                method_name: "into_iter".into(),
+                environment: self.environment.clone(),
+            }));
+            return self
+                .interpreter
+                .call_owned(
+                    selector,
+                    vec![receiver],
+                    self.span,
+                    self.environment.clone(),
+                )
+                .map(Some);
+        }
+        self.interpreter.invoke_owned_trait(
+            receiver,
+            trait_type,
+            method,
+            arguments,
+            self.span,
+            self.environment.clone(),
+        )
+    }
 }
 
 impl Interpreter {
@@ -163,14 +203,57 @@ impl Interpreter {
                     )
                 })
                 .map(Value::from_callable);
-            return crate::runtime_builtins::lazy_adapters::construct_lazy_adapter(
+            let mut callbacks = InterpreterCallbacks {
+                interpreter: self,
+                environment,
+                span,
+            };
+            return crate::runtime_builtins::lazy_adapters::construct_lazy_adapter_with_callbacks(
                 symbol,
                 arguments,
                 &context,
                 expected,
                 script_next_fn,
+                &mut callbacks,
             )
-            .map_err(|message| RuntimeError::new(message, span));
+            .map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    RuntimeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
+            });
+        }
+        if crate::runtime_builtins::lazy_adapters::is_iterator_consumer_symbol(symbol) {
+            let script_next_fn = arguments
+                .first()
+                .and_then(Type::of_value)
+                .and_then(|target| {
+                    environment.borrow().source_trait_method(
+                        &target,
+                        &Type::named("core::iter::Iterator"),
+                        "next",
+                    )
+                })
+                .map(Value::from_callable);
+            let mut callbacks = InterpreterCallbacks {
+                interpreter: self,
+                environment,
+                span,
+            };
+            return crate::runtime_builtins::lazy_adapters::eval_iterator_consumer(
+                symbol,
+                arguments,
+                &context,
+                expected,
+                script_next_fn,
+                &mut callbacks,
+            )
+            .map_err(|error| match error {
+                crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                    RuntimeError::new(message, span)
+                }
+                crate::runtime_builtins::NativeCallError::Callback(error) => error,
+            });
         }
         if crate::runtime_builtins::is_native_context_owned_symbol(symbol) {
             let mut callbacks = InterpreterCallbacks {

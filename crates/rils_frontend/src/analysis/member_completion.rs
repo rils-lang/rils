@@ -159,6 +159,9 @@ impl DocumentAnalysis {
                 .iter()
                 .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
             {
+                if !declaration_types.implements_trait(ty, declaration.path) {
+                    continue;
+                }
                 for member in declaration.members.iter().filter(|member| {
                     member.receiver.is_some()
                         && member.native_symbol.is_some()
@@ -168,6 +171,16 @@ impl DocumentAnalysis {
                         continue;
                     }
                     if !crate::standard_library::builtin_member_receiver_available(receiver, member)
+                    {
+                        continue;
+                    }
+                    if declaration.path == "Iterator"
+                        && crate::standard_library::iterator_native_method_error(
+                            declaration_types,
+                            ty,
+                            member.name,
+                        )
+                        .is_some()
                     {
                         continue;
                     }
@@ -228,6 +241,9 @@ fn default_members(
         .iter()
         .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
     {
+        if !declarations.implements_trait(receiver, declaration.path) {
+            continue;
+        }
         for member in declaration.members.iter().filter(|member| {
             member.receiver.is_some() && !member.required && member.native_symbol.is_none()
         }) {

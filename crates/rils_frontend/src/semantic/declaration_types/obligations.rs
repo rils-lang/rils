@@ -272,6 +272,8 @@ impl DeclarationTypeResolver {
         }
         if let Some(decl_target_key) = declaration.builtin_target_key {
             let target_key = match target {
+                Type::Integer(integer) => Some(integer.name()),
+                Type::Float(float) => Some(float.name()),
                 Type::String => Some("string"),
                 Type::Option(_) => Some("Option"),
                 Type::Result(_, _) => Some("Result"),

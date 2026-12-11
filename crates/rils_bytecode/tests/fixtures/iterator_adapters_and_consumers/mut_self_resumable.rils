@@ -1,0 +1,95 @@
+struct Seq {
+    cur: i32,
+    end: i32,
+}
+
+impl Iterator for Seq {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.cur < self.end {
+            let v = self.cur;
+            self.cur = self.cur + 1;
+            Some(v)
+        } else {
+            None
+        }
+    }
+}
+
+fn eq_two(x: i32) -> bool { x == 2 }
+fn is_odd(x: i32) -> bool { x % 2 == 1 }
+fn is_even(x: i32) -> bool { x % 2 == 0 }
+fn eq_six_ref(x: &i32) -> bool { *x == 6 }
+fn map_seven(x: i32) -> Option<i32> {
+    if x == 7 { Some(x * 100) } else { None }
+}
+fn eq_eight(x: i32) -> bool { x == 8 }
+fn plus_one(x: i32) -> i32 { x + 1 }
+fn eq_21(x: i32) -> bool { x == 21 }
+fn gt_35_ref(x: &i32) -> bool { *x > 35 }
+fn eq_three(x: i32) -> bool { x == 3 }
+fn eq_three_ref(x: &i32) -> bool { *x == 3 }
+fn map_even_ten(x: i32) -> Option<i32> {
+    if x % 2 == 0 { Some(x * 10) } else { None }
+}
+fn map_two_20(x: i32) -> Option<i32> {
+    if x == 2 { Some(20) } else { None }
+}
+fn eq_five(x: i32) -> bool { x == 5 }
+
+fn check_resumable_builtin_iter() -> bool {
+    let mut it = [1, 2, 3, 4, 5, 6, 7, 8].into_iter();
+    // any short-circuits at 2, leaving 3..=8
+    assert!(it.any(eq_two));
+    assert!(it.next() == Some(3));
+
+    // all short-circuits at 4 (first even), leaving 5..=8
+    assert!(!it.all(is_odd));
+    assert!(it.next() == Some(5));
+
+    // find short-circuits at 6, leaving 7, 8
+    assert!(it.find(eq_six_ref) == Some(6));
+
+    // find_map short-circuits at 7, leaving 8
+    let fm: Option<i32> = it.find_map(map_seven);
+    assert!(fm == Some(700));
+
+    // position short-circuits at 8 (index 0 of remaining)
+    assert!(it.position(eq_eight) == Some(0usize));
+    assert!(it.next().is_none());
+    true
+}
+
+fn check_resumable_lazy_and_custom_iter() -> bool {
+    // Lazy adapter resumability
+    let mut lazy = [10, 20, 30, 40, 50].into_iter().map(plus_one);
+    assert!(lazy.position(eq_21) == Some(1usize));
+    assert!(lazy.find(gt_35_ref) == Some(41));
+    let rest: Vec<i32> = lazy.collect();
+    assert!(rest == vec![51]);
+
+    // Custom script Iterator resumability
+    let mut seq = Seq { cur: 1, end: 10 };
+    assert!(seq.any(eq_three));
+    let mapped: Option<i32> = seq.find_map(map_even_ten);
+    assert!(mapped == Some(40));
+    assert!(seq.next() == Some(5));
+
+    // Temporary receiver auto-borrow still works ergonomics-wise
+    assert!([1, 2, 3].into_iter().any(eq_two));
+    assert!([2, 4, 6].into_iter().all(is_even));
+    assert!([1, 2, 3].into_iter().find(eq_three_ref) == Some(3));
+    assert!([1, 2, 3].into_iter().position(eq_two) == Some(1usize));
+    let temp_fm: Option<i32> = [1, 2, 3].into_iter().find_map(map_two_20);
+    assert!(temp_fm == Some(20));
+
+    // UFCS with &mut self
+    let mut u = [5, 6, 7].into_iter();
+    assert!(Iterator::any(&mut u, eq_five));
+    assert!(Iterator::find(&mut u, eq_six_ref) == Some(6));
+    assert!(Iterator::next(&mut u) == Some(7));
+    true
+}
+
+check_resumable_builtin_iter() && check_resumable_lazy_and_custom_iter()

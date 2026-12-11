@@ -10,7 +10,8 @@ use crate::{
 mod bytecode;
 mod qualification;
 mod validation;
-pub use bytecode::append_bytecode_builtin_impls;
+pub use bytecode::{append_bytecode_builtin_impls, append_reachable_bytecode_builtin_impls};
+pub(crate) use bytecode::{collect_ast_names, transitive_reachable_names};
 
 #[derive(Clone, Debug)]
 pub struct BuiltinImpl {
@@ -128,7 +129,7 @@ fn bindings(
     target: &Type,
     required: Option<&Type>,
 ) -> Option<HashMap<String, Type>> {
-    let resolver = crate::semantic::DeclarationTypeResolver::default();
+    let resolver = crate::semantic::DeclarationTypeResolver::builtin_default();
     let declared_target = resolver.resolve(&implementation.target, &implementation.module);
     let target = resolver.resolve_canonical(target);
     let mut matcher = crate::semantic::ImplMatcher::new(&implementation.generic_parameters);
@@ -164,7 +165,7 @@ pub fn builtin_impl_method_with(
     name: &str,
     mut satisfies: impl FnMut(&Type, &Type) -> bool,
 ) -> Option<(&'static str, Option<rils_builtins::ReceiverMode>)> {
-    let resolver = crate::semantic::DeclarationTypeResolver::default();
+    let resolver = crate::semantic::DeclarationTypeResolver::builtin_default();
     let required = required.map(|ty| resolver.resolve_canonical(ty));
     let mut selected = None;
     for implementation in builtin_impls() {

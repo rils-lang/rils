@@ -1445,6 +1445,68 @@ impl VirtualMachine<'_> {
             .map(Some)
     }
 
+    pub(in crate::image) fn invoke_owned_context_trait(
+        &mut self,
+        receiver: Value,
+        trait_type: &Type,
+        method: &str,
+        mut arguments: Vec<Value>,
+        span: Span,
+    ) -> Result<Option<Value>, BytecodeError> {
+        let Some(ty) = Type::of_value(&receiver) else {
+            return Ok(None);
+        };
+        let target = match &ty {
+            Type::Named { name, .. } => name.clone(),
+            ty => ty.to_string(),
+        };
+        let ty_text = ty.to_string();
+        let trait_name = trait_type.to_string();
+        if arguments.is_empty()
+            && method == "into_iter"
+            && crate::runtime_builtins::same_trait(&trait_name, "core::iter::IntoIterator")
+            && let Some(methods) = self
+                .linked
+                .module
+                .iterators
+                .get(&ty_text)
+                .or_else(|| self.linked.module.iterators.get(&target))
+        {
+            if let Some(into_iter_fn) = methods.into_iter {
+                return self
+                    .invoke_reentrant_value(into_iter_fn, vec![receiver], &[], span)
+                    .map(Some);
+            }
+            if methods.next.is_some() {
+                return Ok(Some(receiver));
+            }
+        }
+        let implementation =
+            self.linked
+                .module
+                .trait_implementations
+                .iter()
+                .find(|implementation| {
+                    (implementation.target == ty_text || implementation.target == target)
+                        && crate::runtime_builtins::same_trait(
+                            &implementation.trait_name,
+                            &trait_name,
+                        )
+                });
+        let function = match implementation {
+            Some(implementation) => {
+                self.callback_function(implementation, method, &arguments, span)?
+            }
+            None => None,
+        };
+        let Some(function) = function else {
+            return Ok(None);
+        };
+        arguments.insert(0, receiver);
+        self.invoke_reentrant_value(function, arguments, &[], span)
+            .map(Some)
+    }
+
     fn invoke_import(
         &mut self,
         import: usize,

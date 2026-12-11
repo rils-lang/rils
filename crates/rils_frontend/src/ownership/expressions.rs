@@ -398,6 +398,7 @@ impl Checker<'_> {
                         "next"
                             | "nth"
                             | "find"
+                            | "find_map"
                             | "last"
                             | "take"
                             | "replace"

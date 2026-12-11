@@ -31,23 +31,7 @@ pub(super) fn validate(implementation: &BuiltinImpl) -> Result<(), String> {
     let declaration = crate::standard_library::builtin_trait_name(name)
         .and_then(rils_builtins::builtin)
         .ok_or_else(|| format!("unknown exported trait `{name}`"))?;
-    let source = declaration
-        .source
-        .ok_or_else(|| format!("trait `{name}` has no declaration source"))?;
-    let tokens = crate::lex(source).map_err(|error| error.message)?;
-    let program =
-        rils_syntax::parser::parse_builtin_declarations(tokens).map_err(|error| error.message)?;
-    let Some(Stmt::Trait {
-        methods,
-        associated_types,
-        ..
-    }) = program
-        .statements
-        .iter()
-        .find(|statement| matches!(statement, Stmt::Trait { .. }))
-    else {
-        return Err(format!("trait `{name}` has no trait declaration"));
-    };
+    let (methods, associated_types) = cached_trait_contract(declaration.path, declaration)?;
     let mut supplied_methods = HashSet::new();
     for method in &implementation.methods {
         if !supplied_methods.insert(method.name.as_str()) {
@@ -102,6 +86,45 @@ pub(super) fn validate(implementation: &BuiltinImpl) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+type TraitContract = (Vec<crate::ast::TraitMethod>, Vec<AssociatedType>);
+
+fn cached_trait_contract(
+    name: &'static str,
+    declaration: &'static rils_builtins::BuiltinDeclaration,
+) -> Result<&'static TraitContract, String> {
+    static CONTRACTS: OnceLock<HashMap<&'static str, TraitContract>> = OnceLock::new();
+    let contracts = CONTRACTS.get_or_init(|| {
+        rils_builtins::BUILTINS
+            .iter()
+            .filter(|builtin| builtin.kind == rils_builtins::BuiltinKind::Trait)
+            .filter_map(|builtin| {
+                let source = builtin.source?;
+                let tokens = crate::lex(source).ok()?;
+                let program = rils_syntax::parser::parse_builtin_declarations(tokens).ok()?;
+                let (methods, associated_types) =
+                    program
+                        .statements
+                        .into_iter()
+                        .find_map(|statement| match statement {
+                            Stmt::Trait {
+                                methods,
+                                associated_types,
+                                ..
+                            } => Some((methods, associated_types)),
+                            _ => None,
+                        })?;
+                Some((builtin.path, (methods, associated_types)))
+            })
+            .collect()
+    });
+    if declaration.source.is_none() {
+        return Err(format!("trait `{name}` has no declaration source"));
+    }
+    contracts
+        .get(name)
+        .ok_or_else(|| format!("trait `{name}` has no trait declaration"))
 }
 
 fn declared_receiver_mode(

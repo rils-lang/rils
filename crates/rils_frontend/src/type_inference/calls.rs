@@ -114,7 +114,8 @@ impl Inferencer<'_> {
                 *actual = Self::callback_argument_type(expected, actual);
             }
         }
-        function_call_result(&function, &arguments)
+        let result = function_call_result(&function, &arguments);
+        self.declaration_types.resolve_canonical(&result)
     }
 
     /// Instantiate a callback's own generic parameters in a separate scope
@@ -242,10 +243,21 @@ impl Inferencer<'_> {
         let declaration =
             rils_builtins::builtin(crate::standard_library::builtin_trait_name(name)?)?;
         let receiver_mode = declaration.member(method)?.receiver?;
+        let mut member_signature =
+            crate::standard_library::builtin_trait_member_type(declaration.path, target, method)?;
+        if declaration.path == "Iterator"
+            && let Some(inner) = crate::standard_library::iterator_copied_or_cloned_item(
+                &self.declaration_types,
+                target,
+                method,
+            )
+        {
+            member_signature = member_signature.substitute(&HashMap::from([("T".into(), inner)]));
+        }
         let Type::Function {
             parameters: Some(mut parameters),
             return_type,
-        } = crate::standard_library::builtin_trait_member_type(declaration.path, target, method)?
+        } = member_signature
         else {
             return None;
         };

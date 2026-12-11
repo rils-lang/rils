@@ -21,7 +21,12 @@ use crate::{
     types::Type,
 };
 
-use super::{VmCursor, VmCursorState};
+use super::{VmCursor, VmCursorState, key_ops::CloneDispatch};
+
+mod adapters;
+pub(in crate::image) use adapters::{
+    VmIntoIterPlan, resolve_into_iter_plan, resolve_lazy_source_layout,
+};
 
 pub(in crate::image) struct VmLazyAdapter {
     pub(in crate::image) source: VmLazySource,
@@ -67,6 +72,46 @@ pub(in crate::image) enum VmLazyKind {
         inner_item_layout: LayoutId,
         opt_layout: Option<LayoutId>,
         opt_item_offset: u32,
+    },
+    Zip {
+        second: Box<VmLazySource>,
+        left_offset: u32,
+        right_offset: u32,
+        left_layout: LayoutId,
+        right_layout: LayoutId,
+    },
+    Chain {
+        first_done: bool,
+        second: Box<VmLazySource>,
+    },
+    FlatMap {
+        func: VmCallable,
+        inner_item_layout: LayoutId,
+        iterable_layout: LayoutId,
+        into_iter: VmIntoIterPlan,
+        current_inner: Option<Box<VmLazySource>>,
+    },
+    Flatten {
+        iterable_layout: LayoutId,
+        into_iter: VmIntoIterPlan,
+        current_inner: Option<Box<VmLazySource>>,
+    },
+    TakeWhile {
+        func: VmCallable,
+        ref_layout: Option<LayoutId>,
+        done: bool,
+    },
+    SkipWhile {
+        func: VmCallable,
+        ref_layout: Option<LayoutId>,
+        skipping: bool,
+    },
+    Copied {
+        ref_layout: LayoutId,
+    },
+    Cloned {
+        ref_layout: LayoutId,
+        clone: Box<CloneDispatch>,
     },
 }
 
@@ -123,36 +168,15 @@ impl VmLazyAdapter {
         max_allowed_depth: u16,
         layouts: &LayoutTable,
     ) -> Result<(), &'static str> {
-        match &self.source {
-            VmLazySource::Cursor(cursor) => cursor.check_ref_escape(max_allowed_depth, layouts)?,
-            VmLazySource::Script { storage, .. } => unsafe {
-                raw_ops::check_no_ref_escape(
-                    storage.data.as_ptr(),
-                    storage.layout_id,
-                    max_allowed_depth,
-                    layouts,
-                )?;
-            },
-            VmLazySource::Dynamic(val) => {
-                raw_ops::check_value_ref_escape_pub(val, max_allowed_depth)?;
-            }
-        }
+        adapters::check_source_ref_escape(&self.source, max_allowed_depth, layouts)?;
         match &self.kind {
             VmLazyKind::Map { func, .. }
             | VmLazyKind::Filter { func, .. }
             | VmLazyKind::FilterMap { func, .. } => {
-                if let Some(recv) = &func.0.bound_receiver {
-                    unsafe {
-                        raw_ops::check_no_ref_escape(
-                            recv.data.as_ptr(),
-                            recv.layout_id,
-                            max_allowed_depth,
-                            layouts,
-                        )?;
-                    }
-                }
+                adapters::check_callable_ref_escape(func, max_allowed_depth, layouts)?;
             }
             VmLazyKind::Take { .. } | VmLazyKind::Skip { .. } | VmLazyKind::Enumerate { .. } => {}
+            other => adapters::extra_kind_check_ref_escape(other, max_allowed_depth, layouts)?,
         }
         Ok(())
     }
@@ -178,6 +202,17 @@ impl NativeCallbacks<BytecodeError> for VmNativeCallbacks<'_, '_> {
     ) -> Result<Option<Value>, BytecodeError> {
         self.vm
             .invoke_context_trait(receiver, trait_type, method, arguments, self.span)
+    }
+
+    fn invoke_owned_trait(
+        &mut self,
+        receiver: Value,
+        trait_type: &Type,
+        method: &str,
+        arguments: Vec<Value>,
+    ) -> Result<Option<Value>, BytecodeError> {
+        self.vm
+            .invoke_owned_context_trait(receiver, trait_type, method, arguments, self.span)
     }
 }
 
@@ -254,7 +289,7 @@ impl VirtualMachine<'_> {
         }
     }
 
-    unsafe fn advance_lazy_source(
+    pub(in crate::image) unsafe fn advance_lazy_source(
         &mut self,
         source: &mut VmLazySource,
         dst_ptr: *mut u8,
@@ -625,63 +660,31 @@ impl VirtualMachine<'_> {
                     }
                 }
             }
+            _ => unsafe { self.advance_extra_lazy_adapter(adapter, dst_ptr, dst_layout, span) },
         }
     }
 }
 
-/// Lazily converts a [`VmLazyAdapter`] crossing the `Value` bridge into a `NativeCursor::Lazy`
-/// without eagerly evaluating any elements.
-pub(in crate::image) fn lazy_adapter_to_value(
-    adapter: VmLazyAdapter,
-    iter_ty: &Type,
+pub(super) fn lazy_source_to_value(
+    source: VmLazySource,
+    inner_item_ty: &Type,
     linked: &Rc<crate::image::instance::LinkedBytecodeInner>,
-) -> Result<Value, String> {
-    use rils_execution::value::{
-        BytecodeIteratorValue, LazyAdapter, LazyKind, LazySource, NativeCursor,
-    };
+) -> Result<rils_execution::value::LazySource, String> {
+    use rils_execution::value::{BytecodeIteratorValue, LazySource};
     use std::cell::RefCell;
 
-    let item_ty = match iter_ty {
-        Type::Named { name, arguments }
-            if matches!(name.as_str(), "Iter" | "core::iter::Iter") && arguments.len() == 1 =>
-        {
-            arguments[0].clone()
-        }
-        _ => return Err(format!("expected Iter<T> type, found {iter_ty}")),
-    };
-
-    let lazy_source = match adapter.source {
+    match source {
         VmLazySource::Cursor(mut inner_cursor) => {
-            let inner_item_for = |kind: &VmLazyKind| -> Result<Type, String> {
-                match kind {
-                    VmLazyKind::Take { .. } | VmLazyKind::Filter { .. } => Ok(item_ty.clone()),
-                    VmLazyKind::Skip { item_layout, .. }
-                    | VmLazyKind::Map {
-                        inner_item_layout: item_layout,
-                        ..
-                    }
-                    | VmLazyKind::FilterMap {
-                        inner_item_layout: item_layout,
-                        ..
-                    } => Ok(linked.layout_table.get(*item_layout).ty.clone()),
-                    VmLazyKind::Enumerate { .. } => match &item_ty {
-                        Type::Tuple(fields) if fields.len() == 2 => Ok(fields[1].clone()),
-                        _ => Err("enumerate expects 2-tuple item type".into()),
-                    },
-                }
-            };
             let inner_val = match &mut inner_cursor.0 {
                 VmCursorState::Lazy(inner_adapter) => {
                     let taken =
                         std::mem::replace(inner_adapter, Box::new(VmLazyAdapter::empty_dummy()));
-                    let inner_ty =
-                        rils_stdlib::stdlib::iterator::iter_type(inner_item_for(&adapter.kind)?);
+                    let inner_ty = rils_stdlib::stdlib::iterator::iter_type(inner_item_ty.clone());
                     lazy_adapter_to_value(*taken, &inner_ty, linked)?
                 }
                 VmCursorState::Dynamic(val) => val.as_ref().clone(),
                 _ => {
-                    let inner_ty =
-                        rils_stdlib::stdlib::iterator::iter_type(inner_item_for(&adapter.kind)?);
+                    let inner_ty = rils_stdlib::stdlib::iterator::iter_type(inner_item_ty.clone());
                     let inner_layout = linked
                         .layout_table
                         .layout_id(&inner_ty)
@@ -694,10 +697,10 @@ pub(in crate::image) fn lazy_adapter_to_value(
                     val
                 }
             };
-            match inner_val {
+            Ok(match inner_val {
                 Value::Native(object) => LazySource::CursorObject(object),
                 other => LazySource::Builtin(other),
-            }
+            })
         }
         VmLazySource::Script {
             storage,
@@ -724,13 +727,52 @@ pub(in crate::image) fn lazy_adapter_to_value(
                 rils_execution::environment::StorageSlot::uninitialized(true),
             ));
             wrap.borrow_mut().initialize(bc_iter);
-            LazySource::Script {
+            Ok(LazySource::Script {
                 storage: wrap,
                 next_fn: None,
-            }
+            })
         }
-        VmLazySource::Dynamic(val) => LazySource::Builtin(val),
+        VmLazySource::Dynamic(val) => Ok(LazySource::Builtin(val)),
+    }
+}
+
+/// Lazily converts a [`VmLazyAdapter`] crossing the `Value` bridge into a `NativeCursor::Lazy`
+/// without eagerly evaluating any elements.
+pub(in crate::image) fn lazy_adapter_to_value(
+    adapter: VmLazyAdapter,
+    iter_ty: &Type,
+    linked: &Rc<crate::image::instance::LinkedBytecodeInner>,
+) -> Result<Value, String> {
+    use rils_execution::value::{LazyAdapter, LazyKind, NativeCursor};
+
+    let item_ty = match iter_ty {
+        Type::Named { name, arguments }
+            if matches!(name.as_str(), "Iter" | "core::iter::Iter") && arguments.len() == 1 =>
+        {
+            arguments[0].clone()
+        }
+        _ => return Err(format!("expected Iter<T> type, found {iter_ty}")),
     };
+
+    let inner_item_ty = match &adapter.kind {
+        VmLazyKind::Take { .. } | VmLazyKind::Filter { .. } => item_ty.clone(),
+        VmLazyKind::Skip { item_layout, .. }
+        | VmLazyKind::Map {
+            inner_item_layout: item_layout,
+            ..
+        }
+        | VmLazyKind::FilterMap {
+            inner_item_layout: item_layout,
+            ..
+        } => linked.layout_table.get(*item_layout).ty.clone(),
+        VmLazyKind::Enumerate { .. } => match &item_ty {
+            Type::Tuple(fields) if fields.len() == 2 => fields[1].clone(),
+            _ => return Err("enumerate expects 2-tuple item type".into()),
+        },
+        other => adapters::extra_inner_item_type(other, &item_ty, linked)
+            .ok_or_else(|| "could not resolve inner item type for lazy adapter".to_owned())?,
+    };
+    let lazy_source = lazy_source_to_value(adapter.source, &inner_item_ty, linked)?;
 
     let lazy_kind = match adapter.kind {
         VmLazyKind::Take { remaining } => LazyKind::Take { remaining },
@@ -745,6 +787,7 @@ pub(in crate::image) fn lazy_adapter_to_value(
         VmLazyKind::FilterMap { func, .. } => LazyKind::FilterMap {
             func: Value::from_callable(Rc::clone(&func.0)),
         },
+        other => adapters::extra_kind_to_value(other, &item_ty, linked)?,
     };
 
     let native_cursor = NativeCursor::from_lazy_with_context(

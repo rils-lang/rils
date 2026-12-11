@@ -5,7 +5,8 @@ mod bytecode;
 mod project;
 mod registry;
 pub(crate) mod substitution;
-pub use bytecode::append_bytecode_trait_defaults;
+pub(crate) use bytecode::cached_trait_default_deps;
+pub use bytecode::{append_bytecode_trait_defaults, append_reachable_bytecode_trait_defaults};
 pub(crate) use project::expand_project;
 use registry::builtin_defaults;
 pub use registry::{

@@ -7,6 +7,9 @@
 
 ### Breaking Changes
 
+- **`Iterator::any`、`Iterator::all`、`Iterator::find` 与 `Iterator::position` 接收者改为 `&mut self`。**
+  - 以上四个短路查询方法与新加入的 `Iterator::find_map` 一并对齐 `Iterator::next`/`Iterator::nth` 及 Rust 标准库签名，在短路返回后允许继续消费同一迭代器的剩余元素，不再强制消费并销毁整个迭代器。
+  - 对临时表达式调用（如 `[1, 2, 3].into_iter().any(pred)`）仍通过自动可变借用保持直接可用；对具名不可变局部迭代器调用或以按值形式通过 UFCS 调用（如 `Iterator::any(it, pred)`）现会在编译期拒绝。
 - **`Option::expect`、`Result::expect` 与 `Result::expect_err` 的消息参数改为 `&str`。**
   - 以上三个方法不再要求传入拥有型 `string`，改为接收只读字符串切片 `&str`（同时支持字符串字面量与 `&string` 自动强制），与 `std::fs` 及字符串/集合只读 API 对齐，避免为错误提示额外堆分配。
 - **引入 Rust 风格 `&str` 字符串切片，字符串字面量默认类型改为静态 `&str`。**
@@ -37,6 +40,7 @@
 
 ### Migration
 
+- **`Iterator::{any, all, find, position}` 接收者迁移：** 若在具名局部迭代器上调用这些方法，请将绑定改为 `let mut it = ...;`；若使用 UFCS 路径调用，请将 `Iterator::any(it, f)`（及 `all`/`find`/`position`）改为传递可变引用 `Iterator::any(&mut it, f)`。临时迭代器链式调用（如 `v.iter().any(f)`）无需修改。
 - **`Option::expect` / `Result::expect` / `Result::expect_err` 参数迁移：** 将调用处的 `.expect("msg".to_string())` / `.expect_err("msg".to_string())` 直接简化为 `.expect("msg")` / `.expect_err("msg")`；若消息来自已有的拥有型 `string` 变量，请改为传递共享借用 `&msg`。
 - **`&str` 字符串字面量与拥有型 `string`：**
   - 仅用于只读传递、格式化、模式匹配、常量/静态配置或错误消息的参数、返回值与 `const`/`static` 推荐改用 `&str`（例如 `fn log(msg: &str)`、`Result<T, &str>`、`const NAME: &str = "rils";`）。
@@ -52,6 +56,10 @@
 
 ### Added
 
+- 补齐 `Iterator` 惰性适配器、`core::iter::Sum` 与常用聚合/分区消费方法（不改变 `.rilsbc` v9 磁盘格式）：
+  - **8 个惰性拉取适配器**：新增 `zip`、`chain`、`flat_map`、`flatten`、`take_while`、`skip_while`、`copied` 与 `cloned`（全部以 `#[rils_native_default]` 导出并返回 `Iter<...>`），完整接入 AST 解释器（`LazyKind`）与字节码 VM 零-`Value` `VmLazyKind`/`VmIntoIterPlan`，覆盖 `Vec`/`VecDeque`/`BinaryHeap`/`HashMap`/`BTreeMap`/`HashSet`/`BTreeSet`、`[T; N]`、`&[T]`、`&mut [T]`、`Iter<T>`、`Range<T>` 及用户自定义 `IntoIterator`/`Iterator`；`copied`/`cloned` 按 `<Self as Iterator>::Item = &T` 自动推导输出 `Iter<T>`（无需 turbofish），并保留词法借用与防逃逸检查。
+  - **`core::iter::Sum<A = Self>` 与 6 个消费方法**：在 `core::iter` / `std::iter`（不注入 prelude）新增 `Sum<A = Self>` trait 及 14 种数值类型的拥有型/借用型实现（`Sum<T>` 与 `Sum<&T>`，共 28 组）；新增 `Iterator::{sum, reduce, find_map, partition}`（Rils 默认方法体）与 `Iterator::{min, max}`（原生默认，要求 `Self::Item: Ord`，遵循首个最小值/最后最大值平手规则，VM 通过零-`Value` `CursorPlan::MinMax` 执行）。
+  - **静态检查、编译期优化与编辑器同步**：静态校验 `min`/`max`（`Ord`）、`flatten`（`IntoIterator`）、`copied`（`&T` + `Copy`）、`cloned`（`&T` + `Clone`）与 `zip`/`chain`/`flat_map` 泛型边界；修复浮点/整数内建方法检查误拦非数值接收者上的同名 trait 方法及 `Type::Slice` 数值字面量推导遗漏；字节码编译改为按可达性注入并缓存标准库模板函数与 trait 默认体；`rils-analyzer` 同步按接收者 `Item` 类型与 trait 约束过滤 `Iterator` 条件补全项并支持 `core::iter::Sum` 模块补全与适配器返回类型悬停。
 - 补齐 `HashMap`、`BTreeMap`、`HashSet`、`BTreeSet` 与 `BinaryHeap` 的核心 Trait 与高频集合方法（不改变 `.rilsbc` v9 磁盘格式）：
   - **核心 Trait（`Clone` / `PartialEq` / `Eq` / `Debug`）**：为全部 5 类集合新增 `Clone`（仅要求元素/键值 `Clone`，不额外要求 `Eq + Hash` 或 `Ord`）；为 `HashMap`/`HashSet` 新增与插入顺序无关的 `PartialEq`/`Eq`、为 `BTreeMap`/`BTreeSet` 新增按键/元素顺序的 `PartialEq`/`Eq`（不要求 `Ord`；`BinaryHeap` 遵循 Rust 标准库惯例不实现 `PartialEq`/`Eq`）；为全部 5 类集合补齐完整 `Debug` 格式化（`{k: v}` / `{v}` / `[v]`，支持 `{:?}`、`{:#?}`、嵌套自定义/`#[derive(Debug)]` 元素及 `Debug::fmt` 直接调用，并修复此前 `HashMap`/`HashSet` 运行时打印 `<HashMap<...>>` 的缺口）；同步补齐字节码 VM 零-`Value` `CloneDispatch`/`EqDispatch` 与 Tier 2 计划。
   - **借用迭代、两端弹出、堆顶借用与原地 `retain`**：为 `HashMap` 与 `BTreeMap` 新增 `keys() -> Iter<&K>`、`values() -> Iter<&V>`、`values_mut() -> Iter<&mut V>`（含 VM 零-`Value` `MapFieldBorrow`/`OrderedMapFieldBorrow` 游标与租约保护）；为 `BTreeMap` 与 `BTreeSet` 新增无 trait 约束的 `pop_first`/`pop_last`；为 `BinaryHeap` 新增词法借用 `peek(&self) -> Option<&T>`；为全部 5 类集合新增原地 `retain`（Map 接受 `FnMut<(&K, &mut V), bool>`、Set 接受 `FnMut<(&T,), bool>`，均无 `Eq+Hash`/`Ord` 约束；`BinaryHeap::retain` 要求 `T: Ord` 并在原地压缩后执行自底向上 Floyd 建堆）；同步改进 `rils-analyzer` 按接收者 trait 约束过滤内建集合补全项。

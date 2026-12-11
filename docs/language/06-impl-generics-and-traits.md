@@ -670,7 +670,7 @@ struct Pipe<I: Iterator<Item = i32>> {
 
 用户类型通常只需实现 `From` 或 `TryFrom` 即可自动使用 `.into()`、`.try_into()`（配合 `?`）与 `T: Into<U>` / `T: TryInto<U>` 泛型约束；与标准 blanket impl 重叠的实现（例如手写 `impl From<Local> for Local`，或在已有 `From<T> for U` 时再写 `impl Into<U> for T`）会在静态一致性检查阶段拒绝。无法从目标上下文推断类型时（如裸 `let x = 1i32.into();`、`let x = (0..3).collect();`）会在静态检查报错，需要补充类型标注或方法 turbofish。
 
-`core::iter`（`std::iter` 与 prelude 重导出）同时提供 `FromIterator<A>`、`Extend<A>` 与 `Iterator::collect<B: FromIterator<Self::Item>>(self) -> B`。标准库集合、`string`、`Option<T>`、`Box<T>` 与数值类型均已接入上述 trait；自定义类型实现 `FromIterator` / `Extend` 后同样可接入 `.collect::<MyType>()` 与泛型 `C: Extend<T>`。
+`core::iter`（`std::iter` 与 prelude 重导出）同时提供 `FromIterator<A>`、`Extend<A>` 与 `Iterator::collect<B: FromIterator<Self::Item>>(self) -> B`。标准库集合、`string`、`Option<T>`、`Box<T>` 与数值类型均已接入上述 trait；自定义类型实现 `FromIterator` / `Extend` 后同样可接入 `.collect::<MyType>()`、`iter.partition::<MyType, _>(...)` 与泛型 `C: Extend<T>`。`core::iter::Sum<A = Self>`（由 `core::iter` 与 `std::iter` 导出、不自动注入 prelude，与 Rust 标准库保持一致）为 14 种内建数值类型提供拥有型与共享借用求和实现（`Sum<T>` 与 `Sum<&T>`），用户类型亦可通过 `use core::iter::Sum;` 实现自定义 `impl Sum` / `impl Sum<T>` 并直接接入 `Iterator::sum`。
 
 Trait 本身也可以声明类型参数，impl 必须给出相同数量的类型实参，方法签名按这些实参检查：
 

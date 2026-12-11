@@ -17,6 +17,8 @@ fn builtin_impl_declarations() -> &'static [obligations::ImplementationDeclarati
                     _ => None,
                 };
                 let builtin_target_key = match &implementation.target {
+                    Type::Integer(integer) => Some(integer.name()),
+                    Type::Float(float) => Some(float.name()),
                     Type::String => Some("string"),
                     Type::Option(_) => Some("Option"),
                     Type::Result(_, _) => Some("Result"),
@@ -85,6 +87,12 @@ impl Default for DeclarationTypeResolver {
 }
 
 impl DeclarationTypeResolver {
+    /// Shared built-in-only resolver avoiding repeated clones of standard-library impls.
+    pub(crate) fn builtin_default() -> &'static Self {
+        static DEFAULT: OnceLock<DeclarationTypeResolver> = OnceLock::new();
+        DEFAULT.get_or_init(DeclarationTypeResolver::default)
+    }
+
     fn builtin_inherent_shape_match(
         &self,
         implementation: &'static crate::BuiltinImpl,

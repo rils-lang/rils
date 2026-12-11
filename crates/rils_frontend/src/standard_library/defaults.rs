@@ -59,7 +59,7 @@ pub fn builtin_default_method_for_type(
         Type::Reference { inner, .. } => inner.as_ref(),
         object => object,
     };
-    let resolver = crate::semantic::DeclarationTypeResolver::default();
+    let resolver = crate::semantic::DeclarationTypeResolver::builtin_default();
     let candidates = builtin_trait_default_candidates(name, |trait_name| {
         resolver.implements_trait(object, trait_name)
     });
@@ -111,7 +111,7 @@ pub(super) fn builtin_default_signature_owner(object: &Type, name: &str) -> Opti
             object => object,
         };
         let matching: Vec<_> = if object.is_concrete_type() {
-            let resolver = crate::semantic::DeclarationTypeResolver::default();
+            let resolver = crate::semantic::DeclarationTypeResolver::builtin_default();
             native_candidates
                 .iter()
                 .copied()

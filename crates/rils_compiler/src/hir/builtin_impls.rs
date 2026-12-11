@@ -196,7 +196,7 @@ impl<'a> FunctionLowerer<'a> {
             };
             if matches!(
                 builtin_trait,
-                Some("From" | "Into" | "TryFrom" | "TryInto" | "FromIterator" | "Extend")
+                Some("From" | "Into" | "TryFrom" | "TryInto" | "FromIterator" | "Extend" | "Sum")
             ) {
                 continue;
             }
@@ -237,22 +237,22 @@ impl<'a> FunctionLowerer<'a> {
                     .map(|parameter| {
                         parameter
                             .type_annotation
-                            .clone()
+                            .as_ref()
+                            .map(|ty| self.signature_type(ty))
                             .unwrap_or_else(|| target.clone())
                     })
                     .collect::<Vec<_>>();
+                let expected = specialized
+                    .return_type
+                    .as_ref()
+                    .map(|ty| self.signature_type(ty));
                 let span = self
                     .generated
                     .templates
                     .get(&function)
                     .map_or(method.span, |template| template.name_span);
-                let function = self.instantiate_function(
-                    function,
-                    &arguments,
-                    specialized.return_type.as_ref(),
-                    &[],
-                    span,
-                )?;
+                let function =
+                    self.instantiate_function(function, &arguments, expected.as_ref(), &[], span)?;
                 source = span.source;
                 methods.insert(method.name.clone(), function);
                 let trait_name = match &required {

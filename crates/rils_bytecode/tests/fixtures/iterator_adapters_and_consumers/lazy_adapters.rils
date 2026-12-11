@@ -1,0 +1,282 @@
+use core::collections::HashMap;
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct Tag {
+    code: i32,
+}
+
+#[derive(PartialEq, Eq)]
+struct Tracked {
+    id: i32,
+    label: string,
+}
+
+impl Clone for Tracked {
+    fn clone(&self) -> Self {
+        Tracked {
+            id: self.id + 100,
+            label: self.label.clone(),
+        }
+    }
+}
+
+struct Bag {
+    items: Vec<i32>,
+}
+
+impl IntoIterator for Bag {
+    type Item = i32;
+    type IntoIter = core::iter::Iter<i32>;
+
+    fn into_iter(self) -> core::iter::Iter<i32> {
+        self.items.into_iter()
+    }
+}
+
+struct Counter {
+    current: i32,
+    limit: i32,
+    polls: i32,
+}
+
+impl Iterator for Counter {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        self.polls = self.polls + 1;
+        if self.current < self.limit {
+            let v = self.current;
+            self.current = self.current + 1;
+            Some(v)
+        } else {
+            None
+        }
+    }
+}
+
+fn deref_pair(p: (i32, &i32)) -> (i32, i32) {
+    (p.0, *p.1)
+}
+
+fn expand_n(n: i32) -> Vec<i32> {
+    let mut v: Vec<i32> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        v.push(n * 10 + i);
+        i = i + 1;
+    }
+    v
+}
+
+fn pair_range(x: i32) -> Range<i32> {
+    x..(x + 2)
+}
+
+fn to_bag(x: i32) -> Bag {
+    Bag { items: vec![x, x * 100] }
+}
+
+fn lt_two(x: &i32) -> bool {
+    *x < 2
+}
+
+fn pair_to_vec(p: (i32, i32)) -> Vec<i32> {
+    vec![p.0, p.1]
+}
+
+fn lt_thirty(x: &i32) -> bool {
+    *x < 30
+}
+
+fn check_zip() -> bool {
+    // Different lengths, Vec + array, Vec + slice, Vec + Range, Vec + custom IntoIterator
+    let a = vec![1, 2, 3, 4];
+    let b = vec!["one".to_string(), "two".to_string()];
+    let zipped: Vec<(i32, string)> = a.into_iter().zip(b).collect();
+    assert!(zipped.len() == 2usize);
+    assert!(zipped[0].0 == 1 && zipped[0].1 == "one".to_string());
+    assert!(zipped[1].0 == 2 && zipped[1].1 == "two".to_string());
+
+    // Zip with fixed array & Range
+    let zr: Vec<(i32, i32)> = [10, 20, 30].into_iter().zip(0..2).collect();
+    assert!(zr == vec![(10, 0), (20, 1)]);
+
+    // Zip with slice &[T] and custom IntoIterator
+    {
+        let backing = vec![7, 8, 9];
+        let s = backing.as_slice();
+        let zs: Vec<(i32, i32)> = [1, 2].into_iter().zip(s).map(deref_pair).collect();
+        assert!(zs == vec![(1, 7), (2, 8)]);
+    }
+
+    let bag = Bag { items: vec![100, 200] };
+    let zb: Vec<(i32, i32)> = [1, 2, 3].into_iter().zip(bag).collect();
+    assert!(zb == vec![(1, 100), (2, 200)]);
+
+    // Short-circuit: when first returns None, second must NOT be polled!
+    {
+        let mut second_calls = 0;
+        fn count_second(x: i32) -> i32 {
+            second_calls = second_calls + 1;
+            x
+        }
+        let first: Vec<i32> = Vec::new();
+        let second = [1, 2, 3].into_iter().map(count_second);
+        let empty_zip: Vec<(i32, i32)> = first.into_iter().zip(second).collect();
+        assert!(empty_zip.is_empty());
+        assert!(second_calls == 0);
+    }
+    true
+}
+
+fn check_chain() -> bool {
+    let out: Vec<i32> = [1, 2].into_iter().chain(vec![3, 4]).chain(5..7).collect();
+    assert!(out == vec![1, 2, 3, 4, 5, 6]);
+
+    // Chain with custom IntoIterator & custom Iterator
+    let bag = Bag { items: vec![10, 20] };
+    let c = Counter { current: 30, limit: 32, polls: 0 };
+    let out2: Vec<i32> = [0].into_iter().chain(bag).chain(c).collect();
+    assert!(out2 == vec![0, 10, 20, 30, 31]);
+
+    // Chain with slice &[T]
+    let xs = vec![1, 2];
+    let ys = vec![3, 4];
+    let out3: Vec<i32> = xs.iter().chain(ys.as_slice()).copied().collect();
+    assert!(out3 == vec![1, 2, 3, 4]);
+
+    // Empty first & empty second
+    let empty: Vec<i32> = Vec::new();
+    let out4: Vec<i32> = empty.into_iter().chain([9]).collect();
+    assert!(out4 == vec![9]);
+    true
+}
+
+fn check_flat_map_and_flatten() -> bool {
+    // flat_map producing Vec (including empty inner Vecs)
+    let out: Vec<i32> = [0, 1, 2, 0, 3].into_iter().flat_map(expand_n).collect();
+    assert!(out == vec![10, 20, 21, 30, 31, 32]);
+
+    // flat_map returning Range and custom IntoIterator
+    let r_out: Vec<i32> = [1, 3].into_iter().flat_map(pair_range).collect();
+    assert!(r_out == vec![1, 2, 3, 4]);
+
+    let bag_out: Vec<i32> = [1, 2].into_iter().flat_map(to_bag).collect();
+    assert!(bag_out == vec![1, 100, 2, 200]);
+
+    // flatten Vec<Vec<i32>>, arrays, custom IntoIterator, and nested Iter
+    let nested = vec![vec![1, 2], Vec::new(), vec![3], vec![4, 5]];
+    let flat1: Vec<i32> = nested.into_iter().flatten().collect();
+    assert!(flat1 == vec![1, 2, 3, 4, 5]);
+
+    let arr_nested = [[10, 20], [30, 40]];
+    let flat2: Vec<i32> = arr_nested.into_iter().flatten().collect();
+    assert!(flat2 == vec![10, 20, 30, 40]);
+
+    let bags = vec![
+        Bag { items: vec![1] },
+        Bag { items: Vec::new() },
+        Bag { items: vec![2, 3] },
+    ];
+    let flat3: Vec<i32> = bags.into_iter().flatten().collect();
+    assert!(flat3 == vec![1, 2, 3]);
+
+    // flatten Vec<&[i32]> (slice iterables)
+    let a = vec![1, 2];
+    let b = vec![3, 4];
+    let slices = vec![a.as_slice(), b.as_slice()];
+    let flat_slices: Vec<i32> = slices.into_iter().flatten().copied().collect();
+    assert!(flat_slices == vec![1, 2, 3, 4]);
+    true
+}
+
+fn check_take_while_and_skip_while() -> bool {
+    // take_while stops at first false and stays fused on later next() calls
+    let mut tw_checks = 0;
+    fn pred_tw(x: &i32) -> bool {
+        tw_checks = tw_checks + 1;
+        *x < 4
+    }
+    let mut tw = [1, 2, 5, 1, 2].into_iter().take_while(pred_tw);
+    assert!(tw.next() == Some(1));
+    assert!(tw.next() == Some(2));
+    assert!(tw.next().is_none());
+    assert!(tw.next().is_none()); // fused: must not re-poll predicate!
+    assert!(tw_checks == 3);
+
+    // skip_while skips prefix, then yields all remaining items without re-calling predicate
+    let mut sw_checks = 0;
+    fn pred_sw(x: &i32) -> bool {
+        sw_checks = sw_checks + 1;
+        *x < 4
+    }
+    let sw: Vec<i32> = [1, 2, 5, 1, 2].into_iter().skip_while(pred_sw).collect();
+    assert!(sw == vec![5, 1, 2]);
+    assert!(sw_checks == 3);
+    true
+}
+
+fn check_copied_and_cloned() -> bool {
+    // copied on Vec<i32>, Copy struct, &&str, HashMap values, and NLL release after collect
+    let mut nums = vec![1, 2, 3];
+    let copied_nums: Vec<i32> = nums.iter().copied().collect();
+    nums.push(4); // borrow released!
+    assert!(copied_nums == vec![1, 2, 3]);
+    assert!(nums.len() == 4usize);
+
+    let tags = vec![Tag { code: 7 }, Tag { code: 9 }];
+    let copied_tags: Vec<Tag> = tags.iter().copied().collect();
+    assert!(copied_tags == vec![Tag { code: 7 }, Tag { code: 9 }]);
+
+    let words = vec!["alpha", "beta"];
+    let copied_strs: Vec<&str> = words.iter().copied().collect();
+    assert!(copied_strs.len() == 2usize && copied_strs[0] == "alpha" && copied_strs[1] == "beta");
+
+    let mut hm: HashMap<string, i32> = HashMap::new();
+    hm.insert("x".to_string(), 11);
+    hm.insert("y".to_string(), 22);
+    let mut vals: Vec<i32> = hm.values().copied().collect();
+    vals.sort();
+    assert!(vals == vec![11, 22]);
+
+    // cloned on Vec<string> and custom Clone struct (verifying laziness!)
+    let names = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+    let cloned_names: Vec<string> = names.iter().cloned().take(2usize).collect();
+    assert!(cloned_names == vec!["a".to_string(), "b".to_string()]);
+
+    let tracked = vec![
+        Tracked { id: 1, label: "one".to_string() },
+        Tracked { id: 2, label: "two".to_string() },
+        Tracked { id: 3, label: "three".to_string() },
+    ];
+    let cloned_two: Vec<Tracked> = tracked.iter().cloned().take(2usize).collect();
+    assert!(cloned_two.len() == 2usize);
+    assert!(cloned_two[0].id == 101 && cloned_two[0].label == "one".to_string());
+    assert!(cloned_two[1].id == 102 && cloned_two[1].label == "two".to_string());
+    true
+}
+
+fn check_combined_pipeline() -> bool {
+    let left = vec![1, 2, 3, 4, 5];
+    let right = vec![10, 20, 30, 40];
+    let res: Vec<(usize, i32)> = left
+        .iter()
+        .copied()
+        .skip_while(lt_two)
+        .zip(right.iter().copied())
+        .flat_map(pair_to_vec)
+        .take_while(lt_thirty)
+        .enumerate()
+        .collect();
+    // left after skip_while: [2, 3, 4, 5]; zipped with right [10, 20, 30, 40]: (2, 10), (3, 20), (4, 30), (5, 40)
+    // flat_map: 2, 10, 3, 20, 4, 30, ... -> take_while < 30: [2, 10, 3, 20, 4]
+    assert!(res == vec![(0usize, 2), (1usize, 10), (2usize, 3), (3usize, 20), (4usize, 4)]);
+    true
+}
+
+check_zip()
+    && check_chain()
+    && check_flat_map_and_flatten()
+    && check_take_while_and_skip_while()
+    && check_copied_and_cloned()
+    && check_combined_pipeline()

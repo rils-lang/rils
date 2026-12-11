@@ -408,6 +408,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "Iter",
             "Iterator",
             "Range",
+            "Sum",
         ],
         imports: &[
             ("Extend", "Extend"),
@@ -416,6 +417,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             ("Iter", "Iter"),
             ("Iterator", "Iterator"),
             ("Range", "Range"),
+            ("Sum", "Sum"),
         ],
     },
     BuiltinModule {
@@ -591,6 +593,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "Iter",
             "Iterator",
             "Range",
+            "Sum",
         ],
         imports: &[
             ("Extend", "Extend"),
@@ -599,6 +602,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             ("Iter", "Iter"),
             ("Iterator", "Iterator"),
             ("Range", "Range"),
+            ("Sum", "Sum"),
         ],
     },
     BuiltinModule {

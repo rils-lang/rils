@@ -14,8 +14,18 @@ impl Inferencer<'_> {
         let [(owner, _)] = candidates.as_slice() else {
             return None;
         };
-        crate::standard_library::builtin_trait_member_type(owner, target, member)
-            .map(|ty| self.syntax_type(&ty))
+        let mut signature =
+            crate::standard_library::builtin_trait_member_type(owner, target, member)?;
+        if crate::standard_library::builtin_trait_name(owner) == Some("Iterator")
+            && let Some(inner) = crate::standard_library::iterator_copied_or_cloned_item(
+                &self.declaration_types,
+                target,
+                member,
+            )
+        {
+            signature = signature.substitute(&HashMap::from([("T".into(), inner)]));
+        }
+        Some(self.syntax_type(&signature))
     }
 
     pub(super) fn selected_member_type(

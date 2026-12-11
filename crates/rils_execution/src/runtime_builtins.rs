@@ -16,8 +16,9 @@ pub use context_call::{
     call_owned_with_callbacks as call_native_context_owned_symbol_with_callbacks,
     call_owned_with_declarations as call_native_context_owned_symbol,
     call_with_declarations as call_native_context_symbol_with_declarations,
-    call_with_services as call_native_context_symbol_with_services, compare_script, publish_native,
-    read_native, receiver_reference, same_trait, test_comparison, test_partial_equal,
+    call_with_services as call_native_context_symbol_with_services, clone_with_callbacks,
+    compare_script, publish_native, read_native, receiver_reference, same_trait, test_comparison,
+    test_partial_equal,
 };
 mod opaque;
 pub use context::NativeOwnedContext;
@@ -144,6 +145,11 @@ pub fn call_native_owned_symbol(
             symbol, arguments, context, None, None,
         ));
     }
+    if lazy_adapters::is_iterator_consumer_symbol(symbol) {
+        return Some(lazy_adapters::eval_iterator_consumer_noop(
+            symbol, arguments, context,
+        ));
+    }
     if native::is_context_owned_symbol(symbol) {
         return call_native_context_owned_symbol(symbol, arguments, context, &mut |_, _, _, _| {
             Ok::<Option<Value>, String>(None)
@@ -160,6 +166,7 @@ pub fn call_native_owned_symbol(
 pub fn requires_owned_native_call(symbol: &str) -> bool {
     is_native_constructor_symbol(symbol)
         || lazy_adapters::is_lazy_adapter_symbol(symbol)
+        || lazy_adapters::is_iterator_consumer_symbol(symbol)
         || native::is_context_owned_symbol(symbol)
         || native::is_owned_symbol(symbol)
         || requires_native_callback(symbol)

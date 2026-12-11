@@ -150,6 +150,29 @@ pub fn compare_script<E>(
     rils_stdlib::stdlib::comparison::context::compare(&mut context, left, right)
 }
 
+/// Compare values with full callback and declaration context (e.g. for `Iterator::{min, max}`).
+pub fn compare_with_callbacks<E>(
+    left: &Value,
+    right: &Value,
+    declarations: &super::NativeOwnedContext,
+    callbacks: &mut impl super::NativeCallbacks<E>,
+) -> Result<std::cmp::Ordering, NativeCallError<E>> {
+    let mut context =
+        Context::with_callbacks(&[left.clone(), right.clone()], callbacks, declarations)?;
+    rils_stdlib::stdlib::comparison::context::compare(&mut context, left, right)
+}
+
+/// Clone a borrowed value through standard-library policy and full callback context (e.g. `Iterator::cloned`).
+pub fn clone_with_callbacks<E>(
+    value: &Value,
+    declarations: &super::NativeOwnedContext,
+    callbacks: &mut impl super::NativeCallbacks<E>,
+) -> Result<Value, NativeCallError<E>> {
+    let mut context =
+        Context::with_callbacks(std::slice::from_ref(value), callbacks, declarations)?;
+    rils_stdlib::stdlib::clone::context::clone(&mut context, std::slice::from_ref(value))
+}
+
 /// Compare through the declared PartialOrd implementation using the caller's context.
 pub fn test_comparison<E>(
     left: &Value,

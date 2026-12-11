@@ -259,6 +259,14 @@ impl DeclarationTypeResolver {
                     .unwrap_or_else(|| Type::Variable((*name).into())),
             )
         }));
+        if name == "Iterator"
+            && matches!(member, "copied" | "cloned")
+            && !method_bindings.contains_key("T")
+            && let Some(inner) =
+                crate::standard_library::iterator_copied_or_cloned_item(self, target, member)
+        {
+            generics.insert("T", inner);
+        }
         let resolve =
             |pattern| crate::standard_library::resolve_member_pattern(pattern, target, &generics);
         Some(self.resolve_canonical(&Type::function(

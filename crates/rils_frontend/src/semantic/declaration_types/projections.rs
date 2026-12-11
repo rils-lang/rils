@@ -170,7 +170,7 @@ impl DeclarationTypeResolver {
         arguments: &[Type],
         visiting: &mut HashSet<String>,
     ) -> Option<Type> {
-        if !target.is_concrete_type() && !matches!(target, Type::Named { .. }) {
+        if !has_projectable_head(target) {
             let Type::BoundVariable { bounds, .. } = target else {
                 return None;
             };
@@ -302,7 +302,7 @@ impl DeclarationTypeResolver {
         if !candidates.is_empty() || !arguments.is_empty() {
             return None;
         }
-        if !target.is_concrete_type() && !matches!(target, Type::Named { .. }) {
+        if !has_projectable_head(target) {
             return None;
         }
         if matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
@@ -361,4 +361,19 @@ impl DeclarationTypeResolver {
         }
         Some(value.substitute(&bindings))
     }
+}
+
+fn has_projectable_head(target: &Type) -> bool {
+    target.is_concrete_type()
+        || matches!(
+            target,
+            Type::Named { .. }
+                | Type::Reference { .. }
+                | Type::Array { .. }
+                | Type::ArrayParameter { .. }
+                | Type::Slice(_)
+                | Type::Option(_)
+                | Type::Result(_, _)
+                | Type::Tuple(_)
+        )
 }

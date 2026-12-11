@@ -70,7 +70,7 @@ pub fn specialize_builtin_trait_default(
     let trait_name = crate::standard_library::builtin_trait_name(name)?;
     let declaration = rils_builtins::builtin(trait_name)?;
     let mut method = builtin_trait_default(trait_name, method)?.clone();
-    let resolver = crate::semantic::DeclarationTypeResolver::default();
+    let resolver = crate::semantic::DeclarationTypeResolver::builtin_default();
     let instance = resolver.trait_instance(target, trait_instance);
     let arguments = match &instance {
         Some(Type::Named { arguments, .. }) => arguments,

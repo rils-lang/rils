@@ -72,7 +72,9 @@ fn blanket_body_is_an_ordinary_function_registered_for_dynamic_trait_calls() {
     let source = include_str!("fixtures/builtin_impls/calls.rils");
     let declaration = rils_builtins::BUILTIN_IMPLS
         .iter()
-        .find(|declaration| declaration.module == "core::iter")
+        .find(|declaration| {
+            declaration.module == "core::iter" && declaration.id.contains("IntoIterator")
+        })
         .unwrap();
     let name = rils_frontend::builtin_impl_function_name(declaration.id, "into_iter");
     let mir = rils_compiler::compile(source).unwrap();

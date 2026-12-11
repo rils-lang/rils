@@ -641,7 +641,7 @@ impl<'a> Inferencer<'a> {
             }
         }
         if let Some(member) = crate::standard_library::builtin_member_type(object_type, field) {
-            return member;
+            return self.declaration_types.resolve_canonical(&member);
         }
         if field == "clone"
             && !matches!(object_type, Type::Str | Type::Slice(_))
