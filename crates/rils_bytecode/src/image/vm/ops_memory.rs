@@ -1332,7 +1332,7 @@ impl VirtualMachine<'_> {
     /// Rare fallback for [`VmOp::DerefFieldCopy4`]/`8` when the `VmRef` is `Dynamic`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_deref_field_fallback(
-        &self,
+        &mut self,
         base: *mut u8,
         plan: &FramePlan,
         places: &[super::super::vm_op::CompiledPlace],
@@ -1410,7 +1410,7 @@ impl VirtualMachine<'_> {
     /// immutable, or has active descendant borrows.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn exec_store_deref_field_fallback(
-        &self,
+        &mut self,
         base: *mut u8,
         plan: &FramePlan,
         places: &[super::super::vm_op::CompiledPlace],

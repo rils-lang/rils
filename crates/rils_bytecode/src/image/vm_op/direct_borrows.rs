@@ -267,24 +267,32 @@ pub(super) fn pass_fuse_direct_native_borrows(
                 }
                 ColdOp::TakePlace { dst, place_idx } => {
                     let place = &places[place_idx as usize];
-                    let local_slot = plan.local_slots[place.local as usize];
-                    let local_sz = layouts.get(local_slot.layout_id).size.max(1);
-                    let dst_sz = layouts.get(dst.layout_id).size.max(1);
-                    pending.retain(|p| {
-                        !ranges_overlap(u32::from(p.dst_off), 16, dst.byte_offset, dst_sz)
-                            && !ranges_overlap(
-                                u32::from(p.src_off),
-                                p.src_size,
-                                dst.byte_offset,
-                                dst_sz,
-                            )
-                            && !ranges_overlap(
-                                u32::from(p.src_off),
-                                p.src_size,
-                                local_slot.byte_offset,
-                                local_sz,
-                            )
-                    });
+                    if place
+                        .steps
+                        .iter()
+                        .any(|s| matches!(s, super::CompiledPlaceStep::MapIndex { .. }))
+                    {
+                        pending.clear();
+                    } else {
+                        let local_slot = plan.local_slots[place.local as usize];
+                        let local_sz = layouts.get(local_slot.layout_id).size.max(1);
+                        let dst_sz = layouts.get(dst.layout_id).size.max(1);
+                        pending.retain(|p| {
+                            !ranges_overlap(u32::from(p.dst_off), 16, dst.byte_offset, dst_sz)
+                                && !ranges_overlap(
+                                    u32::from(p.src_off),
+                                    p.src_size,
+                                    dst.byte_offset,
+                                    dst_sz,
+                                )
+                                && !ranges_overlap(
+                                    u32::from(p.src_off),
+                                    p.src_size,
+                                    local_slot.byte_offset,
+                                    local_sz,
+                                )
+                        });
+                    }
                 }
                 _ => pending.clear(),
             },

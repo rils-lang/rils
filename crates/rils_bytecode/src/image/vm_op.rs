@@ -9,7 +9,10 @@ use crate::{
     types::{FloatType, IntegerType},
 };
 
-use super::SlotPlan;
+use super::{
+    SlotPlan,
+    containers::key_ops::{EqDispatch, HashDispatch, OrdDispatch},
+};
 
 mod compile;
 mod direct_borrows;
@@ -37,6 +40,22 @@ impl SlotRef {
             layout_id: plan.layout_id,
             drop_bit_start: plan.drop_bit_start,
             drop_bit_len: plan.drop_bit_len,
+        }
+    }
+}
+
+/// Pre-resolved key lookup strategy for [`CompiledPlaceStep::MapIndex`].
+#[derive(Clone)]
+pub(in crate::image) enum MapIndexKind {
+    HashMap { hash: HashDispatch, eq: EqDispatch },
+    BTreeMap { ord: OrdDispatch },
+}
+
+impl std::fmt::Debug for MapIndexKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::HashMap { .. } => f.write_str("HashMap"),
+            Self::BTreeMap { .. } => f.write_str("BTreeMap"),
         }
     }
 }
@@ -70,6 +89,16 @@ pub(in crate::image) enum CompiledPlaceStep {
         index_off: u32,
         item_layout: LayoutId,
         stride: u32,
+    },
+    /// Checked key lookup projection into a `HashMap<K, V>` or `BTreeMap<K, V>`.
+    MapIndex {
+        index_off: u32,
+        index_layout: LayoutId,
+        key_offset: u32,
+        val_offset: u32,
+        val_layout: LayoutId,
+        str_ref_key: bool,
+        kind: Box<MapIndexKind>,
     },
     /// Dynamic sequence/slice indexing (`Vec<T>` / dynamic sequence).
     DynamicIndex { index_off: u32 },

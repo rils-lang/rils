@@ -200,6 +200,49 @@ map_query!(map_remove, remove, option);
 map_query!(map_contains, contains_key, boolean);
 map_query!(map_get_cloned, get_cloned, option);
 
+pub fn map_get<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| "missing receiver".to_owned())?;
+    let key = arguments.next().ok_or_else(|| "missing key".to_owned())?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_ref(context, &owner, schema, 1, false, slot)
+}
+
+pub fn map_get_mut<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| "missing receiver".to_owned())?;
+    let key = arguments.next().ok_or_else(|| "missing key".to_owned())?;
+    let _ = context.mutable_reference(&owner)?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_ref(context, &owner, schema, 1, true, slot)
+}
+
+pub fn map_get_key_value<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| "missing receiver".to_owned())?;
+    let key = arguments.next().ok_or_else(|| "missing key".to_owned())?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_key_value_ref(context, &owner, schema, slot)
+}
+
 const HASH_MAP_SCHEMA: EntrySchema = EntrySchema {
     target: None,
     owner: "HashMap",

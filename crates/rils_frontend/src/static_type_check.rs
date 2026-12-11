@@ -510,12 +510,71 @@ impl<'a> Checker<'a> {
             Expr::Index { object, index, .. } => {
                 self.expression(object);
                 self.expression(index);
-                self.expect(
-                    &Type::USIZE,
-                    self.ty(index),
-                    index.span(),
-                    "collection index",
-                );
+                let object_ty = self
+                    .declaration_types
+                    .peel_deref_chain(&self.declaration_types.resolve_canonical(&self.ty(object)));
+                if let Some(owner) = crate::standard_library::builtin_owner_name(&object_ty)
+                    && matches!(owner, "HashMap" | "BTreeMap")
+                    && let Type::Named { arguments, .. } = &object_ty
+                    && arguments.len() == 2
+                {
+                    let key_ty = self.declaration_types.resolve_canonical(&arguments[0]);
+                    let expected_key = if key_ty == Type::String {
+                        Type::str_ref()
+                    } else {
+                        Type::Reference {
+                            mutable: false,
+                            inner: Box::new(key_ty.clone()),
+                        }
+                    };
+                    self.expect(&expected_key, self.ty(index), index.span(), "map index");
+                    if key_ty != Type::Unknown {
+                        let assumptions = self
+                            .generic_bounds
+                            .iter()
+                            .map(|(name, bounds)| {
+                                (
+                                    name.clone(),
+                                    Type::BoundVariable {
+                                        name: name.clone(),
+                                        bounds: bounds
+                                            .iter()
+                                            .map(|bound| self.syntax_type(bound))
+                                            .collect(),
+                                    },
+                                )
+                            })
+                            .collect();
+                        let check_key = key_ty.substitute(&assumptions);
+                        let required_traits: &[&str] = if owner == "HashMap" {
+                            &["core::cmp::Eq", "core::hash::Hash"]
+                        } else {
+                            &["core::cmp::Ord"]
+                        };
+                        for required_name in required_traits {
+                            let required = Type::named(*required_name);
+                            if self
+                                .declaration_types
+                                .trait_obligation(&check_key, &required)
+                                != crate::semantic::TraitObligation::Satisfied
+                            {
+                                self.diagnostic(
+                                    format!(
+                                        "type `{check_key}` does not implement required trait `{required}` for indexing `{owner}`"
+                                    ),
+                                    expression.span(),
+                                );
+                            }
+                        }
+                    }
+                } else {
+                    self.expect(
+                        &Type::USIZE,
+                        self.ty(index),
+                        index.span(),
+                        "collection index",
+                    );
+                }
             }
             Expr::Tuple { elements, .. } => {
                 for element in elements {

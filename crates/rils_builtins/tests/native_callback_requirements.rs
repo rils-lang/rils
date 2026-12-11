@@ -4,13 +4,22 @@ fn collection_callback_dependencies_follow_exported_native_symbols() {
     let expected = [
         (
             "HashMap",
-            &["insert", "remove", "contains_key", "get_cloned"][..],
+            &[
+                "insert",
+                "remove",
+                "contains_key",
+                "get",
+                "get_mut",
+                "get_key_value",
+                "get_cloned",
+            ][..],
         ),
         (
             "HashSet",
             &[
                 "insert",
                 "remove",
+                "get",
                 "contains",
                 "is_subset",
                 "is_superset",

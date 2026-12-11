@@ -35,6 +35,7 @@ mod inherited_members;
 mod iterator_adapters_and_consumers;
 mod layout_contracts;
 mod macro_delimiters_and_builtins;
+mod map_set_borrowed_lookup_and_index;
 mod method_requirements;
 mod module_visibility;
 mod native_map_iterator;

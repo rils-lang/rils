@@ -601,7 +601,8 @@ impl CompiledFunction {
                 }
                 Instruction::TakePlace { destination, place } => {
                     let dst = reg(*destination);
-                    let (compiled, place_layout) = compile_place(place, plan, layouts, item.span)?;
+                    let (compiled, place_layout) =
+                        compile_place(place, plan, layouts, module, item.span)?;
                     if let Some(place_layout) = place_layout {
                         ensure_layouts_compatible(place_layout, dst.layout_id, layouts, item.span)?;
                     }
@@ -629,7 +630,8 @@ impl CompiledFunction {
                 }
                 Instruction::StorePlace { place, source } => {
                     let src = reg(*source);
-                    let (compiled, place_layout) = compile_place(place, plan, layouts, item.span)?;
+                    let (compiled, place_layout) =
+                        compile_place(place, plan, layouts, module, item.span)?;
                     if let Some(place_layout) = place_layout {
                         ensure_layouts_compatible(src.layout_id, place_layout, layouts, item.span)?;
                     }
@@ -661,7 +663,8 @@ impl CompiledFunction {
                     mutable,
                 } => {
                     let dst = reg(*destination);
-                    let (compiled, place_layout) = compile_place(place, plan, layouts, item.span)?;
+                    let (compiled, place_layout) =
+                        compile_place(place, plan, layouts, module, item.span)?;
                     if let Some(place_layout) = place_layout {
                         ensure_ref_layout(dst.layout_id, place_layout, layouts, item.span)?;
                     }

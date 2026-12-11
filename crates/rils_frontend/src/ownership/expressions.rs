@@ -437,7 +437,9 @@ impl Checker<'_> {
                             crate::standard_library::builtin_member_for_type(&target, name)
                         })
                         .is_some_and(|member| member.borrows_from_receiver_only),
-                    Expr::Path { segments, .. } if segments.len() >= 2 => {
+                    Expr::Path { segments, .. } | Expr::GenericPath { segments, .. }
+                        if segments.len() >= 2 =>
+                    {
                         let member_name = segments.last().map(String::as_str).unwrap_or("");
                         let owner = segments[..segments.len() - 1].join("::");
                         arguments

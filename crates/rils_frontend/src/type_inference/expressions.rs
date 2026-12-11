@@ -419,15 +419,35 @@ impl Inferencer<'_> {
             }
             Expr::Index { object, index, .. } => {
                 let object = self.expression(object, returns);
-                let index_type = self.expression(index, returns);
-                self.unify(&index_type, &Type::USIZE);
                 let resolved_object = self.resolve_type(&object);
                 let object = self.declaration_types.peel_deref_chain(&resolved_object);
+                let owner_name = crate::standard_library::builtin_owner_name(&object);
+                if matches!(owner_name, Some("HashMap" | "BTreeMap"))
+                    && let Type::Named { arguments, .. } = &object
+                    && arguments.len() == 2
+                {
+                    let key_ty = self.resolve_type(&arguments[0]);
+                    let value_ty = self.resolve_type(&arguments[1]);
+                    let expected_key = if key_ty == Type::String {
+                        Type::str_ref()
+                    } else {
+                        Type::Reference {
+                            mutable: false,
+                            inner: Box::new(key_ty),
+                        }
+                    };
+                    let index_type = self.expression(index, returns);
+                    self.unify(&index_type, &expected_key);
+                    self.apply_expected_type(index, &expected_key);
+                    return value_ty;
+                }
+                let index_type = self.expression(index, returns);
+                self.unify(&index_type, &Type::USIZE);
                 match object {
                     Type::Array { element, .. }
                     | Type::ArrayParameter { element, .. }
                     | Type::Slice(element) => *element,
-                    Type::Named { name, arguments } if name == "Vec" => {
+                    Type::Named { arguments, .. } if owner_name == Some("Vec") => {
                         arguments.into_iter().next().unwrap_or(Type::Unknown)
                     }
                     ty => {

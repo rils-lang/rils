@@ -67,6 +67,15 @@ impl<T: Eq + Hash> SetSearch<T> for HashSet<T> {
         self.contains(value)
     }
 }
+impl<T: Eq + Hash> SetGet<T> for HashSet<T> {
+    type GetOutput<'a>
+        = RilsOption<&'a T>
+    where
+        Self: 'a;
+    fn get(&self, value: &T, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(HashSet::get(self, value))
+    }
+}
 impl<T: Eq + Hash> SetRelations for HashSet<T> {
     type RelationOutput = bool;
     fn is_subset(&self, other: &Self, _: KeyPolicy) -> bool {
@@ -150,6 +159,15 @@ impl<T: Ord> SetSearch<T> for BTreeSet<T> {
     type SearchOutput = bool;
     fn contains(&self, value: &T, _: KeyPolicy) -> bool {
         self.contains(value)
+    }
+}
+impl<T: Ord> SetGet<T> for BTreeSet<T> {
+    type GetOutput<'a>
+        = RilsOption<&'a T>
+    where
+        Self: 'a;
+    fn get(&self, value: &T, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(BTreeSet::get(self, value))
     }
 }
 impl<T: Ord> SetRelations for BTreeSet<T> {
@@ -256,6 +274,31 @@ impl<K: Eq + Hash, V> MapSearch<K> for HashMap<K, V> {
         self.contains_key(key)
     }
 }
+impl<K: Eq + Hash, V> MapGet<K> for HashMap<K, V> {
+    type GetOutput<'a>
+        = RilsOption<&'a V>
+    where
+        Self: 'a;
+    type GetKeyValueOutput<'a>
+        = RilsOption<(&'a K, &'a V)>
+    where
+        Self: 'a;
+    fn get(&self, key: &K, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(HashMap::get(self, key))
+    }
+    fn get_key_value(&self, key: &K, _: KeyPolicy) -> Self::GetKeyValueOutput<'_> {
+        option(HashMap::get_key_value(self, key))
+    }
+}
+impl<K: Eq + Hash, V> MapGetMut<K> for HashMap<K, V> {
+    type GetMutOutput<'a>
+        = RilsOption<&'a mut V>
+    where
+        Self: 'a;
+    fn get_mut(&mut self, key: &K, _: KeyPolicy) -> Self::GetMutOutput<'_> {
+        option(HashMap::get_mut(self, key))
+    }
+}
 impl<K: Eq + Hash, V: Clone> MapClone<K> for HashMap<K, V> {
     type CloneOutput = RilsOption<V>;
     fn get_cloned(&self, key: &K, _: KeyPolicy) -> Self::CloneOutput {
@@ -334,6 +377,31 @@ impl<K: Ord, V> MapSearch<K> for BTreeMap<K, V> {
     type SearchOutput = bool;
     fn contains_key(&self, key: &K, _: KeyPolicy) -> bool {
         self.contains_key(key)
+    }
+}
+impl<K: Ord, V> MapGet<K> for BTreeMap<K, V> {
+    type GetOutput<'a>
+        = RilsOption<&'a V>
+    where
+        Self: 'a;
+    type GetKeyValueOutput<'a>
+        = RilsOption<(&'a K, &'a V)>
+    where
+        Self: 'a;
+    fn get(&self, key: &K, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(BTreeMap::get(self, key))
+    }
+    fn get_key_value(&self, key: &K, _: KeyPolicy) -> Self::GetKeyValueOutput<'_> {
+        option(BTreeMap::get_key_value(self, key))
+    }
+}
+impl<K: Ord, V> MapGetMut<K> for BTreeMap<K, V> {
+    type GetMutOutput<'a>
+        = RilsOption<&'a mut V>
+    where
+        Self: 'a;
+    fn get_mut(&mut self, key: &K, _: KeyPolicy) -> Self::GetMutOutput<'_> {
+        option(BTreeMap::get_mut(self, key))
     }
 }
 impl<K: Ord, V: Clone> MapClone<K> for BTreeMap<K, V> {

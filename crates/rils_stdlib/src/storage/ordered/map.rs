@@ -218,6 +218,49 @@ pub fn map_get_cloned<C: NativeCallContext>(
     option(context, &owner, schema, 1, result)
 }
 
+pub fn map_get<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let (owner, values) = parts(arguments)?;
+    let key = values
+        .into_iter()
+        .next()
+        .ok_or_else(|| String::from("missing key"))?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_ref(context, &owner, schema, 1, false, slot)
+}
+
+pub fn map_get_mut<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let (owner, values) = parts(arguments)?;
+    let key = values
+        .into_iter()
+        .next()
+        .ok_or_else(|| String::from("missing key"))?;
+    let _ = context.mutable_reference(&owner)?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_ref(context, &owner, schema, 1, true, slot)
+}
+
+pub fn map_get_key_value<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let (owner, values) = parts(arguments)?;
+    let key = values
+        .into_iter()
+        .next()
+        .ok_or_else(|| String::from("missing key"))?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_key_value_ref(context, &owner, schema, slot)
+}
+
 macro_rules! boundary_handler {
     ($name:ident, $method:ident) => {
         pub fn $name<C: NativeCallContext>(

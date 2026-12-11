@@ -377,10 +377,22 @@ impl ReferenceValue {
         steps: &[DynamicPathStep],
         mutable: bool,
     ) -> Result<Option<Self>, String> {
+        self.project_native_steps_with_codec(steps, mutable, None)
+    }
+
+    pub fn project_native_steps_with_codec(
+        self: &Rc<Self>,
+        steps: &[DynamicPathStep],
+        mutable: bool,
+        codec: Option<Rc<NativeRecordCodec>>,
+    ) -> Result<Option<Self>, String> {
         let reference = self.projection_referent()?;
-        let Some(path) = reference.native_path()? else {
+        let Some(mut path) = reference.native_path()? else {
             return Ok(None);
         };
+        if let Some(codec) = codec {
+            path.codec = codec;
+        }
         let path = path.project_steps(steps)?;
         Ok(Some(Self {
             mutable: reference.mutable && mutable,

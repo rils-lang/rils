@@ -4,10 +4,14 @@ use rils_native::LayoutId;
 
 use crate::source::Span;
 
-use super::{CompiledPlace, CompiledPlaceStep, SlotRef, VmOp};
+use super::{CompiledPlace, CompiledPlaceStep, MapIndexKind, SlotRef, VmOp};
 use crate::image::{
-    BytecodeError, BytecodePlace, BytecodeProjection, FramePlan, LayoutTable, LocalStorageKind,
-    VmLayoutKind, containers::VmCollectionKind,
+    BytecodeError, BytecodeModule, BytecodePlace, BytecodeProjection, FramePlan, LayoutTable,
+    LocalStorageKind, VmLayoutKind,
+    containers::{
+        VmCollectionKind,
+        key_ops::{EqDispatch, HashDispatch, OrdDispatch},
+    },
 };
 
 /// Folds inline unborrowed static field projections of Copy or single-header-bit structs/tuples.
@@ -360,6 +364,7 @@ pub(super) fn compile_place(
     place: &BytecodePlace,
     plan: &FramePlan,
     layouts: &LayoutTable,
+    module: &BytecodeModule,
     span: Span,
 ) -> Result<(CompiledPlace, Option<LayoutId>), BytecodeError> {
     let mut cur_layout = Some(plan.local_slots[place.local].layout_id);
@@ -555,6 +560,78 @@ pub(super) fn compile_place(
                         let item_layout = item_type.as_ref().and_then(|ty| layouts.layout_id(ty));
                         steps.push(CompiledPlaceStep::DynamicIndex { index_off });
                         cur_layout = item_layout;
+                    }
+                    VmLayoutKind::VmCollection {
+                        kind: kind @ (VmCollectionKind::HashMap | VmCollectionKind::BTreeMap),
+                        entry_layout: Some(entry_layout),
+                        key_layout: Some(key_layout),
+                        val_layout: Some(val_layout),
+                        ..
+                    } => {
+                        let VmLayoutKind::Tuple { fields, .. } = &layouts.get(*entry_layout).kind
+                        else {
+                            return Err(BytecodeError::new(
+                                format!("invalid map entry layout for `{}`", layout.ty),
+                                span,
+                            ));
+                        };
+                        if fields.len() != 2 {
+                            return Err(BytecodeError::new(
+                                format!("invalid map entry tuple for `{}`", layout.ty),
+                                span,
+                            ));
+                        }
+                        let index_slot = plan.register_slots[*reg_index];
+                        let str_ref_key = match layouts.get(index_slot.layout_id).kind {
+                            VmLayoutKind::StrRef
+                                if matches!(
+                                    layouts.get(*key_layout).kind,
+                                    VmLayoutKind::String
+                                ) =>
+                            {
+                                true
+                            }
+                            VmLayoutKind::VmRef { inner, .. } if inner == *key_layout => false,
+                            _ => {
+                                return Err(BytecodeError::new(
+                                    format!(
+                                        "invalid index key layout `{}` for `{}`",
+                                        layouts.get(index_slot.layout_id).ty,
+                                        layout.ty
+                                    ),
+                                    span,
+                                ));
+                            }
+                        };
+                        let map_kind = match kind {
+                            VmCollectionKind::HashMap => Box::new(MapIndexKind::HashMap {
+                                hash: HashDispatch::resolve(*key_layout, layouts, module),
+                                eq: EqDispatch::resolve(*key_layout, layouts, module),
+                            }),
+                            VmCollectionKind::BTreeMap => Box::new(MapIndexKind::BTreeMap {
+                                ord: OrdDispatch::resolve(*key_layout, layouts, module),
+                            }),
+                            _ => unreachable!(),
+                        };
+                        steps.push(CompiledPlaceStep::MapIndex {
+                            index_off,
+                            index_layout: index_slot.layout_id,
+                            key_offset: fields[0].offset,
+                            val_offset: fields[1].offset,
+                            val_layout: *val_layout,
+                            str_ref_key,
+                            kind: map_kind,
+                        });
+                        cur_layout = Some(*val_layout);
+                    }
+                    VmLayoutKind::VmCollection {
+                        kind: VmCollectionKind::HashSet | VmCollectionKind::BTreeSet,
+                        ..
+                    } => {
+                        return Err(BytecodeError::new(
+                            format!("cannot index into `{}`", layout.ty),
+                            span,
+                        ));
                     }
                     VmLayoutKind::VmCollection {
                         entry_layout,

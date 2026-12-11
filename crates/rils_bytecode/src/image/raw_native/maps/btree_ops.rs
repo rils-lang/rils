@@ -287,7 +287,7 @@ unsafe fn ordered_lookup_builtin(
 impl VirtualMachine<'_> {
     /// Zero-allocation `&str` binary search inside a `String`-keyed `BTreeMap`/`BTreeSet`.
     #[inline(always)]
-    unsafe fn ordered_lookup_str_cell(
+    pub(in crate::image) unsafe fn ordered_lookup_str_cell(
         cell: &RawCollectionCell,
         query: &str,
         key_offset: u32,
@@ -302,7 +302,7 @@ impl VirtualMachine<'_> {
 
     /// Binary searches `RawOrderedTable` for `key_ptr`, returning `(chunk_idx, elem_idx, found)`.
     #[inline]
-    unsafe fn ordered_lookup(
+    pub(in crate::image) unsafe fn ordered_lookup(
         &mut self,
         cell: &Rc<RawCollectionCell>,
         key_ptr: *const u8,

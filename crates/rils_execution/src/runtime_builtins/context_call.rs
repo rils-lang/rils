@@ -198,6 +198,23 @@ pub fn test_partial_equal<E>(
     rils_stdlib::stdlib::comparison::context::test_partial_equal(&mut context, left, right, negate)
 }
 
+/// Resolve the storage slot of `key` in a `HashMap` or `BTreeMap` through declared trait callbacks.
+pub fn lookup_map_slot<E>(
+    is_hash_map: bool,
+    owner: &Value,
+    key: &Value,
+    declarations: &super::NativeOwnedContext,
+    callback: &mut TraitCallback<'_, E>,
+) -> Result<Option<usize>, NativeCallError<E>> {
+    let mut context =
+        Context::with_declarations(&[owner.clone(), key.clone()], callback, declarations)?;
+    if is_hash_map {
+        rils_stdlib::storage::lookup::hash_map_lookup_slot(&mut context, owner, key)
+    } else {
+        rils_stdlib::storage::lookup::btree_map_lookup_slot(&mut context, owner, key)
+    }
+}
+
 pub fn call<E>(
     symbol: &str,
     arguments: &[Value],

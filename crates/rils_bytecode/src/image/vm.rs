@@ -21,6 +21,7 @@ mod ops_cold;
 mod ops_memory;
 mod ops_numeric;
 mod ops_places;
+mod ops_places_map;
 mod ops_reentrant;
 pub(super) mod setup;
 

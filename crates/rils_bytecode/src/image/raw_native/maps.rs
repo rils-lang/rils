@@ -18,6 +18,7 @@ use crate::image::{
 mod btree_ops;
 mod extra_ops;
 mod hash_ops;
+mod lookup;
 mod retain;
 mod traits;
 
@@ -53,6 +54,27 @@ pub(in crate::image) enum MapSetPlan {
         check_key_refs: bool,
         check_val_refs: bool,
         key_is_string: bool,
+        hash: HashDispatch,
+        eq: EqDispatch,
+        fallback_import: u32,
+    },
+    HashMapGet {
+        key_offset: u32,
+        val_offset: u32,
+        opt_item_offset: u32,
+        mutable: bool,
+        str_ref_key: bool,
+        hash: HashDispatch,
+        eq: EqDispatch,
+        fallback_import: u32,
+    },
+    HashMapGetKeyValue {
+        key_offset: u32,
+        val_offset: u32,
+        opt_item_offset: u32,
+        dst_ref0_offset: u32,
+        dst_ref1_offset: u32,
+        str_ref_key: bool,
         hash: HashDispatch,
         eq: EqDispatch,
         fallback_import: u32,
@@ -109,6 +131,13 @@ pub(in crate::image) enum MapSetPlan {
         eq: EqDispatch,
         fallback_import: u32,
     },
+    HashSetGet {
+        opt_item_offset: u32,
+        str_ref_key: bool,
+        hash: HashDispatch,
+        eq: EqDispatch,
+        fallback_import: u32,
+    },
     HashSetContains {
         str_ref_key: bool,
         hash: HashDispatch,
@@ -139,6 +168,25 @@ pub(in crate::image) enum MapSetPlan {
         check_key_refs: bool,
         check_val_refs: bool,
         key_is_string: bool,
+        ord: OrdDispatch,
+        fallback_import: u32,
+    },
+    BTreeMapGet {
+        key_offset: u32,
+        val_offset: u32,
+        opt_item_offset: u32,
+        mutable: bool,
+        str_ref_key: bool,
+        ord: OrdDispatch,
+        fallback_import: u32,
+    },
+    BTreeMapGetKeyValue {
+        key_offset: u32,
+        val_offset: u32,
+        opt_item_offset: u32,
+        dst_ref0_offset: u32,
+        dst_ref1_offset: u32,
+        str_ref_key: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -194,6 +242,12 @@ pub(in crate::image) enum MapSetPlan {
     BTreeSetInsert {
         check_refs: bool,
         key_is_string: bool,
+        ord: OrdDispatch,
+        fallback_import: u32,
+    },
+    BTreeSetGet {
+        opt_item_offset: u32,
+        str_ref_key: bool,
         ord: OrdDispatch,
         fallback_import: u32,
     },
@@ -253,9 +307,12 @@ impl MapSetPlan {
             | Self::BTreeSetIntoIter
             | Self::OrderedPopBoundary { .. } => true,
             Self::HashMapInsert { hash, eq, .. }
+            | Self::HashMapGet { hash, eq, .. }
+            | Self::HashMapGetKeyValue { hash, eq, .. }
             | Self::HashMapContainsKey { hash, eq, .. }
             | Self::HashMapRemove { hash, eq, .. }
             | Self::HashSetInsert { hash, eq, .. }
+            | Self::HashSetGet { hash, eq, .. }
             | Self::HashSetContains { hash, eq, .. }
             | Self::HashSetRemove { hash, eq, .. } => hash.is_builtin() && eq.is_builtin(),
             Self::HashMapGetCloned {
@@ -265,9 +322,12 @@ impl MapSetPlan {
                 ..
             } => hash.is_builtin() && eq.is_builtin() && clone_val.is_builtin(),
             Self::BTreeMapInsert { ord, .. }
+            | Self::BTreeMapGet { ord, .. }
+            | Self::BTreeMapGetKeyValue { ord, .. }
             | Self::BTreeMapContainsKey { ord, .. }
             | Self::BTreeMapRemove { ord, .. }
             | Self::BTreeSetInsert { ord, .. }
+            | Self::BTreeSetGet { ord, .. }
             | Self::BTreeSetContains { ord, .. }
             | Self::BTreeSetRemove { ord, .. } => ord.is_builtin(),
             Self::BTreeMapGetCloned { ord, clone_val, .. } => {
@@ -287,14 +347,20 @@ impl MapSetPlan {
             && !matches!(
                 self,
                 Self::New { .. }
+                    | Self::HashMapGet { .. }
+                    | Self::HashMapGetKeyValue { .. }
                     | Self::HashMapIter { .. }
                     | Self::HashMapFieldIter { .. }
                     | Self::HashMapIntoIter
+                    | Self::HashSetGet { .. }
                     | Self::HashSetIter { .. }
                     | Self::HashSetIntoIter
+                    | Self::BTreeMapGet { .. }
+                    | Self::BTreeMapGetKeyValue { .. }
                     | Self::BTreeMapIter { .. }
                     | Self::BTreeMapFieldIter { .. }
                     | Self::BTreeMapIntoIter
+                    | Self::BTreeSetGet { .. }
                     | Self::BTreeSetIter { .. }
                     | Self::BTreeSetIntoIter
             )
@@ -590,16 +656,56 @@ pub(in crate::image) fn link_map_set(
 
     match expected_kind {
         VmCollectionKind::HashMap => {
-            hash_ops::link_hash_map(member_name, dst, args, layouts, module, fallback_import)
+            lookup::link_hash_map_lookup(member_name, dst, args, layouts, module, fallback_import)
+                .or_else(|| {
+                    hash_ops::link_hash_map(
+                        member_name,
+                        dst,
+                        args,
+                        layouts,
+                        module,
+                        fallback_import,
+                    )
+                })
         }
         VmCollectionKind::HashSet => {
-            hash_ops::link_hash_set(member_name, dst, args, layouts, module, fallback_import)
+            lookup::link_hash_set_lookup(member_name, dst, args, layouts, module, fallback_import)
+                .or_else(|| {
+                    hash_ops::link_hash_set(
+                        member_name,
+                        dst,
+                        args,
+                        layouts,
+                        module,
+                        fallback_import,
+                    )
+                })
         }
         VmCollectionKind::BTreeMap => {
-            btree_ops::link_btree_map(member_name, dst, args, layouts, module, fallback_import)
+            lookup::link_btree_map_lookup(member_name, dst, args, layouts, module, fallback_import)
+                .or_else(|| {
+                    btree_ops::link_btree_map(
+                        member_name,
+                        dst,
+                        args,
+                        layouts,
+                        module,
+                        fallback_import,
+                    )
+                })
         }
         VmCollectionKind::BTreeSet => {
-            btree_ops::link_btree_set(member_name, dst, args, layouts, module, fallback_import)
+            lookup::link_btree_set_lookup(member_name, dst, args, layouts, module, fallback_import)
+                .or_else(|| {
+                    btree_ops::link_btree_set(
+                        member_name,
+                        dst,
+                        args,
+                        layouts,
+                        module,
+                        fallback_import,
+                    )
+                })
         }
         _ => None,
     }
@@ -743,6 +849,14 @@ impl VirtualMachine<'_> {
                 args,
                 span,
             ),
+            MapSetPlan::HashMapGet { .. }
+            | MapSetPlan::HashMapGetKeyValue { .. }
+            | MapSetPlan::HashSetGet { .. }
+            | MapSetPlan::BTreeMapGet { .. }
+            | MapSetPlan::BTreeMapGetKeyValue { .. }
+            | MapSetPlan::BTreeSetGet { .. } => {
+                self.exec_map_set_lookup_raw(base, dst, plan, args, span)
+            }
             MapSetPlan::HashMapInsert { .. }
             | MapSetPlan::HashMapGetCloned { .. }
             | MapSetPlan::HashMapContainsKey { .. }

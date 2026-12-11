@@ -171,6 +171,43 @@ mod native {
                 .contains_key(key, rils_stdlib::storage::KeyPolicy::Hash)
         }
     }
+    #[rils_where(K: Eq + Hash)]
+    impl<K, V, S: rils_stdlib::storage::MapGet<K>> HashMap<K, V, S> {
+        /// Returns a lexical shared reference to the value corresponding to the key.
+        #[export_rils]
+        #[rils_key_ref]
+        #[rils_receiver_only_borrow]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_get)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
+        #[rils_return(Option<&V>)]
+        pub fn get(&self, key: &K) -> S::GetOutput<'_> {
+            self.0.get(key, rils_stdlib::storage::KeyPolicy::Hash)
+        }
+        /// Returns lexical shared references to the stored key-value pair.
+        #[export_rils]
+        #[rils_key_ref]
+        #[rils_receiver_only_borrow]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_get_key_value)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
+        #[rils_return(Option<(&K, &V)>)]
+        pub fn get_key_value(&self, key: &K) -> S::GetKeyValueOutput<'_> {
+            self.0
+                .get_key_value(key, rils_stdlib::storage::KeyPolicy::Hash)
+        }
+    }
+    #[rils_where(K: Eq + Hash)]
+    impl<K, V, S: rils_stdlib::storage::MapGetMut<K>> HashMap<K, V, S> {
+        /// Returns a lexical mutable reference to the value corresponding to the key.
+        #[export_rils]
+        #[rils_key_ref]
+        #[rils_receiver_only_borrow]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::map_get_mut)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
+        #[rils_return(Option<&mut V>)]
+        pub fn get_mut(&mut self, key: &K) -> S::GetMutOutput<'_> {
+            self.0.get_mut(key, rils_stdlib::storage::KeyPolicy::Hash)
+        }
+    }
     #[rils_where(K: Eq + Hash, V: Clone)]
     impl<K, V, S: rils_stdlib::storage::MapClone<K>> HashMap<K, V, S> {
         /// Explicitly clones the value for a key.

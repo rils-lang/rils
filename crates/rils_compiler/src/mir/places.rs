@@ -8,9 +8,12 @@ impl Builder<'_> {
         &mut self,
         local: LocalId,
         path: &[HirProjection],
+        span: Span,
     ) -> Result<(MirPlace, Type), CompileError> {
         let mut current_ty = self.local_types[local].clone();
         let mut projections = Vec::with_capacity(path.len());
+        let cleanup_depth = self.scope_cleanups.len();
+        self.scope_cleanups.push(Vec::new());
         for projection in path {
             if matches!(projection, HirProjection::Deref) {
                 if let Type::Reference { inner, .. } = current_ty {
@@ -52,20 +55,45 @@ impl Builder<'_> {
                     };
                 }
                 HirProjection::Index(index) => {
-                    let index_reg = self.expression(index)?;
+                    let owner_name =
+                        rils_frontend::standard_library::builtin_owner_name(&current_ty);
+                    let mut index_reg = self.expression(index)?;
+                    if !self.is_open() {
+                        self.scope_cleanups.truncate(cleanup_depth);
+                        return Ok((MirPlace { local, projections }, Type::Unit));
+                    }
+                    if matches!(owner_name, Some("HashMap" | "BTreeMap"))
+                        && let Type::Named { arguments, .. } = &current_ty
+                        && arguments.len() == 2
+                    {
+                        let expected_key = if arguments[0] == Type::String {
+                            Type::str_ref()
+                        } else {
+                            Type::Reference {
+                                mutable: false,
+                                inner: Box::new(arguments[0].clone()),
+                            }
+                        };
+                        index_reg = self.coerce_register(index_reg, &expected_key, span);
+                    }
+                    self.scope_cleanups
+                        .last_mut()
+                        .expect("place cleanup scope")
+                        .push(ScopeCleanup::Register(index_reg));
                     projections.push(MirProjection::Index(index_reg));
                     current_ty = match &current_ty {
                         Type::Array { element, .. } | Type::Slice(element) => (**element).clone(),
-                        Type::Named { name, arguments }
-                            if matches!(
-                                rils_frontend::standard_library::builtin_owner_name(&Type::Named {
-                                    name: name.clone(),
-                                    arguments: arguments.clone(),
-                                }),
-                                Some("Vec" | "VecDeque")
-                            ) && !arguments.is_empty() =>
+                        Type::Named { arguments, .. }
+                            if matches!(owner_name, Some("Vec" | "VecDeque"))
+                                && !arguments.is_empty() =>
                         {
                             arguments[0].clone()
+                        }
+                        Type::Named { arguments, .. }
+                            if matches!(owner_name, Some("HashMap" | "BTreeMap"))
+                                && arguments.len() == 2 =>
+                        {
+                            arguments[1].clone()
                         }
                         Type::Named { name, .. } if name == "string" => Type::Char,
                         _ => Type::Unit,
@@ -73,7 +101,16 @@ impl Builder<'_> {
                 }
             }
         }
+        self.scope_cleanups.truncate(cleanup_depth);
         Ok((MirPlace { local, projections }, current_ty))
+    }
+
+    pub(super) fn drop_place_indices(&mut self, place: &MirPlace, span: Span) {
+        for projection in place.projections.iter().rev() {
+            if let MirProjection::Index(register) = projection {
+                self.clean_scope_value(ScopeCleanup::Register(*register), span);
+            }
+        }
     }
 
     pub(super) fn project_temporary(
@@ -97,7 +134,11 @@ impl Builder<'_> {
         );
         // An index expression may break or continue out of the enclosing loop.
         self.scope_cleanups.push(vec![ScopeCleanup::Local(local)]);
-        let (place, field_ty) = self.place(local, projections)?;
+        let (place, field_ty) = self.place(local, projections, span)?;
+        if !self.is_open() {
+            self.scope_cleanups.pop();
+            return Ok(());
+        }
         let result_ty = match borrow {
             Some(mutable) => Type::Reference {
                 mutable,
@@ -106,6 +147,14 @@ impl Builder<'_> {
             None => field_ty,
         };
         let destination = self.result_register(target, result_ty);
+        let index_regs: Vec<Register> = place
+            .projections
+            .iter()
+            .filter_map(|p| match p {
+                MirProjection::Index(reg) => Some(*reg),
+                _ => None,
+            })
+            .collect();
         let instruction = match borrow {
             Some(mutable) => MirInstruction::BorrowPlace {
                 destination,
@@ -115,6 +164,9 @@ impl Builder<'_> {
             None => MirInstruction::TakePlace { destination, place },
         };
         self.emit(instruction, span);
+        for reg in index_regs.into_iter().rev() {
+            self.clean_scope_value(ScopeCleanup::Register(reg), span);
+        }
         self.clean_scope_value(ScopeCleanup::Local(local), span);
         self.scope_cleanups.pop();
         Ok(())

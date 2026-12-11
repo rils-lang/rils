@@ -410,12 +410,17 @@ impl<'a> Builder<'a> {
                         place,
                         span: place_span,
                     } => {
-                        let (mir_place, place_ty) = self.place(place.local, &place.projections)?;
+                        let (mir_place, place_ty) =
+                            self.place(place.local, &place.projections, *place_span)?;
+                        if !self.is_open() {
+                            return Ok(());
+                        }
                         if matches!(place_ty, Type::Reference { mutable: true, .. }) {
                             let ptr = self.register_typed(Type::Reference {
                                 mutable: false,
                                 inner: Box::new(place_ty),
                             });
+                            let cleanup_place = mir_place.clone();
                             self.emit(
                                 MirInstruction::BorrowPlace {
                                     destination: ptr,
@@ -424,8 +429,10 @@ impl<'a> Builder<'a> {
                                 },
                                 *place_span,
                             );
+                            self.drop_place_indices(&cleanup_place, *place_span);
                             (ptr, true)
                         } else {
+                            self.drop_place_indices(&mir_place, *place_span);
                             (self.dereference_operand(reference)?, false)
                         }
                     }
@@ -458,10 +465,15 @@ impl<'a> Builder<'a> {
                 });
             }
             HirExpression::Place { place, span } => {
-                let (place, ty) = self.place(place.local, &place.projections)?;
+                let (place, ty) = self.place(place.local, &place.projections, *span)?;
+                if !self.is_open() {
+                    return Ok(());
+                }
+                let cleanup_place = place.clone();
                 self.emit_into(target, ty, *span, |builder, destination| {
                     builder.emit(MirInstruction::TakePlace { destination, place }, *span);
                 });
+                self.drop_place_indices(&cleanup_place, *span);
             }
             HirExpression::ProjectTemporary {
                 owner,
@@ -487,12 +499,14 @@ impl<'a> Builder<'a> {
                 if !self.is_open() {
                     return Ok(());
                 }
-                let (place, place_ty) = self.place(place.local, &place.projections)?;
+                let (place, place_ty) = self.place(place.local, &place.projections, *span)?;
                 if !self.is_open() {
                     return Ok(());
                 }
                 let source = self.coerce_register(source, &place_ty, *span);
+                let cleanup_place = place.clone();
                 self.emit(MirInstruction::StorePlace { place, source }, *span);
+                self.drop_place_indices(&cleanup_place, *span);
                 self.write_constant(target, &HirLiteral::Unit, *span);
             }
             HirExpression::AssignDereference {
@@ -550,12 +564,16 @@ impl<'a> Builder<'a> {
                 mutable,
                 span,
             } => {
-                let (place, field_ty) = self.place(place.local, &place.projections)?;
+                let (place, field_ty) = self.place(place.local, &place.projections, *span)?;
+                if !self.is_open() {
+                    return Ok(());
+                }
                 let ty = Type::Reference {
                     mutable: *mutable,
                     inner: Box::new(field_ty),
                 };
                 let mutable = *mutable;
+                let cleanup_place = place.clone();
                 self.emit_into(target, ty, *span, |builder, destination| {
                     builder.emit(
                         MirInstruction::BorrowPlace {
@@ -566,6 +584,7 @@ impl<'a> Builder<'a> {
                         *span,
                     );
                 });
+                self.drop_place_indices(&cleanup_place, *span);
             }
             HirExpression::Unary {
                 operator,

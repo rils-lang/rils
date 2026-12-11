@@ -116,10 +116,7 @@ impl NativeInstancePlace {
         Self::with_codec(object, codec)
     }
 
-    pub(super) fn with_codec(
-        object: DynamicObject,
-        codec: Rc<NativeRecordCodec>,
-    ) -> Result<Self, String> {
+    pub fn with_codec(object: DynamicObject, codec: Rc<NativeRecordCodec>) -> Result<Self, String> {
         if object.is_inline() {
             return Err("native owner place requires shared storage".into());
         }
