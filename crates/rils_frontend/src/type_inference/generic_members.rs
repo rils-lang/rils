@@ -47,6 +47,36 @@ impl Inferencer<'_> {
         }
         if !matches!(required, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
         {
+            if !bound
+                && let Type::Named { name, .. } = required
+                && let Some(trait_name) = crate::standard_library::builtin_trait_name(name)
+                && let Some(decl) = rils_builtins::builtin_member(trait_name, member)
+                    .filter(|m| !m.required && m.native_bridge)
+                && let Some(Type::Function {
+                    parameters: Some(mut parameters),
+                    return_type,
+                }) = self
+                    .declaration_types
+                    .trait_member_type(required, &target, member)
+            {
+                if let Some(receiver) = decl.receiver {
+                    parameters.insert(
+                        0,
+                        match receiver {
+                            rils_builtins::ReceiverMode::Owned => target.clone(),
+                            rils_builtins::ReceiverMode::Shared
+                            | rils_builtins::ReceiverMode::Mutable => Type::Reference {
+                                mutable: receiver == rils_builtins::ReceiverMode::Mutable,
+                                inner: Box::new(target.clone()),
+                            },
+                        },
+                    );
+                }
+                return Some(
+                    self.declaration_types
+                        .resolve_canonical(&Type::function(parameters, *return_type)),
+                );
+            }
             return None;
         }
         let mut signature = self

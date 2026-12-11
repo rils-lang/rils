@@ -1,4 +1,6 @@
 //! Compare trait contracts after resolving types in their declaring modules.
+use std::sync::OnceLock;
+
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
@@ -99,11 +101,120 @@ pub(super) fn check_contract(
         resolver,
         module,
         requirement,
+        required_builtin: false,
         substitutions: &substitutions,
         items: &items,
     };
     check_methods(&context, methods, impl_span, diagnostics);
     diagnostics.len() == diagnostics_start
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_builtin_methods(
+    resolver: &crate::semantic::DeclarationTypeResolver,
+    module: &[String],
+    trait_name: &str,
+    target: &Type,
+    trait_arguments: &[Type],
+    associated_types: &[AssociatedType],
+    methods: &[ImplMethod],
+    impl_span: crate::Span,
+    diagnostics: &mut Vec<AnalysisDiagnostic>,
+) {
+    let Some(requirement) = builtin_trait_requirement(trait_name) else {
+        return;
+    };
+    let target = resolver.resolve(target, module);
+    let required = Type::Named {
+        name: requirement.name.clone(),
+        arguments: trait_arguments
+            .iter()
+            .map(|ty| resolver.resolve(ty, module))
+            .collect(),
+    };
+    let Some(Type::Named {
+        arguments: trait_arguments,
+        ..
+    }) = resolver.trait_instance(&target, &required)
+    else {
+        return;
+    };
+    let mut substitutions = requirement
+        .generic_parameters
+        .iter()
+        .zip(&trait_arguments)
+        .map(|(parameter, argument)| (parameter.name.clone(), resolver.resolve(argument, module)))
+        .collect::<HashMap<_, _>>();
+    substitutions.insert("Self".to_owned(), target);
+    let mut items = associated_types.to_vec();
+    for item in &mut items {
+        item.value = item.value.as_ref().map(|ty| resolver.resolve(ty, module));
+    }
+    let builtin_resolver = crate::semantic::DeclarationTypeResolver::builtin_default();
+    for item in &requirement.associated_types {
+        if !items.iter().any(|actual| actual.name == item.name) {
+            let mut item = item.clone();
+            item.value = item.value.as_ref().map(|ty| {
+                resolver.resolve_canonical(
+                    &builtin_resolver.resolve(ty, &[]).substitute(&substitutions),
+                )
+            });
+            items.push(item);
+        }
+    }
+    let context = SignatureContext {
+        resolver,
+        module,
+        requirement,
+        required_builtin: true,
+        substitutions: &substitutions,
+        items: &items,
+    };
+    check_methods(&context, methods, impl_span, diagnostics);
+}
+
+fn builtin_trait_requirement(trait_name: &str) -> Option<&'static TraitRequirement> {
+    let canonical = crate::standard_library::builtin_trait_name(trait_name)?;
+    static REQUIREMENTS: OnceLock<HashMap<&'static str, TraitRequirement>> = OnceLock::new();
+    REQUIREMENTS
+        .get_or_init(|| {
+            rils_builtins::BUILTINS
+                .iter()
+                .filter(|declaration| {
+                    declaration.kind == rils_builtins::BuiltinKind::Trait
+                        && rils_builtins::callable_trait_kind(declaration.path).is_none()
+                })
+                .filter_map(|declaration| {
+                    let source = declaration.source?;
+                    let tokens = rils_syntax::lex(source).ok()?;
+                    let program = rils_syntax::parser::parse_builtin_declarations(tokens).ok()?;
+                    program
+                        .statements
+                        .into_iter()
+                        .find_map(|statement| match statement {
+                            Stmt::Trait {
+                                generic_parameters,
+                                bounds,
+                                associated_types,
+                                methods,
+                                ..
+                            } => Some((
+                                declaration.path,
+                                TraitRequirement {
+                                    name: declaration.path.to_owned(),
+                                    module: Vec::new(),
+                                    generic_parameters,
+                                    bounds,
+                                    associated_types,
+                                    methods,
+                                },
+                            )),
+                            _ => None,
+                        })
+                })
+                .collect()
+        })
+        .get(canonical)
 }
 
 fn check_associated_types(
@@ -266,12 +377,12 @@ fn method_signature_matches(
                 required
                     .bounds
                     .iter()
-                    .map(|ty| context.normalize(ty, &context.requirement.module, &substitutions))
+                    .map(|ty| context.normalize_required(ty, &substitutions))
                     .collect::<Vec<_>>()
                     == actual
                         .bounds
                         .iter()
-                        .map(|ty| context.normalize(ty, context.module, &actual_bindings))
+                        .map(|ty| context.normalize_actual(ty, &actual_bindings))
                         .collect::<Vec<_>>()
             })
         && required
@@ -280,28 +391,32 @@ fn method_signature_matches(
             .zip(&implementation.parameters)
             .all(|(required, actual)| {
                 (required.name == "self") == (actual.name == "self")
-                    && required.type_annotation.as_ref().map(|ty| {
-                        context.normalize(ty, &context.requirement.module, &substitutions)
-                    }) == actual
+                    && required
                         .type_annotation
                         .as_ref()
-                        .map(|ty| context.normalize(ty, context.module, &actual_bindings))
-                    && required.mutable == actual.mutable
+                        .map(|ty| context.normalize_required(ty, &substitutions))
+                        == actual
+                            .type_annotation
+                            .as_ref()
+                            .map(|ty| context.normalize_actual(ty, &actual_bindings))
             })
         && required
             .return_type
             .as_ref()
-            .map(|ty| context.normalize(ty, &context.requirement.module, &substitutions))
+            .map(|ty| context.normalize_required(ty, &substitutions))
+            .unwrap_or(Type::Unit)
             == implementation
                 .return_type
                 .as_ref()
-                .map(|ty| context.normalize(ty, context.module, &actual_bindings))
+                .map(|ty| context.normalize_actual(ty, &actual_bindings))
+                .unwrap_or(Type::Unit)
 }
 
 struct SignatureContext<'a> {
     resolver: &'a crate::semantic::DeclarationTypeResolver,
     module: &'a [String],
     requirement: &'a TraitRequirement,
+    required_builtin: bool,
     substitutions: &'a HashMap<String, Type>,
     items: &'a [AssociatedType],
 }
@@ -311,14 +426,29 @@ impl SignatureContext<'_> {
         HashMap::from([("Self".into(), self.substitutions["Self"].clone())])
     }
 
-    fn normalize(&self, ty: &Type, module: &[String], bindings: &HashMap<String, Type>) -> Type {
-        let ty = self.resolver.resolve(ty, module);
+    fn normalize_required(&self, ty: &Type, bindings: &HashMap<String, Type>) -> Type {
+        let ty = if self.required_builtin {
+            crate::semantic::DeclarationTypeResolver::builtin_default().resolve(ty, &[])
+        } else {
+            self.resolver.resolve(ty, &self.requirement.module)
+        };
         let ty = crate::trait_defaults::resolve_associated_type(
             ty,
             &self.substitutions["Self"],
             &self.requirement.name,
             self.items,
         );
-        self.resolver.resolve(&ty.substitute(bindings), &[])
+        self.resolver.resolve_canonical(&ty.substitute(bindings))
+    }
+
+    fn normalize_actual(&self, ty: &Type, bindings: &HashMap<String, Type>) -> Type {
+        let ty = self.resolver.resolve(ty, self.module);
+        let ty = crate::trait_defaults::resolve_associated_type(
+            ty,
+            &self.substitutions["Self"],
+            &self.requirement.name,
+            self.items,
+        );
+        self.resolver.resolve_canonical(&ty.substitute(bindings))
     }
 }

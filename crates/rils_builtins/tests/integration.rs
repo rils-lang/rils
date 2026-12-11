@@ -5,6 +5,7 @@ mod collection_defaults;
 mod collection_storage_contract;
 mod comparison_declarations;
 mod function_reexports;
+mod hasher_contract;
 mod layout_contracts;
 mod native_callback_requirements;
 mod native_definition;

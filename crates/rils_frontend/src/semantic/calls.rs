@@ -589,6 +589,21 @@ fn resolve_callee(
                                 receiver: None,
                             });
                         }
+                        if let Type::Named {
+                            name: trait_name, ..
+                        } = resolved_trait
+                            && let Some(builtin_trait) =
+                                crate::standard_library::builtin_trait_name(trait_name)
+                            && let Some(declaration) =
+                                rils_builtins::builtin_member(builtin_trait, member)
+                                    .filter(|m| !m.required && m.native_bridge)
+                            && let Some(symbol) = declaration.native_symbol
+                        {
+                            return Some(ResolvedCall::Native {
+                                symbol,
+                                receiver: declaration.receiver,
+                            });
+                        }
                     }
                 }
                 if !matches!(&owner, Type::Named { name, .. } if callables.declarations.is_declared_type(name))

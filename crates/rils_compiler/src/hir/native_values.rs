@@ -33,15 +33,40 @@ impl FunctionLowerer<'_> {
                 _ => Vec::new(),
             },
         });
-        if matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+        if !matches!(&target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+            && let Some(owner) = rils_frontend::standard_library::builtin_owner_name(&target)
+            && rils_builtins::builtin(owner)
+                .is_some_and(|decl| decl.kind != rils_builtins::BuiltinKind::Trait)
+            && let Some(found) = rils_builtins::builtin_member(owner, member)
         {
-            return None;
+            return Some(found);
         }
-        let owner = rils_frontend::standard_library::builtin_owner_name(&target)?;
-        if rils_builtins::builtin(owner)?.kind == rils_builtins::BuiltinKind::Trait {
-            return None;
+        if !self.declaration_types.has_inherent_method(&target, member)
+            && let Some(candidates) = self.declaration_types.member_candidates(&target, member)
+        {
+            let eligible = candidates
+                .into_iter()
+                .filter(|(_, result)| {
+                    *result == rils_frontend::semantic::TraitObligation::Satisfied
+                })
+                .map(|(trait_type, _)| trait_type)
+                .collect::<Vec<_>>();
+            if let [
+                trait_type @ Type::Named {
+                    name: trait_name, ..
+                },
+            ] = eligible.as_slice()
+                && self
+                    .source_trait_callable(&target, trait_type, member)
+                    .is_none()
+                && let Some(canonical_trait) =
+                    rils_frontend::standard_library::builtin_trait_name(trait_name)
+            {
+                return rils_builtins::builtin_member(canonical_trait, member)
+                    .filter(|method| !method.required && method.native_bridge);
+            }
         }
-        rils_builtins::builtin_member(owner, member)
+        None
     }
 
     pub(super) fn native_function_value(

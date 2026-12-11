@@ -39,6 +39,7 @@ mod generic_trait_projections;
 mod generic_type_defaults;
 mod hash_collection_callbacks;
 mod hash_contracts;
+mod hasher_methods;
 mod hasher_trait;
 mod host_native_storage;
 mod incremental_compilation;

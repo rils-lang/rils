@@ -156,6 +156,91 @@ pub(crate) mod hash_native {
 
         /// Adds a byte sequence to the current hashing state.
         fn write(&mut self, bytes: &[u8]);
+
+        /// Writes a single `u8` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_u8)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_u8(&mut self, i: u8);
+
+        /// Writes a single `u16` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_u16)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_u16(&mut self, i: u16);
+
+        /// Writes a single `u32` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_u32)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_u32(&mut self, i: u32);
+
+        /// Writes a single `u64` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_u64)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_u64(&mut self, i: u64);
+
+        /// Writes a single `u128` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_u128)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_u128(&mut self, i: u128);
+
+        /// Writes a single `usize` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_usize)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_usize(&mut self, i: usize);
+
+        /// Writes a single `i8` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_i8)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_i8(&mut self, i: i8);
+
+        /// Writes a single `i16` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_i16)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_i16(&mut self, i: i16);
+
+        /// Writes a single `i32` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_i32)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_i32(&mut self, i: i32);
+
+        /// Writes a single `i64` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_i64)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_i64(&mut self, i: i64);
+
+        /// Writes a single `i128` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_i128)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_i128(&mut self, i: i128);
+
+        /// Writes a single `isize` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_isize)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_isize(&mut self, i: isize);
+
+        /// Writes a length prefix into this hasher, as part of being given a
+        /// variable-length sequence of values.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_length_prefix)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_length_prefix(&mut self, len: usize);
+
+        /// Writes a single `str` into this hasher.
+        #[rils_native_default]
+        #[rils_context(rils_stdlib::stdlib::hash::context::write_str)]
+        #[rils_callback_receiver(core::hash::Hasher, write, 0)]
+        fn write_str(&mut self, s: &str);
     }
 
     /// Values that can be used as hash collection keys.
