@@ -135,7 +135,7 @@ impl Server {
         if let Some(analysis) = analysis
             && let Some((name, receiver_type)) = member_call_receiver(analysis, source, text, open)
         {
-            let receiver_type = peel_receiver_box_and_refs(receiver_type);
+            let receiver_type = peel_receiver_deref(receiver_type, None);
             if let Type::Named {
                 name: receiver_type,
                 arguments,
@@ -144,7 +144,7 @@ impl Server {
             {
                 let signatures = self
                     .host_for_source(source)
-                    .receiver_methods(receiver_type)
+                    .receiver_methods(&receiver_type)
                     .into_iter()
                     .filter(|function| {
                         function
@@ -289,14 +289,14 @@ fn semantic_signature_at_call(
         }
         rils_frontend::ResolvedCall::NumericIntrinsic { symbol, .. } => {
             let (_, receiver_type) = member_call_receiver(analysis, source, text, open)?;
-            let receiver_type = peel_receiver_box_and_refs(receiver_type);
+            let receiver_type = peel_receiver_deref(receiver_type, None);
             let intrinsic = rils_builtins::intrinsic(symbol)?;
             let member_type = match receiver_type {
                 Type::Integer(integer) => {
-                    rils_frontend::standard_library::integer_intrinsic_type(intrinsic, *integer)
+                    rils_frontend::standard_library::integer_intrinsic_type(intrinsic, integer)
                 }
                 Type::Float(float) => {
-                    rils_frontend::standard_library::float_intrinsic_type(intrinsic, *float)
+                    rils_frontend::standard_library::float_intrinsic_type(intrinsic, float)
                 }
                 _ => return None,
             };
@@ -305,8 +305,12 @@ fn semantic_signature_at_call(
         rils_frontend::ResolvedCall::Native { symbol, .. } => {
             let (_, receiver_type) = member_call_receiver(analysis, source, text, open)?;
             let (owner, member) = rils_builtins::native_member_owner(symbol)?;
+            let peeled = peel_receiver_deref(receiver_type, None);
             let member_type =
                 rils_frontend::standard_library::builtin_member_type(receiver_type, member.name)
+                    .or_else(|| {
+                        rils_frontend::standard_library::builtin_member_type(&peeled, member.name)
+                    })
                     .or_else(|| {
                         (owner.kind == rils_builtins::BuiltinKind::Trait)
                             .then(|| {
@@ -315,6 +319,13 @@ fn semantic_signature_at_call(
                                     receiver_type,
                                     member.name,
                                 )
+                                .or_else(|| {
+                                    rils_frontend::standard_library::builtin_trait_member_type(
+                                        owner.path,
+                                        &peeled,
+                                        member.name,
+                                    )
+                                })
                             })
                             .flatten()
                     })?;
@@ -368,19 +379,36 @@ fn member_call_receiver<'a>(
     Some((name, receiver_type))
 }
 
-fn peel_receiver_box_and_refs(mut ty: &Type) -> &Type {
+fn peel_receiver_deref(
+    ty: &Type,
+    declarations: Option<&rils_frontend::semantic::DeclarationTypeResolver>,
+) -> Type {
+    let mut current = ty.clone();
+    let mut visited = std::collections::HashSet::new();
     for _ in 0..32 {
-        match ty {
-            Type::Reference { inner, .. } => ty = inner.as_ref(),
-            Type::Named { name, arguments }
-                if matches!(name.as_str(), "Box" | "core::boxed::Box") && arguments.len() == 1 =>
-            {
-                ty = &arguments[0];
+        if !visited.insert(current.to_string()) {
+            break;
+        }
+        if let Some(decls) = declarations {
+            if let Some(next) = decls.deref_step(&current) {
+                current = next;
+                continue;
             }
+            break;
+        }
+        match current {
+            Type::Reference { inner, .. } => current = *inner,
+            Type::Named {
+                name,
+                mut arguments,
+            } if matches!(name.as_str(), "Box" | "core::boxed::Box") && arguments.len() == 1 => {
+                current = arguments.pop().expect("len checked");
+            }
+            Type::String => current = Type::Str,
             _ => break,
         }
     }
-    ty
+    current
 }
 
 fn builtin_signature_at_call(
@@ -391,13 +419,16 @@ fn builtin_signature_at_call(
     open: usize,
 ) -> Option<(String, FunctionSignature)> {
     let (name, receiver_type) = member_call_receiver(analysis, source, text, open)?;
+    let resolved_target = declarations
+        .map(|decls| decls.resolve_member_target(receiver_type, &name).0)
+        .unwrap_or_else(|| receiver_type.clone());
     if let Some(member_type) =
-        rils_frontend::standard_library::builtin_member_type(receiver_type, &name)
+        rils_frontend::standard_library::builtin_member_type(&resolved_target, &name)
     {
         return function_signature(name, member_type);
     }
-    let peeled_receiver = peel_receiver_box_and_refs(receiver_type);
-    if let Type::Integer(integer) = peeled_receiver
+    let peeled_receiver = peel_receiver_deref(receiver_type, declarations);
+    if let Type::Integer(integer) = &peeled_receiver
         && let Some(intrinsic) = rils_builtins::integer_method(&name)
     {
         return function_signature(
@@ -405,7 +436,7 @@ fn builtin_signature_at_call(
             rils_frontend::standard_library::integer_intrinsic_type(intrinsic, *integer),
         );
     }
-    if let Type::Float(float) = peeled_receiver
+    if let Type::Float(float) = &peeled_receiver
         && let Some(intrinsic) = rils_builtins::float_method(&name)
     {
         return function_signature(
@@ -414,11 +445,13 @@ fn builtin_signature_at_call(
         );
     }
     if let Some(member_type) =
-        rils_frontend::standard_library::builtin_member_type(peeled_receiver, &name)
+        rils_frontend::standard_library::builtin_member_type(&peeled_receiver, &name)
     {
         return function_signature(name, member_type);
     }
-    let signature = declarations?.builtin_inherent_member_signature(peeled_receiver, &name)?;
+    let signature = declarations?
+        .builtin_inherent_member_signature(&resolved_target, &name)
+        .or_else(|| declarations?.builtin_inherent_member_signature(&peeled_receiver, &name))?;
     Some((name, signature))
 }
 

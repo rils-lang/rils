@@ -303,7 +303,7 @@ impl VmCollection {
 /// active, and retains the owning variable's lexical `root_depth` and `root_header` child borrow.
 #[repr(align(8))]
 pub(in crate::image) struct ContainerBorrowLease {
-    pub(in crate::image) cell: Rc<RawCollectionCell>,
+    pub(in crate::image) cell: Option<Rc<RawCollectionCell>>,
     pub(in crate::image) kind: BorrowLeaseKind,
     pub(in crate::image) root_depth: u16,
     pub(in crate::image) root_header: Option<*const BorrowHeader>,
@@ -314,6 +314,30 @@ pub(in crate::image) struct ContainerBorrowLease {
 }
 
 impl ContainerBorrowLease {
+    #[inline]
+    pub(in crate::image) fn cell(&self) -> &Rc<RawCollectionCell> {
+        self.cell
+            .as_ref()
+            .expect("collection borrow lease is backed by a RawCollectionCell")
+    }
+
+    /// Creates a read-only lease holding a `BorrowHeader::child_count` borrow on a stack slot
+    /// (used for zero-copy `&[u8]` byte slices derived from a stack-backed `VmString`).
+    ///
+    /// # Safety
+    /// `header` must remain live for the entire lifetime of this lease.
+    pub(in crate::image) unsafe fn new_stack_child(
+        header: *const BorrowHeader,
+    ) -> Result<Rc<Self>, &'static str> {
+        unsafe { BorrowHeader::inc_child(header)? };
+        Ok(Rc::new(Self {
+            cell: None,
+            kind: BorrowLeaseKind::Element,
+            root_depth: unsafe { (*header).frame_depth() },
+            root_header: Some(header),
+            parent: None,
+        }))
+    }
     /// Creates a new lease, bumping the collection's borrow count and optional `root_header`.
     ///
     /// # Safety
@@ -377,7 +401,7 @@ impl ContainerBorrowLease {
             return Err(err);
         }
         Ok(Rc::new(Self {
-            cell,
+            cell: Some(cell),
             kind,
             root_depth,
             root_header,
@@ -388,10 +412,12 @@ impl ContainerBorrowLease {
 
 impl Drop for ContainerBorrowLease {
     fn drop(&mut self) {
-        match self.kind {
-            BorrowLeaseKind::Element => self.cell.dec_elem_borrow(),
-            BorrowLeaseKind::SharedIterator => self.cell.dec_iter_borrow(),
-            BorrowLeaseKind::MutIterator => self.cell.dec_mut_iter_borrow(),
+        if let Some(cell) = &self.cell {
+            match self.kind {
+                BorrowLeaseKind::Element => cell.dec_elem_borrow(),
+                BorrowLeaseKind::SharedIterator => cell.dec_iter_borrow(),
+                BorrowLeaseKind::MutIterator => cell.dec_mut_iter_borrow(),
+            }
         }
         if let Some(h) = self.root_header {
             unsafe { BorrowHeader::dec_child(h) };
@@ -436,6 +462,31 @@ pub(in crate::image) enum VmCursorState {
         pattern: crate::image::VmString,
         offset: usize,
         single_byte: u8,
+        flags: u8,
+    },
+    StrRsplit {
+        source: crate::image::borrow::VmStrRef,
+        pattern: crate::image::VmString,
+        end: usize,
+        single_byte: u8,
+        flags: u8,
+    },
+    StrSplitWhitespace {
+        source: crate::image::borrow::VmStrRef,
+        offset: usize,
+    },
+    StrCharIndices {
+        source: crate::image::borrow::VmStrRef,
+        offset: usize,
+        idx_offset: u8,
+        ch_offset: u8,
+    },
+    StrMatchIndices {
+        source: crate::image::borrow::VmStrRef,
+        pattern: crate::image::VmString,
+        offset: usize,
+        idx_offset: u8,
+        str_offset: u8,
         flags: u8,
     },
     StrChars {

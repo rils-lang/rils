@@ -282,6 +282,7 @@ impl BorrowHeader {
 /// Discriminant extracted from `VmRef::guard_tagged`.
 #[derive(Clone, Copy)]
 pub(in crate::image) enum VmRefKind {
+    Static,
     Stack(*const BorrowHeader),
     Dynamic(*const DynamicRefGuard),
     HeapTemp(*const HeapTempGuard),
@@ -310,6 +311,15 @@ impl VmRef {
     const KIND_DYNAMIC: usize = 0b010;
     const KIND_HEAP_TEMP: usize = 0b100;
     const KIND_CONTAINER: usize = 0b110;
+
+    /// Creates a zero-cost static immutable reference (`guard_tagged == 0`, `STATIC_DEPTH`).
+    #[inline]
+    pub(in crate::image) const fn new_static(target: NonNull<u8>) -> Self {
+        Self {
+            target,
+            guard_tagged: 0,
+        }
+    }
 
     /// Creates a zero-allocation stack/capture/module reference and increments its `BorrowHeader`.
     ///
@@ -378,6 +388,9 @@ impl VmRef {
     #[inline]
     pub(in crate::image) fn kind(&self) -> VmRefKind {
         let ptr = self.guard_tagged & !Self::TAG_MASK;
+        if ptr == 0 {
+            return VmRefKind::Static;
+        }
         match self.guard_tagged & Self::KIND_MASK {
             Self::KIND_STACK => VmRefKind::Stack(ptr as *const BorrowHeader),
             Self::KIND_DYNAMIC => VmRefKind::Dynamic(ptr as *const DynamicRefGuard),
@@ -393,6 +406,7 @@ impl VmRef {
     #[inline]
     pub(in crate::image) unsafe fn frame_depth(&self) -> u16 {
         match self.kind() {
+            VmRefKind::Static => BorrowHeader::STATIC_DEPTH,
             VmRefKind::Stack(header) => unsafe { (*header).frame_depth() },
             VmRefKind::Dynamic(guard) => unsafe { (*guard).root_depth },
             VmRefKind::HeapTemp(guard) => unsafe { (*guard).frame_depth },
@@ -404,6 +418,7 @@ impl VmRef {
     #[inline]
     pub(in crate::image) unsafe fn clone_ref(&self) -> Result<Self, &'static str> {
         match self.kind() {
+            VmRefKind::Static => Ok(*self),
             VmRefKind::Stack(header) => {
                 unsafe { BorrowHeader::inc_borrow(header)? };
                 Ok(*self)
@@ -447,6 +462,7 @@ impl VmRef {
         let next_target =
             unsafe { NonNull::new_unchecked(self.target.as_ptr().add(byte_offset as usize)) };
         match self.kind() {
+            VmRefKind::Static => Ok(Self::new_static(next_target)),
             VmRefKind::Stack(header) => {
                 let next_header = if unsafe { (*header).is_coarse_leaf() } {
                     header
@@ -481,6 +497,7 @@ impl VmRef {
     #[inline]
     pub(in crate::image) unsafe fn drop_ref(&self) {
         match self.kind() {
+            VmRefKind::Static => {}
             VmRefKind::Stack(header) => unsafe { BorrowHeader::dec_borrow(header) },
             VmRefKind::Dynamic(guard) => unsafe {
                 drop(Rc::from_raw(guard));
@@ -499,7 +516,7 @@ impl VmRef {
         match self.kind() {
             VmRefKind::Stack(header) => Some(header),
             VmRefKind::HeapTemp(guard) => Some(unsafe { (*guard).headers.as_ptr() }),
-            VmRefKind::Dynamic(_) | VmRefKind::Container(_) => None,
+            VmRefKind::Static | VmRefKind::Dynamic(_) | VmRefKind::Container(_) => None,
         }
     }
 

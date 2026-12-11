@@ -590,6 +590,7 @@ impl DeclarationTypeResolver {
                             | "Debug"
                             | "Display"
                             | "Default"
+                            | "FromStr"
                     ) =>
                 {
                     true
@@ -597,7 +598,13 @@ impl DeclarationTypeResolver {
                 Type::FloatVariable(_) | Type::FloatInference(_)
                     if matches!(
                         name,
-                        "Clone" | "PartialEq" | "PartialOrd" | "Debug" | "Display" | "Default"
+                        "Clone"
+                            | "PartialEq"
+                            | "PartialOrd"
+                            | "Debug"
+                            | "Display"
+                            | "Default"
+                            | "FromStr"
                     ) =>
                 {
                     true

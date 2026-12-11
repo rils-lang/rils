@@ -14,22 +14,56 @@ fn methods(implementation: &ItemImpl) -> impl Iterator<Item = &ImplItemFn> {
     })
 }
 
+fn is_self_path(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path) if path.path.is_ident("Self"))
+}
+
+fn is_result_of_self(ty: &Type) -> bool {
+    let Type::Path(path) = ty else {
+        return false;
+    };
+    let Some(last) = path.path.segments.last() else {
+        return false;
+    };
+    if last.ident != "Result" {
+        return false;
+    }
+    let syn::PathArguments::AngleBracketed(args) = &last.arguments else {
+        return false;
+    };
+    args.args.len() == 2
+        && matches!(args.args.first(), Some(syn::GenericArgument::Type(ok)) if is_self_path(ok))
+}
+
+fn is_str_ref(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Reference(reference)
+            if reference.mutability.is_none()
+                && matches!(reference.elem.as_ref(), Type::Path(path) if path.path.is_ident("str"))
+    )
+}
+
 pub(super) fn validate(implementation: &ItemImpl) -> syn::Result<()> {
     for member in &implementation.items {
         if let ImplItem::Type(item) = member {
             if item.generics.params.is_empty()
-                && matches!(&item.ty, Type::Path(path) if path.path.is_ident("Self"))
+                && (is_self_path(&item.ty) || crate::type_patterns::tokens(&item.ty).is_ok())
             {
                 continue;
             }
             return Err(Error::new_spanned(
                 item,
-                "numeric associated types must resolve to Self",
+                "numeric associated types must be non-generic supported types",
             ));
         }
         let ImplItem::Fn(method) = member else {
             return Err(Error::new_spanned(member, "unsupported numeric trait item"));
         };
+        let valid_return = matches!(
+            &method.sig.output,
+            ReturnType::Type(_, ty) if is_self_path(ty) || is_result_of_self(ty)
+        );
         if method
             .sig
             .receiver()
@@ -40,22 +74,23 @@ pub(super) fn validate(implementation: &ItemImpl) -> syn::Result<()> {
             || method.sig.unsafety.is_some()
             || method.sig.abi.is_some()
             || method.sig.variadic.is_some()
-            || !matches!(&method.sig.output, ReturnType::Type(_, ty) if matches!(ty.as_ref(), Type::Path(path) if path.path.is_ident("Self")))
+            || !valid_return
         {
             return Err(Error::new_spanned(
                 method,
-                "numeric trait bridge requires a non-generic factory or owned receiver returning Self",
+                "numeric trait bridge requires a non-generic factory or owned receiver returning Self or Result<Self, E>",
             ));
         }
         for input in &method.sig.inputs {
             let FnArg::Typed(parameter) = input else {
                 continue;
             };
-            if !matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self") || path.path.get_ident().is_some_and(|name| matches!(rils_syntax::Type::from_primitive_name(&name.to_string()), Some(rils_syntax::Type::Integer(_) | rils_syntax::Type::Float(_) | rils_syntax::Type::Bool | rils_syntax::Type::Char))))
-            {
+            let supported_param = is_str_ref(parameter.ty.as_ref())
+                || matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self") || path.path.get_ident().is_some_and(|name| matches!(rils_syntax::Type::from_primitive_name(&name.to_string()), Some(rils_syntax::Type::Integer(_) | rils_syntax::Type::Float(_) | rils_syntax::Type::Bool | rils_syntax::Type::Char))));
+            if !supported_param {
                 return Err(Error::new_spanned(
                     input,
-                    "numeric trait argument requires Self or a Copy scalar value",
+                    "numeric trait argument requires Self, &str, or a Copy scalar value",
                 ));
             }
         }
@@ -141,13 +176,18 @@ pub(super) fn members(definition: &Definition, mapping: &Mapping) -> syn::Result
                     quote!(None),
                 )
             };
+            let result = match &method.sig.output {
+                ReturnType::Type(_, ty) if is_self_path(ty) => quote!(crate::TypePattern::SelfType),
+                ReturnType::Type(_, ty) => super::associated::concrete_pattern(ty, mapping)?,
+                ReturnType::Default => quote!(crate::TypePattern::Unit),
+            };
             members.push(quote! {
                 crate::BuiltinMember {
                     name: #name, trait_name: Some(#trait_name), kind: #kind,
                     signature: Some(crate::BuiltinSignature {
                         parameter_capabilities: &[],
                         parameter_names: &[#(#names),*],
-                        parameters: &[#(#parameters),*], result: crate::TypePattern::SelfType, variadic: false,
+                        parameters: &[#(#parameters),*], result: #result, variadic: false,
                     }),
                     value_type: None, receiver: #receiver, native_symbol: Some(#symbol), native_bridge: true,
                     required: true, borrows_from_receiver_only: false, type_parameters: &[], documentation: #documentation,
@@ -185,22 +225,37 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
                 let name = &method.sig.ident;
                 let symbol = symbol(&definition, mapping, implementation, method);
                 let arity = method.sig.inputs.len();
-                let inputs = method.sig.inputs.iter().enumerate().map(|(index, input)| {
-                    if matches!(input, FnArg::Receiver(_)) || matches!(input, FnArg::Typed(parameter) if matches!(parameter.ty.as_ref(), Type::Path(path) if path.path.is_ident("Self"))) {
-                        quote!(crate::runtime_builtins::input::copy::<#owner>(&arguments[#index])?)
+                let returns_self =
+                    matches!(&method.sig.output, ReturnType::Type(_, ty) if is_self_path(ty));
+                let is_constructor = method.sig.receiver().is_none() && returns_self;
+                let mut prep = Vec::new();
+                let mut inputs = Vec::new();
+                for (index, input) in method.sig.inputs.iter().enumerate() {
+                    if matches!(input, FnArg::Receiver(_))
+                        || matches!(input, FnArg::Typed(parameter) if is_self_path(parameter.ty.as_ref()))
+                    {
+                        inputs.push(quote!(crate::runtime_builtins::input::copy::<#owner>(&arguments[#index])?));
                     } else {
-                        let FnArg::Typed(parameter) = input else { unreachable!() };
-                        let ty = &parameter.ty;
-                        quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?)
+                        let FnArg::Typed(parameter) = input else {
+                            unreachable!()
+                        };
+                        if is_str_ref(parameter.ty.as_ref()) {
+                            let arg = format_ident!("arg_{index}");
+                            prep.push(quote!(let #arg = crate::runtime_builtins::input::str_text(&arguments[#index])?;));
+                            inputs.push(quote!(&#arg));
+                        } else {
+                            let ty = &parameter.ty;
+                            inputs.push(quote!(crate::runtime_builtins::input::copy::<#ty>(&arguments[#index])?));
+                        }
                     }
-                });
+                }
                 let call = if let Some(shadow) = fallible_method(implementation, method) {
                     let name = shadow.sig.ident;
                     quote!(<#owner>::#name(#(#inputs),*)?)
                 } else {
                     quote!(<#owner as #trait_path>::#name(#(#inputs),*))
                 };
-                let witness = if method.sig.receiver().is_none() {
+                let witness = if is_constructor {
                     quote! {
                         let actual = #expected_type;
                         if expected != Some(&actual) {
@@ -217,14 +272,15 @@ pub(super) fn registry_tokens(path: Path, module: ItemMod) -> syn::Result<Option
                             return Err(format!("{} expects {} arguments, found {}", #symbol, #arity, arguments.len()));
                         }
                         #witness
+                        #(#prep)*
                         let result = #call;
                         crate::runtime_builtins::output::value(result)
                     })()),
                 );
-                if method.sig.receiver().is_some() {
-                    owned_calls.push(arm);
-                } else {
+                if is_constructor {
                     constructor_calls.push(arm);
+                } else {
+                    owned_calls.push(arm);
                 }
             }
         }

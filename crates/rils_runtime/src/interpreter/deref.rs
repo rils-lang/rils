@@ -19,47 +19,40 @@ impl Interpreter {
                 .field_layout()
                 .map(|layout| Some(layout.rils_type().clone()))
                 .map_err(|message| RuntimeError::new(message, span)),
-            Place::Reference { reference } => {
-                if let Some(nested) = reference
-                    .projection_next()
-                    .map_err(|message| RuntimeError::new(message, span))?
-                {
-                    let inner = nested
-                        .native_layout()
-                        .map_err(|message| RuntimeError::new(message, span))?
-                        .map(|layout| layout.rils_type().clone())
-                        .unwrap_or(Type::Unknown);
-                    return Ok(Some(Type::Reference {
-                        mutable: nested.mutable,
-                        inner: Box::new(inner),
-                    }));
-                }
-                if let Some(layout) = reference
-                    .native_layout()
-                    .map_err(|message| RuntimeError::new(message, span))?
-                {
-                    return Ok(Some(layout.rils_type().clone()));
-                }
-                let value = reference
-                    .read()
-                    .map_err(|message| RuntimeError::new(message, span))?;
-                Ok(Type::of_value(&value))
-            }
+            Place::Reference { reference } => self.reference_value_type(reference, span),
             Place::DynamicIndexedElement { .. } => {
-                let value = place.projection_receiver(span)?;
-                Ok(Type::of_value(&value))
+                let Some(reference) = place.projection_guard(span)? else {
+                    return Ok(None);
+                };
+                self.reference_value_type(&reference, span)
             }
         }
     }
 
-    fn is_builtin_box_type(&self, ty: &Type, environment: &EnvironmentRef) -> bool {
-        matches!(
-            ty,
-            Type::Named { name, arguments }
-                if matches!(name.as_str(), "Box" | "core::boxed::Box")
-                    && arguments.len() == 1
-                    && !environment.borrow().declaration_types().is_declared_type(name)
-        )
+    fn reference_value_type(
+        &self,
+        reference: &Rc<ReferenceValue>,
+        span: Span,
+    ) -> Result<Option<Type>, RuntimeError> {
+        if let Some(nested) = reference
+            .projection_next()
+            .map_err(|message| RuntimeError::new(message, span))?
+        {
+            let inner = nested
+                .referent_type()
+                .map_err(|message| RuntimeError::new(message, span))?;
+            return Ok(Some(Type::Reference {
+                mutable: nested.mutable,
+                inner: Box::new(inner),
+            }));
+        }
+        if reference.is_str_slice() {
+            return Ok(Some(Type::Str));
+        }
+        let ty = reference
+            .referent_type()
+            .map_err(|message| RuntimeError::new(message, span))?;
+        Ok(Some(ty))
     }
 
     /// Invokes a single `core::ops::Deref::deref` or `core::ops::DerefMut::deref_mut` step
@@ -78,7 +71,23 @@ impl Interpreter {
         if matches!(ty, Type::Reference { .. }) {
             return Ok(Err(place));
         }
-        if self.is_builtin_box_type(&ty, environment) {
+        let (trait_name, method_name) = if mutable {
+            ("DerefMut", "deref_mut")
+        } else {
+            ("Deref", "deref")
+        };
+        let is_declared = matches!(
+            &ty,
+            Type::Named { name, .. } if environment.borrow().declaration_types().is_declared_type(name)
+        );
+        if !is_declared
+            && let Some(symbol) = rils_frontend::standard_library::builtin_trait_member_for_type(
+                &ty,
+                trait_name,
+                method_name,
+            )
+            .and_then(|member| member.native_symbol)
+        {
             if mutable && !place.is_mutable() {
                 return Err(RuntimeError::new(
                     format!(
@@ -89,17 +98,7 @@ impl Interpreter {
                 ));
             }
             let receiver = place.borrow(mutable, span)?;
-            let method = if mutable { "deref_mut" } else { "deref" };
-            let symbol = rils_builtins::builtin_member("Box", method)
-                .and_then(|member| member.native_symbol)
-                .ok_or_else(|| {
-                    RuntimeError::new(format!("missing native symbol for `Box::{method}`"), span)
-                })?;
-            let result = rils_execution::runtime_builtins::call_native_symbol(symbol, &[receiver])
-                .ok_or_else(|| {
-                    RuntimeError::new(format!("missing native bridge for `{symbol}`"), span)
-                })?
-                .map_err(|message| RuntimeError::new(message, span))?;
+            let result = self.call_native_symbol(symbol, &[receiver], span)?;
             let reference = result.as_reference().ok_or_else(|| {
                 RuntimeError::new(format!("`{symbol}` did not return a reference"), span)
             })?;
@@ -256,5 +255,37 @@ impl Interpreter {
         let place =
             self.peel_place_deref_traits(place, mutable, |ty| *ty != target_ty, environment, span)?;
         Ok(Some((place, mode)))
+    }
+
+    /// Runtime `Deref` / `DerefMut` receiver resolution for an already-resolved `Place`
+    /// (such as `paths[0].ends_with(...)` or a temporary expression whose static type was
+    /// unavailable to `constructor_type`).
+    pub(super) fn deref_place_member_receiver(
+        &mut self,
+        place: Place,
+        name: &str,
+        environment: &EnvironmentRef,
+        span: Span,
+    ) -> Result<Result<(Place, Option<rils_builtins::ReceiverMode>), Place>, RuntimeError> {
+        let Some(object_ty) = self.place_value_type(&place, span)? else {
+            return Ok(Err(place));
+        };
+        let (target_ty, crossed_deref, mode) = {
+            let env = environment.borrow();
+            let decls = env.declaration_types();
+            let (target, crossed) = decls.resolve_member_target(&object_ty, name);
+            if !crossed {
+                return Ok(Err(place));
+            }
+            let mode = decls.member_receiver_mode(&object_ty, name, None);
+            (target, crossed, mode)
+        };
+        if !crossed_deref {
+            return Ok(Err(place));
+        }
+        let mutable = matches!(mode, Some(rils_builtins::ReceiverMode::Mutable));
+        let place =
+            self.peel_place_deref_traits(place, mutable, |ty| *ty != target_ty, environment, span)?;
+        Ok(Ok((place, mode)))
     }
 }

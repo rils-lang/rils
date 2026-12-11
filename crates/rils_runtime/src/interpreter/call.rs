@@ -641,7 +641,7 @@ impl Interpreter {
                 Some(target.substitute(&bindings))
             }
             None => expected.map(|ty| {
-                if builtin_trait == Some("TryFrom")
+                if matches!(builtin_trait, Some("TryFrom" | "FromStr"))
                     && let Type::Result(ok, _) = ty
                 {
                     ok.as_ref().clone()
@@ -659,7 +659,7 @@ impl Interpreter {
         ) = (&target, expected)
             && target_args.is_empty()
         {
-            let expected_target = if builtin_trait == Some("TryFrom")
+            let expected_target = if matches!(builtin_trait, Some("TryFrom" | "FromStr"))
                 && let Type::Result(ok, _) = expected_ty
             {
                 ok.as_ref()
@@ -789,6 +789,25 @@ impl Interpreter {
             &environment,
         )? {
             return Ok(value);
+        }
+        if let Some(trait_name) = builtin_trait
+            && let Some(member) = rils_frontend::standard_library::builtin_trait_member_for_type(
+                &resolved_target,
+                trait_name,
+                &selector.method_name,
+            )
+            && let Some(symbol) = member.native_symbol
+        {
+            if member.native_bridge {
+                return self.call_native_owned_symbol(
+                    symbol,
+                    arguments,
+                    expected,
+                    span,
+                    environment,
+                );
+            }
+            return self.call_native_symbol(symbol, &arguments, span);
         }
         Err(RuntimeError::new(
             format!(

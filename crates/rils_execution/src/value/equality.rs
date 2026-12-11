@@ -76,6 +76,45 @@ fn equal_leaves(left: &NativeLeafRef<'_>, right: &NativeLeafRef<'_>) -> Result<b
                         .and_then(|inner| inner)
                         .unwrap_or(false);
                 }
+                if left.is_slice_view() && right.is_slice_view() {
+                    return left
+                        .with_borrowed_target(|a| {
+                            right.with_borrowed_target(|b| match (a, b) {
+                                (Read::View(a), Read::View(b)) => {
+                                    let a_idx = a.indexed()?;
+                                    let b_idx = b.indexed()?;
+                                    if a_idx.len() != b_idx.len() {
+                                        return Ok(false);
+                                    }
+                                    let a_seq = a.layout()?.is_sequence();
+                                    let b_seq = b.layout()?.is_sequence();
+                                    for i in 0..a_idx.len() {
+                                        let a_step = if a_seq {
+                                            rils_value::DynamicPathStep::Index(i)
+                                        } else {
+                                            rils_value::DynamicPathStep::Field(i)
+                                        };
+                                        let b_step = if b_seq {
+                                            rils_value::DynamicPathStep::Index(i)
+                                        } else {
+                                            rils_value::DynamicPathStep::Field(i)
+                                        };
+                                        if !compare(
+                                            Read::View(a.project(a_step)?),
+                                            Read::View(b.project(b_step)?),
+                                        )? {
+                                            return Ok(false);
+                                        }
+                                    }
+                                    Ok(true)
+                                }
+                                _ => Ok(false),
+                            })
+                        })
+                        .and_then(|inner| inner)
+                        .and_then(|inner| inner)
+                        .unwrap_or(false);
+                }
                 Rc::ptr_eq(left, right)
             })
         })?;

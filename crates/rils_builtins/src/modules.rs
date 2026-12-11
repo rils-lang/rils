@@ -324,6 +324,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "rc",
             "ref_cell",
             "result",
+            "str",
             "weak",
         ],
         imports: &[
@@ -422,8 +423,15 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
     },
     BuiltinModule {
         path: "core::num",
-        members: &["TryFromFloatError", "TryFromIntError"],
+        members: &[
+            "ParseFloatError",
+            "ParseIntError",
+            "TryFromFloatError",
+            "TryFromIntError",
+        ],
         imports: &[
+            ("ParseFloatError", "ParseFloatError"),
+            ("ParseIntError", "ParseIntError"),
             ("TryFromFloatError", "TryFromFloatError"),
             ("TryFromIntError", "TryFromIntError"),
         ],
@@ -479,6 +487,15 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             ("Err", "Result::Err"),
             ("Ok", "Result::Ok"),
             ("Result", "Result"),
+        ],
+    },
+    BuiltinModule {
+        path: "core::str",
+        members: &["FromStr", "ParseBoolError", "ParseCharError"],
+        imports: &[
+            ("FromStr", "FromStr"),
+            ("ParseBoolError", "ParseBoolError"),
+            ("ParseCharError", "ParseCharError"),
         ],
     },
     BuiltinModule {
@@ -571,7 +588,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
     },
     BuiltinModule {
         path: "std",
-        members: &["collections", "convert", "fs", "io", "iter"],
+        members: &["collections", "convert", "fs", "io", "iter", "num", "str"],
         imports: &[],
     },
     BuiltinModule {
@@ -630,5 +647,29 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
         path: "std::io",
         members: &["Error", "ErrorKind", "print", "println"],
         imports: &[("Error", "Error"), ("ErrorKind", "ErrorKind")],
+    },
+    BuiltinModule {
+        path: "std::num",
+        members: &[
+            "ParseFloatError",
+            "ParseIntError",
+            "TryFromFloatError",
+            "TryFromIntError",
+        ],
+        imports: &[
+            ("ParseFloatError", "ParseFloatError"),
+            ("ParseIntError", "ParseIntError"),
+            ("TryFromFloatError", "TryFromFloatError"),
+            ("TryFromIntError", "TryFromIntError"),
+        ],
+    },
+    BuiltinModule {
+        path: "std::str",
+        members: &["FromStr", "ParseBoolError", "ParseCharError"],
+        imports: &[
+            ("FromStr", "FromStr"),
+            ("ParseBoolError", "ParseBoolError"),
+            ("ParseCharError", "ParseCharError"),
+        ],
     },
 ];

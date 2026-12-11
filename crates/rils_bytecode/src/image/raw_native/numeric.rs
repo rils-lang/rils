@@ -92,6 +92,10 @@ pub(in crate::image) enum NumericPlan {
         dst_kind: IntegerType,
         payload_offset: u32,
     },
+    IntParse {
+        dst_kind: IntegerType,
+        payload_offset: u32,
+    },
     PrimitiveDefault {
         size: u8,
     },
@@ -249,6 +253,32 @@ pub(in crate::image) fn link_numeric(
             {
                 return Some(NumericPlan::PrimitiveDefault {
                     size: layout.size as u8,
+                });
+            }
+        }
+        if member.name == "from_str"
+            && member.trait_name == Some("FromStr")
+            && args.len() == 1
+            && matches!(layouts.get(args[0].layout_id).kind, VmLayoutKind::StrRef)
+            && let VmLayoutKind::Result {
+                ok,
+                err,
+                payload_offset,
+            } = layouts.get(dst.layout_id).kind
+            && let VmLayoutKind::Integer(dst_kind) = layouts.get(ok).kind
+        {
+            let err_layout = layouts.get(err);
+            let err_ok = matches!(
+                &err_layout.kind,
+                VmLayoutKind::Variant { name, variants, .. }
+                    if (name == "ParseIntError" || name == "core::num::ParseIntError")
+                        && variants.len() == 4
+            ) && err_layout.size == 4
+                && err_layout.is_bitwise_copy();
+            if err_ok {
+                return Some(NumericPlan::IntParse {
+                    dst_kind,
+                    payload_offset,
                 });
             }
         }

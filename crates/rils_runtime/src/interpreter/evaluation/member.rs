@@ -13,21 +13,7 @@ impl Interpreter {
             return Ok(value);
         }
         if let Some((place, mode)) = self.deref_member_receiver(object, name, &environment, span)? {
-            let receiver = match mode {
-                Some(rils_builtins::ReceiverMode::Owned) => place.read(span)?,
-                Some(rils_builtins::ReceiverMode::Mutable) => place.borrow(true, span)?,
-                Some(rils_builtins::ReceiverMode::Shared) => place.borrow(false, span)?,
-                None => {
-                    if name.parse::<usize>().is_ok() {
-                        return self.read_field(place, field, &environment, span);
-                    }
-                    place.borrow(false, span)?
-                }
-            };
-            if let Some(member) = native_trait_member(&receiver, name, &environment) {
-                return bind_native_trait_member(receiver, member, span);
-            }
-            return self.resolve_member(receiver, field, span);
+            return self.resolve_derefed_member(place, mode, field, &environment, span);
         }
         if let Expr::Variable {
             name: variable_name,
@@ -126,6 +112,12 @@ impl Interpreter {
             )
         {
             let place = self.value_place(object, &environment, span)?;
+            let place = match self.deref_place_member_receiver(place, name, &environment, span)? {
+                Ok((derefed, mode)) => {
+                    return self.resolve_derefed_member(derefed, mode, field, &environment, span);
+                }
+                Err(place) => place,
+            };
             if let Some(owner) = place.native_owner(span)? {
                 let layout = owner
                     .with_view(|view| view.layout())
@@ -299,10 +291,68 @@ impl Interpreter {
             }
         }
         let object = self.evaluate(object, environment.clone())?;
+        if let Some(object_ty) = Type::of_value(&object)
+            && environment
+                .borrow()
+                .declaration_types()
+                .resolve_member_target(&object_ty, name)
+                .1
+        {
+            let place = if let Some(reference) = object.as_reference() {
+                super::place::Place::Reference { reference }
+            } else {
+                let slot = Rc::new(std::cell::RefCell::new(
+                    crate::environment::StorageSlot::uninitialized(true),
+                ));
+                slot.borrow_mut().initialize(object);
+                super::place::Place::Storage {
+                    slot,
+                    name: "<temporary>".into(),
+                }
+            };
+            match self.deref_place_member_receiver(place, name, &environment, span)? {
+                Ok((derefed, mode)) => {
+                    return self.resolve_derefed_member(derefed, mode, field, &environment, span);
+                }
+                Err(place) => {
+                    let object = place.read(span)?;
+                    if let Some(member) = native_trait_member(&object, name, &environment) {
+                        return bind_native_trait_member(object, member, span);
+                    }
+                    return self.resolve_member(object, field, span);
+                }
+            }
+        }
         if let Some(member) = native_trait_member(&object, name, &environment) {
             return bind_native_trait_member(object, member, span);
         }
         self.resolve_member(object, field, span)
+    }
+
+    fn resolve_derefed_member(
+        &mut self,
+        place: super::place::Place,
+        mode: Option<rils_builtins::ReceiverMode>,
+        field: &FieldAccess<'_>,
+        environment: &EnvironmentRef,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let name = field.name;
+        let receiver = match mode {
+            Some(rils_builtins::ReceiverMode::Owned) => place.read(span)?,
+            Some(rils_builtins::ReceiverMode::Mutable) => place.borrow(true, span)?,
+            Some(rils_builtins::ReceiverMode::Shared) => place.borrow(false, span)?,
+            None => {
+                if name.parse::<usize>().is_ok() {
+                    return self.read_field(place, field, environment, span);
+                }
+                place.borrow(false, span)?
+            }
+        };
+        if let Some(member) = native_trait_member(&receiver, name, environment) {
+            return bind_native_trait_member(receiver, member, span);
+        }
+        self.resolve_member(receiver, field, span)
     }
 }
 

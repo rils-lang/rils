@@ -2,11 +2,14 @@
 
 use rils_stdlib_macros::decl_rils;
 
+use super::num::{ParseFloatError, parse_float};
+
 mod format;
 pub use format::{NativeFormat, requirements as format_requirements};
 
 #[decl_rils(core::float)]
 mod native {
+    use super::{ParseFloatError, parse_float};
     #[rils_impl(Clone, Copy, PartialEq, PartialOrd)]
     primitive_float_family!(f32, f64);
 
@@ -102,6 +105,16 @@ mod native {
         /// Returns positive zero with this floating-point type's precision.
         fn default() -> Self {
             Self(TNum::default())
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::str::FromStr for Number<TNum> {
+        type Err = ParseFloatError;
+
+        /// Parses a floating-point number from a string slice.
+        fn from_str(s: &str) -> std::result::Result<Self, ParseFloatError> {
+            parse_float::<TNum>(s).map(Self)
         }
     }
 

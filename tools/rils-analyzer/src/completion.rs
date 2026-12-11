@@ -149,18 +149,28 @@ impl Server {
                 let mut candidate_types = Vec::new();
                 let mut current = receiver_type.clone();
                 let mut is_outer = true;
+                let mut seen_candidates = std::collections::HashSet::new();
                 for _ in 0..32 {
+                    if !seen_candidates.insert(current.to_string()) {
+                        break;
+                    }
                     candidate_types.push((current.clone(), is_outer));
                     is_outer = false;
                     let unwrapped = match &current {
                         Type::Reference { inner, .. } => inner.as_ref(),
                         other => other,
                     };
-                    if let Type::Named { name, arguments } = unwrapped
+                    if let Some(next) =
+                        declarations().and_then(|decls| decls.deref_target(unwrapped))
+                    {
+                        current = next;
+                    } else if let Type::Named { name, arguments } = unwrapped
                         && matches!(name.as_str(), "Box" | "core::boxed::Box")
                         && arguments.len() == 1
                     {
                         current = arguments[0].clone();
+                    } else if matches!(unwrapped, Type::String) {
+                        current = Type::Str;
                     } else {
                         break;
                     }
@@ -235,11 +245,9 @@ impl Server {
                     } else if let Some(owner) =
                         rils_frontend::standard_library::builtin_owner_name(candidate)
                     {
-                        let extra_owner = (owner == "string").then_some("str");
                         inherent_items.extend(
                             rils_builtins::builtin(owner)
                                 .into_iter()
-                                .chain(extra_owner.and_then(rils_builtins::builtin))
                                 .flat_map(|declaration| declaration.members)
                                 .filter(|member| {
                                     member.kind == rils_builtins::BuiltinMemberKind::Method
@@ -584,7 +592,10 @@ fn unqualified_completions(
     }
     if let Some(analysis) = document_analysis {
         for symbol in analysis.visible_names(source_id, offset) {
-            if !symbol.name.starts_with(&prefix) || !names.insert(symbol.name.clone()) {
+            if symbol.is_non_prelude_builtin
+                || !symbol.name.starts_with(&prefix)
+                || !names.insert(symbol.name.clone())
+            {
                 continue;
             }
             let label = if symbol.kind == SymbolKind::Macro {

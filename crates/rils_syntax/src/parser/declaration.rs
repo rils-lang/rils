@@ -583,7 +583,7 @@ impl Parser<'_> {
         let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         let value = if self.take(&TokenKind::Equal).is_some() {
-            Some(self.type_annotation()?)
+            Some(self.type_annotation_inner(type_annotation::UnsizedContext::ImplTarget)?)
         } else if require_value {
             return Err(ParseError {
                 message: "associated type in impl requires `= Type`".into(),

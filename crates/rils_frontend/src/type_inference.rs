@@ -687,6 +687,7 @@ impl<'a> Inferencer<'a> {
         let Type::Named { name, .. } = object_type else {
             return self
                 .native_trait_member_type(object_type, field)
+                .or_else(|| self.deref_field_type(object_type, field))
                 .unwrap_or(Type::Unknown);
         };
         self.declaration_types
@@ -825,6 +826,19 @@ impl<'a> Inferencer<'a> {
                     .method_parameters
                     .into_iter()
                     .map(|p| p.name)
+                    .collect(),
+            );
+        }
+        if let Some((_, method, _)) = self
+            .declaration_types
+            .builtin_inherent_impl_match(&target, member)
+            && !method.generic_parameters.is_empty()
+        {
+            return Some(
+                method
+                    .generic_parameters
+                    .iter()
+                    .map(|p| p.name.clone())
                     .collect(),
             );
         }

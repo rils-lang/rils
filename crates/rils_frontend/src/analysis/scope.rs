@@ -4,6 +4,9 @@ use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VisibleName {
     module_data: bool,
+    /// True when this name is a non-prelude standard-library struct, enum, or trait
+    /// exposed only in the implicit root builtin scope (not explicitly imported via `use`).
+    pub is_non_prelude_builtin: bool,
     pub name: String,
     pub canonical_path: Option<String>,
     pub kind: SymbolKind,
@@ -42,6 +45,20 @@ impl Analyzer {
             .flatten()
             .filter(|(name, _)| !name.starts_with("#rils_"))
             .map(|(name, definition)| {
+                let is_non_prelude_builtin = depth == 0
+                    && definition.span.is_none()
+                    && definition.id.is_none()
+                    && definition.external_function.is_none()
+                    && definition.container.is_none()
+                    && rils_builtins::builtin(name).is_some_and(|builtin| {
+                        matches!(
+                            builtin.kind,
+                            rils_builtins::BuiltinKind::Struct
+                                | rils_builtins::BuiltinKind::Enum
+                                | rils_builtins::BuiltinKind::Trait
+                        )
+                    })
+                    && !rils_builtins::builtin_module_members("prelude").contains(&name.as_str());
                 let export = self.module_exports.values().flatten().find(|export| {
                     (definition.span.is_some() && export.span == definition.span)
                         || (definition.external_function.is_some()
@@ -49,6 +66,7 @@ impl Analyzer {
                 });
                 VisibleName {
                     module_data: export.is_some_and(|e| e.kind == SymbolKind::Variable),
+                    is_non_prelude_builtin,
                     name: name.clone(),
                     canonical_path: definition.canonical_path.clone(),
                     kind: definition.kind,

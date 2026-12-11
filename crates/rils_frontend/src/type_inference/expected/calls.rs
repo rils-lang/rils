@@ -108,9 +108,10 @@ impl Inferencer<'_> {
                     name: trait_name, ..
                 } = &required_trait
                 {
-                    let target = if crate::standard_library::builtin_trait_name(trait_name)
-                        == Some("TryFrom")
-                        && let Type::Result(ok, _) = expected
+                    let target = if matches!(
+                        crate::standard_library::builtin_trait_name(trait_name),
+                        Some("TryFrom" | "FromStr")
+                    ) && let Type::Result(ok, _) = expected
                     {
                         ok.as_ref()
                     } else {
@@ -314,6 +315,15 @@ impl Inferencer<'_> {
         };
         let mut return_subs = HashMap::new();
         infer_type_variables(&return_type, expected, &mut return_subs);
+        if let (Type::Result(ok_pat, err_pat), Type::Result(ok_exp, err_exp)) =
+            (return_type.as_ref(), expected)
+        {
+            infer_type_variables(ok_pat, ok_exp, &mut return_subs);
+            let resolved_err = self
+                .declaration_types
+                .resolve_canonical(&err_pat.substitute(&return_subs));
+            infer_type_variables(&resolved_err, err_exp, &mut return_subs);
+        }
         let mut substitutions = return_subs.clone();
         for (parameter, argument) in parameters.iter().zip(arguments) {
             let id = self.expression_ids.id(argument);
@@ -332,10 +342,22 @@ impl Inferencer<'_> {
                 allow_reborrow,
             );
         }
-        if matches!(callee, Expr::Member { .. })
-            && !return_type.is_concrete_type()
-            && expected.is_type_witness()
-        {
+        let resolved_return = self
+            .declaration_types
+            .resolve_canonical(&return_type.substitute(&substitutions));
+        let member_return =
+            if matches!(callee, Expr::Member { .. }) && !return_type.is_concrete_type() {
+                if resolved_return.is_type_witness() {
+                    Some(resolved_return)
+                } else if expected.is_type_witness() {
+                    Some(expected.clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+        if let Some(final_return) = member_return {
             self.result.expression_types_by_id.insert(
                 callee_id,
                 Type::function(
@@ -343,11 +365,13 @@ impl Inferencer<'_> {
                         .iter()
                         .map(|p| p.substitute(&substitutions))
                         .collect(),
-                    expected.clone(),
+                    final_return.clone(),
                 ),
             );
+            self.record_compatible_type(expression, &final_return);
+        } else {
+            self.record_compatible_type(expression, expected);
         }
-        self.record_compatible_type(expression, expected);
     }
 
     fn infer_builtin_inherent_receiver_from_expected(

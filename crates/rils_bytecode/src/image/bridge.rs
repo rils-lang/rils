@@ -308,7 +308,10 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
                     }
                     Ok(Value::from_reference(effective))
                 }
-                VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+                VmRefKind::Static
+                | VmRefKind::Stack(_)
+                | VmRefKind::HeapTemp(_)
+                | VmRefKind::Container(_) => {
                     let owned_ref = match mode {
                         SlotReadMode::Move => vm_ref,
                         SlotReadMode::Snapshot => unsafe { vm_ref.clone_ref() }?,

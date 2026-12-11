@@ -4,16 +4,6 @@
 use super::*;
 
 impl<'a> FunctionLowerer<'a> {
-    fn is_builtin_box(&self, ty: &Type) -> bool {
-        matches!(
-            ty,
-            Type::Named { name, arguments }
-                if matches!(name.as_str(), "Box" | "core::boxed::Box")
-                    && arguments.len() == 1
-                    && !self.declaration_types.is_declared_type(name)
-        )
-    }
-
     fn deref_target(&self, ty: &Type) -> Option<Type> {
         self.declaration_types.deref_target(ty)
     }
@@ -83,13 +73,19 @@ impl<'a> FunctionLowerer<'a> {
             mutable,
             inner: Box::new(target_ty.clone()),
         };
-        if self.is_builtin_box(receiver_ty) {
-            let method = if mutable { "deref_mut" } else { "deref" };
-            let symbol = rils_builtins::builtin_member("Box", method)
-                .and_then(|member| member.native_symbol)
-                .ok_or_else(|| {
-                    CompileError::new(format!("missing native symbol for `Box::{method}`"), span)
-                })?;
+        let (trait_name, method_name) = if mutable {
+            ("DerefMut", "deref_mut")
+        } else {
+            ("Deref", "deref")
+        };
+        if !matches!(receiver_ty, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
+            && let Some(symbol) = rils_frontend::standard_library::builtin_trait_member_for_type(
+                receiver_ty,
+                trait_name,
+                method_name,
+            )
+            .and_then(|member| member.native_symbol)
+        {
             return Ok(HirExpression::CallNative {
                 symbol: symbol.to_owned(),
                 return_type: ret_ty,
@@ -97,11 +93,6 @@ impl<'a> FunctionLowerer<'a> {
                 span,
             });
         }
-        let (trait_name, method_name) = if mutable {
-            ("DerefMut", "deref_mut")
-        } else {
-            ("Deref", "deref")
-        };
         let required = Type::named(trait_name);
         let required = self
             .declaration_types

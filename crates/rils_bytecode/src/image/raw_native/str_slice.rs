@@ -3,7 +3,8 @@
 use std::ptr;
 
 use crate::image::{
-    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString, borrow::VmStrRef,
+    BytecodeError, LayoutTable, Span, VirtualMachine, VmLayoutKind, VmString,
+    borrow::{VmSliceRef, VmStrRef},
     vm_op::SlotRef,
 };
 
@@ -36,6 +37,17 @@ pub(in crate::image) enum StrSlicePlan {
         left_offset: u32,
         right_offset: u32,
     },
+    RsplitOnce {
+        item_offset: u32,
+        left_offset: u32,
+        right_offset: u32,
+    },
+    AsBytes {
+        fallback_import: u32,
+    },
+    IsCharBoundary,
+    FloorCharBoundary,
+    CeilCharBoundary,
     GetRange {
         item_offset: u32,
     },
@@ -62,6 +74,7 @@ pub(in crate::image) fn link_str_slice(
     dst: SlotRef,
     args: &[SlotRef],
     layouts: &LayoutTable,
+    fallback_import: u32,
 ) -> Option<StrSlicePlan> {
     if !matches!(owner_name, "str" | "Str") {
         return match (owner_name, member_name) {
@@ -177,7 +190,7 @@ pub(in crate::image) fn link_str_slice(
                 Some(StrSlicePlan::StripSuffix { item_offset })
             }
         }
-        "split_once"
+        "split_once" | "rsplit_once"
             if args.len() == 2 && is_str_ref(args[0], layouts) && is_str_ref(args[1], layouts) =>
         {
             let VmLayoutKind::Option { item, item_offset } = layouts.get(dst.layout_id).kind else {
@@ -192,11 +205,72 @@ pub(in crate::image) fn link_str_slice(
             {
                 return None;
             }
-            Some(StrSlicePlan::SplitOnce {
-                item_offset,
-                left_offset: fields[0].offset,
-                right_offset: fields[1].offset,
-            })
+            if member_name == "split_once" {
+                Some(StrSlicePlan::SplitOnce {
+                    item_offset,
+                    left_offset: fields[0].offset,
+                    right_offset: fields[1].offset,
+                })
+            } else {
+                Some(StrSlicePlan::RsplitOnce {
+                    item_offset,
+                    left_offset: fields[0].offset,
+                    right_offset: fields[1].offset,
+                })
+            }
+        }
+        "as_bytes"
+            if args.len() == 1
+                && is_str_ref(args[0], layouts)
+                && matches!(
+                    layouts.get(dst.layout_id).kind,
+                    VmLayoutKind::SliceRef { mutable: false, item, stride: 1 }
+                        if matches!(
+                            layouts.get(item).kind,
+                            VmLayoutKind::Integer(crate::types::IntegerType::U8)
+                        )
+                ) =>
+        {
+            Some(StrSlicePlan::AsBytes { fallback_import })
+        }
+        "is_char_boundary"
+            if args.len() == 2
+                && is_str_ref(args[0], layouts)
+                && matches!(
+                    layouts.get(args[1].layout_id).kind,
+                    VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+                )
+                && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Bool) =>
+        {
+            Some(StrSlicePlan::IsCharBoundary)
+        }
+        "floor_char_boundary"
+            if args.len() == 2
+                && is_str_ref(args[0], layouts)
+                && matches!(
+                    layouts.get(args[1].layout_id).kind,
+                    VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+                )
+                && matches!(
+                    layouts.get(dst.layout_id).kind,
+                    VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+                ) =>
+        {
+            Some(StrSlicePlan::FloorCharBoundary)
+        }
+        "ceil_char_boundary"
+            if args.len() == 2
+                && is_str_ref(args[0], layouts)
+                && matches!(
+                    layouts.get(args[1].layout_id).kind,
+                    VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+                )
+                && matches!(
+                    layouts.get(dst.layout_id).kind,
+                    VmLayoutKind::Integer(crate::types::IntegerType::Usize)
+                ) =>
+        {
+            Some(StrSlicePlan::CeilCharBoundary)
         }
         "get"
             if args.len() == 2
@@ -420,12 +494,22 @@ impl VirtualMachine<'_> {
                 item_offset,
                 left_offset,
                 right_offset,
+            }
+            | StrSlicePlan::RsplitOnce {
+                item_offset,
+                left_offset,
+                right_offset,
             } => {
                 let s = read_str_ref(args[0]);
                 let pat = read_str_ref(args[1]);
                 let text = unsafe { s.as_str() };
                 let pat_text = unsafe { pat.as_str() };
-                let found = if let Some(idx) = text.find(pat_text) {
+                let found_idx = if matches!(plan, StrSlicePlan::SplitOnce { .. }) {
+                    text.find(pat_text)
+                } else {
+                    text.rfind(pat_text)
+                };
+                let found = if let Some(idx) = found_idx {
                     let left =
                         unsafe { s.subslice(0, idx) }.map_err(|m| BytecodeError::new(m, span))?;
                     let right = match unsafe { s.subslice(idx + pat_text.len(), text.len()) } {
@@ -456,6 +540,53 @@ impl VirtualMachine<'_> {
                     },
                 }
                 unsafe { self.mark_slot_init(base, dst) };
+                Ok(())
+            }
+            StrSlicePlan::AsBytes { fallback_import } => {
+                let s = read_str_ref(args[0]);
+                let Some(slice_ref) =
+                    (unsafe { s.to_byte_slice() }).map_err(|m| BytecodeError::new(m, span))?
+                else {
+                    return self.exec_call_native(base, dst, fallback_import, args, span);
+                };
+                self.drop_str_ref_slot(base, args[0]);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmSliceRef>(), slice_ref);
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            StrSlicePlan::IsCharBoundary => {
+                let s = read_str_ref(args[0]);
+                let index =
+                    unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
+                let boundary = unsafe { s.as_str() }.is_char_boundary(index);
+                self.drop_str_ref_slot(base, args[0]);
+                unsafe { ptr::write(dst_ptr.cast::<bool>(), boundary) };
+                Ok(())
+            }
+            StrSlicePlan::FloorCharBoundary => {
+                let s = read_str_ref(args[0]);
+                let index =
+                    unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
+                let boundary = rils_stdlib::stdlib::str_slice::floor_char_boundary(
+                    unsafe { s.as_str() },
+                    index,
+                );
+                self.drop_str_ref_slot(base, args[0]);
+                unsafe { ptr::write(dst_ptr.cast::<usize>(), boundary) };
+                Ok(())
+            }
+            StrSlicePlan::CeilCharBoundary => {
+                let s = read_str_ref(args[0]);
+                let index =
+                    unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<usize>()) };
+                let boundary = rils_stdlib::stdlib::str_slice::ceil_char_boundary(
+                    unsafe { s.as_str() },
+                    index,
+                );
+                self.drop_str_ref_slot(base, args[0]);
+                unsafe { ptr::write(dst_ptr.cast::<usize>(), boundary) };
                 Ok(())
             }
             StrSlicePlan::GetRange { item_offset } => {

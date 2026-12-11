@@ -23,6 +23,10 @@ impl Drop for VmCursorState {
     fn drop(&mut self) {
         match self {
             Self::StrSplit { source, .. }
+            | Self::StrRsplit { source, .. }
+            | Self::StrSplitWhitespace { source, .. }
+            | Self::StrCharIndices { source, .. }
+            | Self::StrMatchIndices { source, .. }
             | Self::StrChars { source, .. }
             | Self::StrBytes { source, .. }
             | Self::StrLines { source, .. } => {
@@ -82,6 +86,10 @@ impl VmCursor {
     ) -> Result<(), &'static str> {
         match &self.0 {
             VmCursorState::StrSplit { source, .. }
+            | VmCursorState::StrRsplit { source, .. }
+            | VmCursorState::StrSplitWhitespace { source, .. }
+            | VmCursorState::StrCharIndices { source, .. }
+            | VmCursorState::StrMatchIndices { source, .. }
             | VmCursorState::StrChars { source, .. }
             | VmCursorState::StrBytes { source, .. }
             | VmCursorState::StrLines { source, .. } => {
@@ -250,6 +258,139 @@ impl VmCursor {
                 unsafe { ptr::write(dst_ptr.cast::<VmStrRef>(), item) };
                 Ok(true)
             }
+            VmCursorState::StrRsplit {
+                source,
+                pattern,
+                end,
+                single_byte,
+                flags,
+            } => {
+                if (*flags & SPLIT_FINISHED) != 0 {
+                    return Ok(false);
+                }
+                let text = unsafe { source.as_str() };
+                let (start, item_end) = if (*flags & SPLIT_SINGLE_BYTE) != 0 {
+                    let cur_end = *end;
+                    let bytes = text.as_bytes();
+                    let pat = *single_byte;
+                    if let Some(pos) = bytes[..cur_end].iter().rposition(|&b| b == pat) {
+                        *end = pos;
+                        (pos + 1, cur_end)
+                    } else {
+                        *flags |= SPLIT_FINISHED;
+                        (0, cur_end)
+                    }
+                } else if (*flags & SPLIT_EMPTY) != 0 {
+                    if (*flags & SPLIT_STARTED) == 0 {
+                        *flags |= SPLIT_STARTED;
+                        (*end, *end)
+                    } else if let Some(ch) = text[..*end].chars().next_back() {
+                        let cur_end = *end;
+                        let start = cur_end - ch.len_utf8();
+                        *end = start;
+                        (start, cur_end)
+                    } else {
+                        *flags |= SPLIT_FINISHED;
+                        (0, 0)
+                    }
+                } else {
+                    let cur_end = *end;
+                    let pat = pattern.as_str();
+                    if let Some(pos) = text[..cur_end].rfind(pat) {
+                        *end = pos;
+                        (pos + pat.len(), cur_end)
+                    } else {
+                        *flags |= SPLIT_FINISHED;
+                        (0, cur_end)
+                    }
+                };
+                let item = unsafe { source.subslice(start, item_end) }.map_err(str::to_owned)?;
+                unsafe { ptr::write(dst_ptr.cast::<VmStrRef>(), item) };
+                Ok(true)
+            }
+            VmCursorState::StrSplitWhitespace { source, offset } => {
+                let text = unsafe { source.as_str() };
+                let mut cur = *offset;
+                while let Some(ch) = text.get(cur..).and_then(|s| s.chars().next()) {
+                    if !ch.is_whitespace() {
+                        break;
+                    }
+                    cur += ch.len_utf8();
+                }
+                if cur >= text.len() {
+                    *offset = text.len();
+                    return Ok(false);
+                }
+                let start = cur;
+                while let Some(ch) = text.get(cur..).and_then(|s| s.chars().next()) {
+                    if ch.is_whitespace() {
+                        break;
+                    }
+                    cur += ch.len_utf8();
+                }
+                *offset = cur;
+                let item = unsafe { source.subslice(start, cur) }.map_err(str::to_owned)?;
+                unsafe { ptr::write(dst_ptr.cast::<VmStrRef>(), item) };
+                Ok(true)
+            }
+            VmCursorState::StrCharIndices {
+                source,
+                offset,
+                idx_offset,
+                ch_offset,
+            } => {
+                let text = unsafe { source.as_str() };
+                let Some(ch) = text.get(*offset..).and_then(|s| s.chars().next()) else {
+                    return Ok(false);
+                };
+                let idx = *offset;
+                *offset += ch.len_utf8();
+                unsafe {
+                    ptr::write(dst_ptr.add(*idx_offset as usize).cast::<usize>(), idx);
+                    ptr::write(dst_ptr.add(*ch_offset as usize).cast::<char>(), ch);
+                }
+                Ok(true)
+            }
+            VmCursorState::StrMatchIndices {
+                source,
+                pattern,
+                offset,
+                idx_offset,
+                str_offset,
+                flags,
+            } => {
+                if (*flags & SPLIT_FINISHED) != 0 {
+                    return Ok(false);
+                }
+                let text = unsafe { source.as_str() };
+                let (idx, start, end) = if (*flags & SPLIT_EMPTY) != 0 {
+                    let cur = *offset;
+                    if let Some(ch) = text.get(cur..).and_then(|s| s.chars().next()) {
+                        *offset = cur + ch.len_utf8();
+                        (cur, cur, cur)
+                    } else {
+                        *flags |= SPLIT_FINISHED;
+                        (text.len(), text.len(), text.len())
+                    }
+                } else {
+                    let pat = pattern.as_str();
+                    let rest = text.get(*offset..).unwrap_or("");
+                    let Some(rel) = rest.find(pat) else {
+                        *flags |= SPLIT_FINISHED;
+                        return Ok(false);
+                    };
+                    let start = *offset + rel;
+                    let end = start + pat.len();
+                    *offset = end;
+                    (start, start, end)
+                };
+                let item = unsafe { source.subslice(start, end) }.map_err(str::to_owned)?;
+                unsafe {
+                    ptr::write(dst_ptr.add(*idx_offset as usize).cast::<usize>(), idx);
+                    ptr::write(dst_ptr.add(*str_offset as usize).cast::<VmStrRef>(), item);
+                }
+                Ok(true)
+            }
             VmCursorState::StrChars { source, offset } => {
                 let text = unsafe { source.as_str() };
                 let Some(ch) = text.get(*offset..).and_then(|s| s.chars().next()) else {
@@ -340,7 +481,7 @@ impl VmCursor {
                 index,
                 mutable,
             } => {
-                let data = unsafe { &*lease.cell.data.get() };
+                let data = unsafe { &*lease.cell().data.get() };
                 let elem_ptr = match data {
                     RawCollectionData::Vec(b) | RawCollectionData::Heap(b) => {
                         if *index >= b.len() {
@@ -380,7 +521,7 @@ impl VmCursor {
                 dst_ref1_offset,
                 mutable,
             } => {
-                let data = unsafe { &*lease.cell.data.get() };
+                let data = unsafe { &*lease.cell().data.get() };
                 let RawCollectionData::HashMap(table) = data else {
                     return Err("invalid map borrow cursor".into());
                 };
@@ -417,7 +558,7 @@ impl VmCursor {
                 field_offset,
                 mutable,
             } => {
-                let data = unsafe { &*lease.cell.data.get() };
+                let data = unsafe { &*lease.cell().data.get() };
                 let RawCollectionData::HashMap(table) = data else {
                     return Err("invalid map field borrow cursor".into());
                 };
@@ -439,7 +580,7 @@ impl VmCursor {
                 chunk_idx,
                 elem_idx,
             } => {
-                let data = unsafe { &*lease.cell.data.get() };
+                let data = unsafe { &*lease.cell().data.get() };
                 let RawCollectionData::BTreeSet(ordered) = data else {
                     return Err("invalid ordered set borrow cursor".into());
                 };
@@ -472,7 +613,7 @@ impl VmCursor {
                 dst_ref1_offset,
                 mutable,
             } => {
-                let data = unsafe { &*lease.cell.data.get() };
+                let data = unsafe { &*lease.cell().data.get() };
                 let RawCollectionData::BTreeMap(ordered) = data else {
                     return Err("invalid ordered map borrow cursor".into());
                 };
@@ -516,7 +657,7 @@ impl VmCursor {
                 field_offset,
                 mutable,
             } => {
-                let data = unsafe { &*lease.cell.data.get() };
+                let data = unsafe { &*lease.cell().data.get() };
                 let RawCollectionData::BTreeMap(ordered) = data else {
                     return Err("invalid ordered map field borrow cursor".into());
                 };

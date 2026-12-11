@@ -1,0 +1,131 @@
+use core::num::{ParseFloatError, ParseIntError};
+use core::str::{FromStr, ParseBoolError, ParseCharError};
+
+#[derive(PartialEq, Eq, Debug)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+impl FromStr for Point {
+    type Err = ParseIntError;
+
+    fn from_str(s: &str) -> Result<Point, ParseIntError> {
+        let Some((left, right)) = s.split_once(",") else {
+            return Err(ParseIntError::InvalidDigit);
+        };
+        let x: i32 = left.trim().parse()?;
+        let y: i32 = right.trim().parse()?;
+        Ok(Point { x: x, y: y })
+    }
+}
+
+#[derive(PartialEq, Eq, Debug)]
+struct AppErr {
+    kind: i32,
+}
+
+impl From<ParseIntError> for AppErr {
+    fn from(err: ParseIntError) -> AppErr {
+        match err {
+            ParseIntError::Empty => AppErr { kind: 1 },
+            ParseIntError::InvalidDigit => AppErr { kind: 2 },
+            ParseIntError::PosOverflow => AppErr { kind: 3 },
+            ParseIntError::NegOverflow => AppErr { kind: 4 },
+        }
+    }
+}
+
+fn parse_sum(a: &str, b: &str) -> Result<i32, ParseIntError> {
+    let x: i32 = a.parse()?;
+    let y: i32 = FromStr::from_str(b)?;
+    Ok(x + y)
+}
+
+fn to_app_err(e: ParseIntError) -> AppErr {
+    AppErr::from(e)
+}
+
+fn parse_app(s: &str) -> Result<i8, AppErr> {
+    let v: i8 = s.parse::<i8>().map_err(to_app_err)?;
+    Ok(v)
+}
+
+// Signed & unsigned integers across all 12 widths
+assert_eq!("-128".parse::<i8>(), Ok(-128i8));
+assert_eq!("127".parse::<i8>(), Ok(127i8));
+assert_eq!("128".parse::<i8>(), Err(ParseIntError::PosOverflow));
+assert_eq!("-129".parse::<i8>(), Err(ParseIntError::NegOverflow));
+assert_eq!("".parse::<i8>(), Err(ParseIntError::Empty));
+assert_eq!("12a".parse::<i8>(), Err(ParseIntError::InvalidDigit));
+assert_eq!("+42".parse::<i16>(), Ok(42i16));
+assert_eq!("-32768".parse::<i16>(), Ok(-32768i16));
+assert_eq!("2147483647".parse::<i32>(), Ok(2147483647i32));
+assert_eq!("-9223372036854775808".parse::<i64>(), Ok(-9223372036854775808i64));
+assert_eq!("170141183460469231731687303715884105727".parse::<i128>(), Ok(170141183460469231731687303715884105727i128));
+assert_eq!("-170141183460469231731687303715884105728".parse::<i128>(), Ok(-170141183460469231731687303715884105728i128));
+assert_eq!("-99".parse::<isize>(), Ok(-99isize));
+assert_eq!("0".parse::<u8>(), Ok(0u8));
+assert_eq!("255".parse::<u8>(), Ok(255u8));
+assert_eq!("256".parse::<u8>(), Err(ParseIntError::PosOverflow));
+assert_eq!("-1".parse::<u8>(), Err(ParseIntError::InvalidDigit));
+assert_eq!("65535".parse::<u16>(), Ok(65535u16));
+assert_eq!("4294967295".parse::<u32>(), Ok(4294967295u32));
+assert_eq!("18446744073709551615".parse::<u64>(), Ok(18446744073709551615u64));
+assert_eq!("340282366920938463463374607431768211455".parse::<u128>(), Ok(340282366920938463463374607431768211455u128));
+assert_eq!("1024".parse::<usize>(), Ok(1024usize));
+assert_eq!(i32::from_str("77"), Ok(77i32));
+
+// Floats
+assert_eq!("3.5".parse::<f32>(), Ok(3.5f32));
+assert_eq!("-1.25e2".parse::<f64>(), Ok(-125.0f64));
+assert!("inf".parse::<f64>().unwrap().is_infinite());
+assert!("-inf".parse::<f32>().unwrap().is_infinite());
+assert!("NaN".parse::<f64>().unwrap().is_nan());
+assert_eq!("".parse::<f64>(), Err(ParseFloatError::Empty));
+assert_eq!("abc".parse::<f64>(), Err(ParseFloatError::Invalid));
+assert_eq!(f64::from_str("0.5"), Ok(0.5f64));
+
+// Bool, char, string
+assert_eq!("true".parse::<bool>(), Ok(true));
+assert_eq!("false".parse::<bool>(), Ok(false));
+assert_eq!("True".parse::<bool>(), Err(ParseBoolError::Invalid));
+assert_eq!("".parse::<bool>(), Err(ParseBoolError::Invalid));
+
+assert_eq!("a".parse::<char>(), Ok('a'));
+assert_eq!("中".parse::<char>(), Ok('中'));
+assert_eq!("🦀".parse::<char>(), Ok('🦀'));
+assert_eq!("".parse::<char>(), Err(ParseCharError::EmptyString));
+assert_eq!("ab".parse::<char>(), Err(ParseCharError::TooManyChars));
+
+let owned_parsed: Result<string, ()> = "hello 世界".parse();
+assert_eq!(owned_parsed, Ok(string::from("hello 世界")));
+
+// Expected type inference, ?, From conversion, Deref<Target = str>, custom FromStr
+let inferred_res: Result<i32, ParseIntError> = "123".parse();
+assert_eq!(inferred_res, Ok(123));
+assert_eq!(parse_sum("10", "32"), Ok(42));
+assert_eq!(parse_sum("10", "bad"), Err(ParseIntError::InvalidDigit));
+assert_eq!(parse_app(""), Err(AppErr { kind: 1 }));
+assert_eq!(parse_app("nope"), Err(AppErr { kind: 2 }));
+assert_eq!(parse_app("200"), Err(AppErr { kind: 3 }));
+assert_eq!(parse_app("-200"), Err(AppErr { kind: 4 }));
+
+let owned = string::from(" 12 , -7 ");
+let p1 = owned.parse::<Point>();
+let p2: Result<Point, ParseIntError> = owned.parse();
+assert_eq!(p1, Ok(Point { x: 12, y: -7 }));
+assert_eq!(p2, Ok(Point { x: 12, y: -7 }));
+assert_eq!("bad".parse::<Point>(), Err(ParseIntError::InvalidDigit));
+
+// Display & Debug formatting of structured parse errors
+assert_eq!(format!("{:?}", ParseIntError::Empty), string::from("Empty"));
+assert_eq!(format!("{}", ParseIntError::PosOverflow), string::from("number too large to fit in target type"));
+assert_eq!(format!("{:?}", ParseFloatError::Invalid), string::from("Invalid"));
+assert_eq!(format!("{}", ParseFloatError::Empty), string::from("cannot parse float from empty string"));
+assert_eq!(format!("{:?}", ParseBoolError::Invalid), string::from("Invalid"));
+assert_eq!(format!("{}", ParseBoolError::Invalid), string::from("provided string was not `true` or `false`"));
+assert_eq!(format!("{:?}", ParseCharError::TooManyChars), string::from("TooManyChars"));
+assert_eq!(format!("{}", ParseCharError::EmptyString), string::from("cannot parse char from empty string"));
+
+true

@@ -1615,3 +1615,140 @@ fn iterator_adapters_consumers_sum_and_mut_self_alignment_are_exported() {
         "14 numeric types x (owned + borrowed) Sum impls"
     );
 }
+
+#[test]
+fn string_parse_methods_and_deref_are_exported() {
+    for module in ["core::str", "std::str"] {
+        let members = BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == module)
+            .unwrap_or_else(|| panic!("missing module `{module}`"))
+            .members;
+        for name in ["FromStr", "ParseBoolError", "ParseCharError"] {
+            assert!(
+                members.contains(&name),
+                "module `{module}` should export `{name}`"
+            );
+        }
+    }
+    for module in ["core::num", "std::num"] {
+        let members = BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == module)
+            .unwrap_or_else(|| panic!("missing module `{module}`"))
+            .members;
+        for name in [
+            "ParseIntError",
+            "ParseFloatError",
+            "TryFromIntError",
+            "TryFromFloatError",
+        ] {
+            assert!(
+                members.contains(&name),
+                "module `{module}` should export `{name}`"
+            );
+        }
+    }
+    let prelude = BUILTIN_MODULES
+        .iter()
+        .find(|m| m.path == "prelude")
+        .expect("prelude")
+        .members;
+    for not_in_prelude in [
+        "FromStr",
+        "ParseIntError",
+        "ParseFloatError",
+        "ParseBoolError",
+        "ParseCharError",
+    ] {
+        assert!(
+            !prelude.contains(&not_in_prelude),
+            "`{not_in_prelude}` must not be injected into prelude"
+        );
+    }
+
+    let str_decl = builtin("str").expect("str");
+    for (name, recv_only) in [
+        ("as_bytes", true),
+        ("rsplit_once", true),
+        ("rsplit", true),
+        ("split_whitespace", true),
+        ("char_indices", true),
+        ("match_indices", true),
+        ("is_char_boundary", false),
+        ("floor_char_boundary", false),
+        ("ceil_char_boundary", false),
+    ] {
+        let member = str_decl
+            .member(name)
+            .unwrap_or_else(|| panic!("missing str::{name}"));
+        assert_eq!(
+            member.borrows_from_receiver_only, recv_only,
+            "str::{name} borrows_from_receiver_only mismatch"
+        );
+    }
+
+    let string_decl = builtin("string").expect("string");
+    for name in [
+        "with_capacity",
+        "capacity",
+        "reserve",
+        "shrink_to_fit",
+        "pop",
+        "truncate",
+        "insert",
+        "insert_str",
+        "remove",
+        "split_off",
+        "deref",
+    ] {
+        assert!(string_decl.member(name).is_some(), "missing string::{name}");
+    }
+    let deref_impl = string_decl
+        .trait_impls
+        .iter()
+        .find(|impl_| impl_.trait_name == "Deref")
+        .expect("string must implement Deref");
+    assert_eq!(
+        deref_impl.associated_types,
+        &[("Target", rils_builtins::TypePattern::Str)],
+        "string Deref::Target must be str"
+    );
+
+    for numeric in [
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+        "f32", "f64",
+    ] {
+        let decl = builtin(numeric).unwrap_or_else(|| panic!("missing {numeric}"));
+        assert!(
+            decl.trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == "FromStr"),
+            "{numeric} must implement FromStr"
+        );
+        let from_str = decl
+            .member("from_str")
+            .unwrap_or_else(|| panic!("missing {numeric}::from_str"));
+        assert_eq!(from_str.trait_name, Some("FromStr"));
+        assert!(from_str.native_symbol.is_some());
+    }
+
+    assert!(
+        rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .any(|decl| decl.module == "core::str" && decl.id.contains("implstr"))
+    );
+    assert!(
+        rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .any(|decl| decl.module == "core::string" && decl.id.contains("implstring"))
+    );
+    for target in ["forbool", "forchar", "forstring"] {
+        assert!(
+            rils_builtins::BUILTIN_IMPLS
+                .iter()
+                .any(|decl| decl.module == "core::str" && decl.id.contains(target)),
+            "missing FromStr source impl for `{target}`"
+        );
+    }
+}

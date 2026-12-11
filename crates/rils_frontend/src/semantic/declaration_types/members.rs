@@ -327,6 +327,53 @@ impl DeclarationTypeResolver {
         }
         let mut owner_placeholders = Vec::new();
         collect_owner_placeholders(target, &mut owner_placeholders);
+        if owner_placeholders.is_empty()
+            && !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))
+            && let Some(owner) = crate::standard_library::builtin_owner_name(target)
+            && let Some(decl) = rils_builtins::builtin(owner)
+        {
+            for builtin_member in decl
+                .members
+                .iter()
+                .filter(|m| m.name == member && m.receiver.is_none() && m.trait_name.is_some())
+            {
+                let trait_name = builtin_member.trait_name.expect("trait_name checked");
+                if let Some(Type::Function {
+                    parameters: Some(params),
+                    return_type,
+                }) =
+                    crate::standard_library::builtin_trait_member_type(trait_name, target, member)
+                {
+                    let params: Vec<Type> = params
+                        .into_iter()
+                        .map(|p| self.resolve_canonical(&p))
+                        .collect();
+                    let ret = self.resolve_canonical(&return_type);
+                    if params.len() == arguments.len()
+                        && params.iter().zip(arguments).all(|(expected, actual)| {
+                            let mut matcher = super::impl_matching::ImplMatcher::new(&[]);
+                            matcher.argument_matches(expected, actual)
+                        })
+                        && result.is_none_or(|expected| {
+                            let mut matcher = super::impl_matching::ImplMatcher::new(&[]);
+                            match_return_type(&mut matcher, &ret, expected)
+                        })
+                    {
+                        let trait_path = rils_builtins::native_definitions::TRAIT_EXPORTS
+                            .iter()
+                            .find_map(|&(module, name)| {
+                                (name == trait_name).then(|| format!("{module}::{name}"))
+                            })
+                            .unwrap_or_else(|| trait_name.to_owned());
+                        candidates.push((
+                            target.clone(),
+                            Type::named(trait_path),
+                            Type::function(params, ret),
+                        ));
+                    }
+                }
+            }
+        }
         for declaration in &self.implementations {
             if !declaration.methods.iter().any(|name| name == member) {
                 continue;

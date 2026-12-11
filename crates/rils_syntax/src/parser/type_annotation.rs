@@ -343,7 +343,7 @@ impl Parser<'_> {
                                 let (assoc, assoc_span) =
                                     self.expect_identifier("expected associated type name")?;
                                 self.expect(&TokenKind::Equal, "expected `=` in associated type binding")?;
-                                let ty = self.type_annotation()?;
+                                let ty = self.type_annotation_inner(UnsizedContext::ImplTarget)?;
                                 if bindings.iter().any(|(existing, _)| existing == &assoc) {
                                     return Err(ParseError {
                                         message: format!(

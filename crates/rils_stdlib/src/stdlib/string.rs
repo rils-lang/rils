@@ -2,11 +2,14 @@
 
 use rils_stdlib_macros::decl_rils;
 
+use super::prelude::Option;
+
 pub mod context;
 pub mod format;
 
 #[decl_rils(core::string)]
 mod native {
+    use super::Option;
     /// An owned, growable UTF-8 string.
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     #[rils_impl(Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
@@ -34,12 +37,31 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    impl ::core::ops::Deref for String {
+        type Target = str;
+
+        /// Dereferences this owned string into a `&str` slice.
+        #[rils_receiver_only_borrow]
+        #[rils_context(rils_stdlib::stdlib::string::context::as_str)]
+        fn deref(&self) -> &str {
+            self.0.as_str()
+        }
+    }
+
     impl String {
         /// Creates a new empty owned string.
         #[export_rils]
         #[rils_context(rils_stdlib::stdlib::string::context::new)]
         pub fn new() -> String {
             Self(std::string::String::new())
+        }
+
+        /// Creates a new empty owned string with at least the specified byte capacity.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::with_capacity)]
+        pub fn with_capacity(capacity: usize) -> String {
+            Self(std::string::String::with_capacity(capacity))
         }
 
         /// Copies a string slice into a new owned string.
@@ -53,6 +75,27 @@ mod native {
         #[rils_context(rils_stdlib::stdlib::string::context::as_str)]
         pub fn as_str(&self) -> &str {
             self.0.as_str()
+        }
+
+        /// Returns the byte capacity currently allocated for this string.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::capacity)]
+        pub fn capacity(&self) -> usize {
+            self.0.capacity()
+        }
+
+        /// Reserves capacity for at least `additional` more bytes to be inserted.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::reserve)]
+        pub fn reserve(&mut self, additional: usize) {
+            self.0.reserve(additional);
+        }
+
+        /// Shrinks the capacity of this string as much as possible.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::shrink_to_fit)]
+        pub fn shrink_to_fit(&mut self) {
+            self.0.shrink_to_fit();
         }
 
         /// Appends a single Unicode scalar value to the end of this string.
@@ -69,11 +112,70 @@ mod native {
             self.0.push_str(value);
         }
 
+        /// Removes the last Unicode scalar value from this string and returns it, or `None` if empty.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::pop)]
+        pub fn pop(&mut self) -> Option<char> {
+            match self.0.pop() {
+                Some(ch) => Option::Some(ch),
+                None => Option::None,
+            }
+        }
+
+        /// Shortens this string to `new_len` bytes, failing if `new_len` is not on a UTF-8 char boundary.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::truncate)]
+        pub fn truncate(&mut self, new_len: usize) {
+            self.0.truncate(new_len);
+        }
+
+        /// Inserts a single `char` at UTF-8 byte offset `idx`.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::insert)]
+        pub fn insert(&mut self, idx: usize, ch: char) {
+            self.0.insert(idx, ch);
+        }
+
+        /// Inserts a string slice at UTF-8 byte offset `idx`.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::insert_str)]
+        pub fn insert_str(&mut self, idx: usize, value: &str) {
+            self.0.insert_str(idx, value);
+        }
+
+        /// Removes and returns the `char` at UTF-8 byte offset `idx`.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::remove)]
+        pub fn remove(&mut self, idx: usize) -> char {
+            self.0.remove(idx)
+        }
+
+        /// Splits this string into two at UTF-8 byte offset `at`, returning `[at..len]`.
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::split_off)]
+        pub fn split_off(&mut self, at: usize) -> String {
+            Self(self.0.split_off(at))
+        }
+
         /// Truncates this string, removing all contents.
         #[export_rils]
         #[rils_context(rils_stdlib::stdlib::string::context::clear)]
         pub fn clear(&mut self) {
             self.0.clear();
+        }
+    }
+
+    #[rils_source_impl]
+    impl string {
+        /// Retains only the characters specified by `predicate`, preserving order.
+        fn retain<F: core::ops::FnMut<(char,), bool>>(&mut self, predicate: F) {
+            let mut kept = string::with_capacity(self.len());
+            for ch in self.chars() {
+                if predicate(ch) {
+                    kept.push(ch);
+                }
+            }
+            *self = kept;
         }
     }
 

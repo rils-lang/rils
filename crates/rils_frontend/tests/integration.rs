@@ -56,6 +56,7 @@ mod sequence_search_constraints;
 mod shared_reference_extraction;
 mod stable_identities;
 mod strict_impl_matching;
+mod string_parse_methods_and_deref;
 mod structural_sequences;
 mod sum_constructor_types;
 mod sum_shadowing;

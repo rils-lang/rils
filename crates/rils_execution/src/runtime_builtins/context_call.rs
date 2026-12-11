@@ -323,6 +323,14 @@ impl<E> NativeCallContext for Context<'_, E> {
         value.type_name()
     }
 
+    fn is_slice(&self, value: &Value) -> bool {
+        value.as_reference().is_some_and(|reference| {
+            reference
+                .projection_referent()
+                .map_or(reference.is_slice_view(), |inner| inner.is_slice_view())
+        })
+    }
+
     fn format_value(
         &mut self,
         value: &Value,
@@ -690,6 +698,32 @@ impl<E> NativeCallContext for Context<'_, E> {
                 .ok_or("expected string or str receiver")?
         };
         let sliced = reference.slice_str(start, end)?;
+        Ok(Value::from_reference(Rc::new(sliced)))
+    }
+
+    fn slice_bytes(&self, receiver: &Value) -> Result<Value, Self::Error> {
+        let reference = if let Some(reference) = receiver.as_reference() {
+            reference
+        } else {
+            receiver_reference(receiver)?
+                .as_reference()
+                .ok_or("expected string or str receiver")?
+        };
+        let u8_ty = Type::Integer(crate::IntegerType::U8);
+        let vec_ty = Type::Named {
+            name: "Vec".into(),
+            arguments: vec![u8_ty.clone()],
+        };
+        let vec_layout = self.layout(&vec_ty)?;
+        let item_layout = DynamicLayout::copy_of::<u8>(u8_ty);
+        let (bytes, guard) = reference.bytes_and_guard()?;
+        let elements = bytes
+            .into_iter()
+            .map(|byte| DynamicValue::from_rust(item_layout.clone(), byte))
+            .collect::<Result<Vec<_>, _>>()?;
+        let sequence = DynamicValue::sequence(vec_layout, elements)?;
+        let value = self.publish(sequence)?;
+        let sliced = crate::value::ReferenceValue::new_guarded_slice(value, guard);
         Ok(Value::from_reference(Rc::new(sliced)))
     }
 }
