@@ -898,7 +898,12 @@ fn rils_numeric_files_supply_intrinsics_constants_and_docs() {
 
     assert_eq!(
         builtin_module_members("core::num"),
-        &["TryFromFloatError", "TryFromIntError"]
+        &[
+            "ParseFloatError",
+            "ParseIntError",
+            "TryFromFloatError",
+            "TryFromIntError"
+        ]
     );
     assert!(rils_builtins::native_implements("TryFromIntError", "Copy"));
     assert!(rils_builtins::native_implements(
