@@ -352,7 +352,7 @@ impl VirtualMachine<'_> {
 
     /// Computes `(hash, Option<slot>)` for `key_ptr` inside a `HashMap`/`HashSet`.
     #[inline]
-    unsafe fn hash_lookup(
+    pub(in crate::image) unsafe fn hash_lookup(
         &mut self,
         cell: &Rc<RawCollectionCell>,
         key_ptr: *const u8,
@@ -399,7 +399,7 @@ impl VirtualMachine<'_> {
 
     /// Zero-allocation `&str` lookup inside a `String`-keyed `HashMap`/`HashSet`.
     #[inline(always)]
-    unsafe fn hash_lookup_str_cell(
+    pub(in crate::image) unsafe fn hash_lookup_str_cell(
         cell: &RawCollectionCell,
         query: &str,
         key_offset: u32,

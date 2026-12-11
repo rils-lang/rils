@@ -59,6 +59,7 @@ impl Checker<'_> {
             } else {
                 AccessKind::BorrowShared
             };
+            self.comparison_indices(target);
             self.check_access(&place, access, context_expr.or(Some(target)), span);
             let region = self.scopes.last().unwrap().region;
             let loan_id = self.alloc_loan(place, mutable, region);

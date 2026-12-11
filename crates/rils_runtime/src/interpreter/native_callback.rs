@@ -181,6 +181,33 @@ impl Interpreter {
             .map_err(|message| RuntimeError::new(message, span))
     }
 
+    pub(super) fn lookup_map_slot(
+        &mut self,
+        is_hash_map: bool,
+        owner: &Value,
+        key: &Value,
+        environment: &EnvironmentRef,
+        span: Span,
+    ) -> Result<Option<usize>, RuntimeError> {
+        let declarations =
+            crate::runtime_builtins::NativeOwnedContext::from_environment(&environment.borrow());
+        crate::runtime_builtins::lookup_map_slot(
+            is_hash_map,
+            owner,
+            key,
+            &declarations,
+            &mut |receiver, trait_name, method, arguments| {
+                self.invoke_context_trait(receiver, trait_name, method, arguments, span)
+            },
+        )
+        .map_err(|error| match error {
+            crate::runtime_builtins::NativeCallError::Bridge(message) => {
+                RuntimeError::new(message, span)
+            }
+            crate::runtime_builtins::NativeCallError::Callback(error) => error,
+        })
+    }
+
     pub(super) fn call_native_owned_symbol(
         &mut self,
         symbol: &str,

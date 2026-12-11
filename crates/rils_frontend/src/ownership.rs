@@ -887,6 +887,7 @@ impl<'a> Checker<'a> {
             }
             return self.typed_value(target);
         };
+        self.comparison_indices(target);
         if let Some(binding) = self.lookup(&root).cloned() {
             if binding.moved {
                 self.diagnostic(format!("cannot reference moved value `{root}`"), span);
@@ -974,6 +975,7 @@ impl<'a> Checker<'a> {
     fn implicit_reborrow_place(&mut self, expression: &Expr, mutable: bool) -> ExpressionValue {
         let span = expression.span();
         if let Some((root, _)) = place_root(expression) {
+            self.comparison_indices(expression);
             if let Some(binding) = self.lookup(&root).cloned() {
                 if mutable && binding.guard_read_only {
                     self.diagnostic(

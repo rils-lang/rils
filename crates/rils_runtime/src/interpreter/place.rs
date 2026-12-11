@@ -300,6 +300,53 @@ impl Place {
         }
     }
 
+    /// Borrow a place read-only for map key lookup without eagerly taking a mutable guard.
+    pub(super) fn read_only_receiver(&self, span: Span) -> Result<Value, RuntimeError> {
+        match self {
+            Self::NativeField { place, source, .. } => {
+                if let Some(reference) = place
+                    .stored_reference()
+                    .map_err(|message| RuntimeError::new(message, span))?
+                {
+                    return Ok(Value::from_reference(reference));
+                }
+                Ok(Value::from_reference(Rc::new(
+                    place
+                        .borrow(
+                            false,
+                            source
+                                .clone()
+                                .map(|slot| Rc::new(ReferenceValue::new_storage(slot, false))),
+                        )
+                        .map_err(|message| RuntimeError::new(message, span))?,
+                )))
+            }
+            Self::DynamicIndexedElement {
+                sequence,
+                codec,
+                index,
+                guard,
+                ..
+            } => Ok(Value::from_reference(Rc::new(
+                ReferenceValue::new_guarded_dynamic_indexed_element_with_codec(
+                    sequence.clone(),
+                    *index,
+                    false,
+                    guard.clone(),
+                    Some(codec.clone()),
+                )
+                .map_err(|message| RuntimeError::new(message, span))?,
+            ))),
+            Self::Reference { reference } => Ok(Value::from_reference(reference.clone())),
+            Self::Storage { slot, name } => slot
+                .borrow()
+                .with_value(|value| Ok(value.clone()))
+                .map_err(|_| {
+                    RuntimeError::new(format!("cannot access moved value `{name}`"), span)
+                }),
+        }
+    }
+
     pub(super) fn projection_guard(
         &self,
         span: Span,
@@ -631,6 +678,119 @@ impl Interpreter {
                 )?;
                 let mutable = owner.is_mutable();
                 let owner_name = owner.description();
+                if let Some(owner_ty) = self.place_value_type(&owner, span)?
+                    && let Some(owner_kind) =
+                        rils_frontend::standard_library::builtin_owner_name(&owner_ty)
+                    && matches!(owner_kind, "HashMap" | "BTreeMap")
+                {
+                    let is_hash_map = owner_kind == "HashMap";
+                    let key = self.evaluate(index, environment.clone())?;
+                    if key.as_reference().is_none() {
+                        return Err(RuntimeError::new(
+                            format!("`{owner_kind}` index must be a reference"),
+                            span,
+                        ));
+                    }
+                    let lookup_owner = owner.read_only_receiver(span)?;
+                    let slot =
+                        self.lookup_map_slot(is_hash_map, &lookup_owner, &key, environment, span)?;
+                    drop(lookup_owner);
+                    drop(key);
+                    let Some(slot) = slot else {
+                        return Err(RuntimeError::new("no entry found for key", span));
+                    };
+                    if let Some(base_place) = owner.native_owner(span)? {
+                        let value_place = base_place
+                            .project(rils_value::DynamicPathStep::Index(slot))
+                            .and_then(|entry| entry.project(rils_value::DynamicPathStep::Field(1)))
+                            .map_err(|message| RuntimeError::new(message, span))?;
+                        return Ok(Place::NativeField {
+                            indexed: true,
+                            place: value_place,
+                            name: slot.to_string(),
+                            owner: owner_name,
+                            mutable,
+                            source: owner.native_source(),
+                        });
+                    }
+                    let codec = {
+                        let (structs, enums) = environment.borrow().visible_type_definitions();
+                        Rc::new(
+                            rils_execution::value::record_codec::NativeRecordCodec::with_definitions(
+                                &structs, &enums,
+                            ),
+                        )
+                    };
+                    let steps = [
+                        rils_value::DynamicPathStep::Index(slot),
+                        rils_value::DynamicPathStep::Field(1),
+                    ];
+                    if let Place::DynamicIndexedElement {
+                        sequence,
+                        codec: elem_codec,
+                        index,
+                        mutable: owner_mutable,
+                        guard,
+                        ..
+                    } = owner
+                    {
+                        let access_mut = mutable_access && owner_mutable;
+                        let reference = Rc::new(
+                            ReferenceValue::new_guarded_dynamic_indexed_element_with_codec(
+                                sequence,
+                                index,
+                                access_mut,
+                                guard,
+                                Some(elem_codec),
+                            )
+                            .map_err(|message| RuntimeError::new(message, span))?,
+                        );
+                        let projected = reference
+                            .project_native_steps_with_codec(&steps, access_mut, Some(codec))
+                            .map_err(|message| RuntimeError::new(message, span))?
+                            .ok_or_else(|| {
+                                RuntimeError::new("map value has no native projection", span)
+                            })?;
+                        return Ok(Place::Reference {
+                            reference: Rc::new(projected),
+                        });
+                    }
+                    if let Some(reference) = owner.projection_guard(span)? {
+                        let projected = reference
+                            .project_native_steps_with_codec(&steps, reference.mutable, Some(codec))
+                            .map_err(|message| RuntimeError::new(message, span))?
+                            .ok_or_else(|| {
+                                RuntimeError::new("map value has no native projection", span)
+                            })?;
+                        return Ok(Place::Reference {
+                            reference: Rc::new(projected),
+                        });
+                    }
+                    let value = owner.read_only_receiver(span)?;
+                    let Value::Dynamic(object) = value else {
+                        return Err(RuntimeError::new(
+                            format!("`{owner_kind}` requires native storage"),
+                            span,
+                        ));
+                    };
+                    let base_place =
+                        rils_execution::value::native_instance::NativeInstancePlace::with_codec(
+                            object, codec,
+                        )
+                        .map_err(|message| RuntimeError::new(message, span))?;
+                    let value_place = base_place
+                        .project(rils_value::DynamicPathStep::Index(slot))
+                        .and_then(|entry| entry.project(rils_value::DynamicPathStep::Field(1)))
+                        .map_err(|message| RuntimeError::new(message, span))?;
+                    return Ok(Place::NativeField {
+                        indexed: true,
+                        place: value_place,
+                        name: slot.to_string(),
+                        owner: owner_name,
+                        mutable,
+                        source: owner.native_source(),
+                    });
+                }
                 let index = self.evaluate(index, environment.clone())?;
                 let Ok(index) = index.get_cloned::<usize>() else {
                     return Err(RuntimeError::new("collection indices must be usize", span));

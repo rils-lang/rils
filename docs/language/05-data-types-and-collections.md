@@ -305,11 +305,12 @@ let highest = priorities.pop(); // Some(5)
 ## BTreeMap
 
 `BTreeMap<K, V>` 是按键排序的拥有型 Map，可从 prelude 或 `std::collections` 访问，实现了 `Default`、`Clone`（`K: Clone, V: Clone`）、`PartialEq`（`K: PartialEq, V: PartialEq`，按键序比较、不要求 `Ord`）、`Eq`（`K: Eq, V: Eq`）、`Debug`（`K: Debug, V: Debug`，以 `{k: v, ...}` 格式化）、`IntoIterator`、`FromIterator`、`Extend` 与 `From`。
-支持 `new/len/is_empty/clear/contains_key/insert/get_cloned/remove/retain`，
+支持 `new/len/is_empty/clear/contains_key/insert/get/get_mut/get_key_value/get_cloned/remove/retain`，
+其中 `get(&self, key: &K) -> Option<&V>`、`get_mut(&mut self, key: &K) -> Option<&mut V>` 与 `get_key_value(&self, key: &K) -> Option<(&K, &V)>` 直接借用原条目而不克隆值，遵循词法引用不逃逸、独占可变借用与 NLL 释放规则（返回值仅绑定接收者 Map 生命周期，不受临时查询键实参限制；对 `string` 键支持 `&str` 与 `&string` 零分配查找）。`BTreeMap<K, V>` 同时支持下标索引 place（`map[&k]`、`map["lit"]`、`&map[&k]`、`&mut map[&k]`、`map[&k] = value`、`map[&k].field` 与链式 `nested[&k1][&k2]`）：值位置直接读取仅支持 `Copy` 值（非 `Copy` 值请借用或使用 `get`/`get_mut`），赋值仅原地更新已有键，缺失键统一返回运行时错误 `"no entry found for key"` 而不会静默插入；索引借用按整个容器保守检查并在索引完成后立即释放键引用。
 `first_key_cloned/last_key_cloned` 返回两端键的显式克隆，`pop_first/pop_last` 原地移除并返回最小/最大键值对 `Option<(K, V)>`（不要求额外 trait 约束）；`into_iter()` 或直接用于 `for` 会消费 Map，
 按键从小到大产生 `(K, V)`，返回的具体类型是 `core::collections::BTreeMapIntoIter<K, V>`。
 `iter()`、`iter_mut()`、`keys()`、`values()`、`values_mut()` 分别按键序借用产出 `(&K, &V)`、`(&K, &mut V)`、`&K`、`&V` 与 `&mut V`，均不会消费 Map；`retain(predicate)`（`FnMut<(&K, &mut V), bool>`）按键序原地筛选并允许修改值，不要求 `K: Ord`。
-键查找/插入/删除要求 `K: Ord`，包括用户定义的 `Ord` 实现；`get_cloned` 要求 `V: Clone`，
+键查找/插入/删除与下标索引要求 `K: Ord`，包括用户定义的 `Ord` 实现；`get_cloned` 要求 `V: Clone`，
 两端键的克隆要求 `K: Clone`。浮点类型只实现偏序，不能直接用于这些有序键操作。
 
 ```rust
@@ -323,8 +324,8 @@ for entry in scores {
 ```
 
 `BTreeSet<T>` 实现了 `Default`、`Clone`（`T: Clone`）、`PartialEq`（`T: PartialEq`，按升序比较、不要求 `Ord`）、`Eq`（`T: Eq`）、`Debug`（`T: Debug`，以 `{v, ...}` 格式化）、`IntoIterator`、`FromIterator`、`Extend` 与 `From`，提供
-`new/len/is_empty/clear/contains/insert/remove/retain`、`first_cloned/last_cloned`、`pop_first/pop_last`（无额外 trait 约束），
-以及 `is_subset/is_superset/is_disjoint/union/intersection/difference/symmetric_difference`。
+`new/len/is_empty/clear/get/contains/insert/remove/retain`、`first_cloned/last_cloned`、`pop_first/pop_last`（无额外 trait 约束），
+以及 `is_subset/is_superset/is_disjoint/union/intersection/difference/symmetric_difference`。其中 `get(&self, value: &T) -> Option<&T>` 仅提供只读词法借用（不提供 `get_mut` 或下标索引以维护有序不变量；`string` 元素接受 `&str` / `&string` 零分配查找）。
 集合运算返回新的拥有型 Set；`into_iter()` 返回 `core::collections::BTreeSetIntoIter<T>`，直接用于 `for` 也会消费 Set 并按升序遍历。
 `iter()` 产生按升序排列的 `&T`，且保留原 Set。
 集合关系查询要求 `T: Ord`，产生新集合的运算还要求 `T: Clone`。比较失败时，插入、删除和堆调整不会提交部分结构修改。
@@ -374,10 +375,10 @@ let first = ranks.first_cloned().unwrap(); // first.number == 2
 | `Clone` | Map 要求 `K: Clone, V: Clone`；Set 要求 `T: Clone`（不要求 `Eq + Hash`） |
 | `PartialEq` / `Eq` | Map 要求 `K: Eq + Hash` 且 `V: PartialEq`（`Eq` 要求 `V: Eq`）；Set 要求 `T: Eq + Hash`（与插入顺序无关） |
 | `Debug`（`{:?}` / `{:#?}`） | Map 要求 `K: Debug, V: Debug`（`{k: v}`）；Set 要求 `T: Debug`（`{v}`） |
-| Map 的 `insert`、`remove`、`contains_key` | `K: Eq + Hash` |
+| Map 的 `insert`、`remove`、`contains_key`、`get`、`get_mut`、`get_key_value` 与下标索引 `map[&k]` | `K: Eq + Hash` |
 | Map 的 `get_cloned` | `K: Eq + Hash` 且 `V: Clone` |
 | Map 的 `keys_cloned` / `values_cloned` | 分别要求 `K: Clone` / `V: Clone` |
-| Set 的 `insert`、`remove`、`contains` 及集合关系查询 | `T: Eq + Hash` |
+| Set 的 `insert`、`remove`、`get`、`contains` 及集合关系查询 | `T: Eq + Hash` |
 | Set 的 `union`、`intersection`、`difference`、`symmetric_difference` | `T: Eq + Hash + Clone` |
 
 因此可以构造空的 `HashMap<f64, i32>` 并查询长度，但不能调用其键操作。泛型函数即使尚未调用，
@@ -389,7 +390,7 @@ let first = ranks.first_cloned().unwrap(); // first.number == 2
 两种容器都提供 `iter()`：Map 产生 `(&K, &V)`，Set 产生 `&T`；哈希容器的遍历顺序不保证固定。
 借用迭代器或其产出的引用仍存活时，不能结构修改原集合。投影的比较、原生集合键查询和 Rust 借用读取持有原条目的共享访问 guard，不复制键或值。原生组合投影保留布局与声明上下文，访问冲突、已移出值或失效条目返回错误。Map/Set 的消费式迭代直接移动键和值，独占字符串与原生复合键不重建负载；若 Map 含已移出的 value，或集合正被借用/访问，则在取出条目前报错并保留集合内容。
 
-原生 Map/Set 的 `contains_key` / `contains`、`get_cloned`、`remove` 直接借用查询键，
+原生 Map/Set 的 `get` / `get_mut` / `get_key_value`、`contains_key` / `contains`、`get_cloned`、`remove` 以及 Map 下标索引直接借用查询键，
 支持 Option/Result、tuple、数组及合法用户类型的组合，不要求查询键实现 Clone。
 `get_cloned` 仍需复制返回值。查询检查完整键类型，用户 struct/enum 仍须实现 `Eq + Hash`；
 字段可 Copy 不会自动使用户类型成为 Copy。哈希集合调用键的 `Hash`，哈希相同时再调用
@@ -420,22 +421,22 @@ HashMap/BTreeMap 的 `insert/get_cloned/remove`、BTreeMap 的 `first_key_cloned
 let mut scores: HashMap<string, i32> = HashMap::new();
 let player = string::from("alice");
 scores.insert(player.clone(), 42);
-let score = scores.get_cloned("alice"); // 零分配 &str 查找，也接受 &player
+let borrowed = scores.get("alice");     // Option<&i32>，零分配 &str 查找，也接受 &player
+if let Some(v) = scores.get_mut("alice") {
+    *v = *v + 1;
+}
+scores["alice"] = 50;                   // 原位更新已有键；缺失键返回运行时错误 "no entry found for key"
+let current = scores["alice"];          // 50（仅 Copy 值可直接按值读取）
 let previous = scores.remove(&player);  // Option<i32>
 
 let mut tags: HashSet<string> = HashSet::new();
 tags.insert("player".to_string());
-tags.insert("online".to_string());
+let found = tags.get("player");         // Option<&string>（Set 仅提供只读 get，不支持 get_mut 或索引）
 ```
 
-Map 提供 `len/is_empty/clear/contains_key/insert/get_cloned/remove/retain` 以及借用迭代器 `iter`/`iter_mut`/`keys`/`values`/`values_mut`。Map value 可以在局部作用域中携带引用；
-`get_cloned` 返回对应值的副本（引用值会复制引用本身）。`keys_cloned`、`values_cloned`
-和消费 Map 的 `into_iter` 分别产生键、值以及 `(K, V)` 的拥有型迭代器；`string` 键的查询与删除均接受 `&str`（以及 `&string`）实现零分配查找。
+Map 提供 `len/is_empty/clear/contains_key/insert/get/get_mut/get_key_value/get_cloned/remove/retain`、下标索引 place（`map[&k]`、`&map[&k]`、`&mut map[&k]`、`map[&k] = v`、`map[&k].field`、`nested[&k1][&k2]`）以及借用迭代器 `iter`/`iter_mut`/`keys`/`values`/`values_mut`。Map value 可以在局部作用域中携带引用；`get`/`get_mut`/`get_key_value` 与索引借用均只绑定接收者 Map 生命周期（不受临时查询键限制）、按整个容器保守检查借用冲突并在 NLL 最后使用点释放租约；`get_cloned` 返回对应值的副本（引用值会复制引用本身）。`keys_cloned`、`values_cloned` 和消费 Map 的 `into_iter` 分别产生键、值以及 `(K, V)` 的拥有型迭代器；`string` 键的查询、索引与删除均接受 `&str`（以及 `&string`）实现零分配查找。
 
-Set 还提供 `retain`、`is_subset/is_superset/is_disjoint` 与
-`union/intersection/difference/symmetric_difference`。集合代数返回新的拥有型 Set。Map 和 Set
-都可直接用于 `for`（消费集合）或通过 `iter()` 借用遍历。借用查询回调与 Map 索引 place
-留待后续实现。
+Set 还提供只读借用查询 `get(&self, value: &T) -> Option<&T>`（为维护哈希/有序不变量不提供 `get_mut` 或下标索引）、`retain`、`is_subset/is_superset/is_disjoint` 与 `union/intersection/difference/symmetric_difference`。集合代数返回新的拥有型 Set。Map 和 Set 都可直接用于 `for`（消费集合）或通过 `iter()` 借用遍历。
 
 ## Cell
 

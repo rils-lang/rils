@@ -556,6 +556,7 @@ fn count_slot_mentions(
             match step {
                 CompiledPlaceStep::ArrayIndex { index_off, .. }
                 | CompiledPlaceStep::SliceIndex { index_off, .. }
+                | CompiledPlaceStep::MapIndex { index_off, .. }
                 | CompiledPlaceStep::DynamicIndex { index_off } => bump(*index_off),
                 _ => {}
             }

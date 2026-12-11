@@ -1764,6 +1764,7 @@ fn pass_forward_and_fuse_imm(
                                 }
                                 CompiledPlaceStep::DerefRef { .. }
                                 | CompiledPlaceStep::Field { .. }
+                                | CompiledPlaceStep::MapIndex { .. }
                                 | CompiledPlaceStep::DynamicField { .. } => {}
                             }
                         }

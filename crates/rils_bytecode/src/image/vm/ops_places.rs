@@ -23,7 +23,7 @@ use crate::image::{
     vm_op::{CompiledPlace, CompiledPlaceStep, SlotRef},
 };
 
-enum PlaceCursor {
+pub(super) enum PlaceCursor {
     Direct {
         ptr: *mut u8,
         layout_id: LayoutId,
@@ -51,7 +51,7 @@ enum PlaceCursor {
 
 impl VirtualMachine<'_> {
     fn walk_place(
-        &self,
+        &mut self,
         base: *mut u8,
         plan: &FramePlan,
         place: &CompiledPlace,
@@ -91,13 +91,37 @@ impl VirtualMachine<'_> {
     }
 
     fn advance_place_step(
-        &self,
+        &mut self,
         base: *mut u8,
         cursor: PlaceCursor,
         step: &CompiledPlaceStep,
         acquire_lease: bool,
         span: Span,
     ) -> Result<PlaceCursor, BytecodeError> {
+        if let CompiledPlaceStep::MapIndex {
+            index_off,
+            index_layout,
+            key_offset,
+            val_offset,
+            val_layout,
+            str_ref_key,
+            kind,
+        } = step
+        {
+            return self.advance_map_index_step(
+                base,
+                cursor,
+                *index_off,
+                *index_layout,
+                *key_offset,
+                *val_offset,
+                *val_layout,
+                *str_ref_key,
+                kind,
+                acquire_lease,
+                span,
+            );
+        }
         let layouts = self.layouts();
         match (cursor, step) {
             (
@@ -775,24 +799,27 @@ impl VirtualMachine<'_> {
                     via_index,
                 })
             }
+            (_, CompiledPlaceStep::MapIndex { .. }) => {
+                unreachable!("MapIndex handled before cursor match")
+            }
         }
     }
 
     pub(super) fn exec_take_place(
-        &self,
+        &mut self,
         base: *mut u8,
         plan: &FramePlan,
         dst: SlotRef,
         place: &CompiledPlace,
         span: Span,
     ) -> Result<(), BytecodeError> {
-        let layouts = self.layouts();
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
 
         // Fast path: single DynamicIndex step directly on a `Vec<T>` local without wrapping ReferenceValue.
         if place.steps.len() == 1
             && let CompiledPlaceStep::DynamicIndex { index_off, .. } = place.steps[0]
         {
+            let layouts = self.layouts();
             let resolved = self.resolve_local(base, plan, place.local as usize, span)?;
             self.check_local_initialized(&resolved, span)?;
             match layouts.get(resolved.layout_id).kind {
@@ -844,6 +871,7 @@ impl VirtualMachine<'_> {
         }
 
         let cursor = self.walk_place(base, plan, place, false, span)?;
+        let layouts = self.layouts();
         match cursor {
             PlaceCursor::Direct {
                 ptr,
@@ -980,20 +1008,20 @@ impl VirtualMachine<'_> {
     }
 
     pub(super) fn exec_store_place(
-        &self,
+        &mut self,
         base: *mut u8,
         plan: &FramePlan,
         place: &CompiledPlace,
         src: SlotRef,
         span: Span,
     ) -> Result<(), BytecodeError> {
-        let layouts = self.layouts();
         let src_ptr = unsafe { base.add(src.byte_offset as usize) };
 
         // Fast path: single DynamicIndex step directly on a `Vec<T>` local.
         if place.steps.len() == 1
             && let CompiledPlaceStep::DynamicIndex { index_off, .. } = place.steps[0]
         {
+            let layouts = self.layouts();
             let resolved = self.resolve_local(base, plan, place.local as usize, span)?;
             if !resolved.mutable {
                 return Err(BytecodeError::new(
@@ -1074,6 +1102,7 @@ impl VirtualMachine<'_> {
         }
 
         let cursor = self.walk_place(base, plan, place, true, span)?;
+        let layouts = self.layouts();
         match cursor {
             PlaceCursor::Direct {
                 ptr,
@@ -1187,7 +1216,7 @@ impl VirtualMachine<'_> {
     }
 
     pub(super) fn exec_borrow_place(
-        &self,
+        &mut self,
         base: *mut u8,
         plan: &FramePlan,
         dst: SlotRef,

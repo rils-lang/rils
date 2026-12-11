@@ -399,6 +399,7 @@ fn count_place_reads(place: &CompiledPlace, add: &mut impl FnMut(u32)) {
         match step {
             CompiledPlaceStep::ArrayIndex { index_off, .. }
             | CompiledPlaceStep::SliceIndex { index_off, .. }
+            | CompiledPlaceStep::MapIndex { index_off, .. }
             | CompiledPlaceStep::DynamicIndex { index_off } => add(*index_off),
             CompiledPlaceStep::DerefRef { .. }
             | CompiledPlaceStep::Field { .. }

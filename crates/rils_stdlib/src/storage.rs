@@ -21,6 +21,7 @@ mod collections;
 mod collections_native;
 mod collections_rust;
 pub mod hashed;
+pub mod lookup;
 pub mod ordered;
 pub mod retain;
 pub mod sequence_context;

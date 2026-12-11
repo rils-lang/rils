@@ -16,6 +16,13 @@ pub trait SetSearch<Q> {
     fn contains(&self, value: &Q, policy: KeyPolicy) -> Self::SearchOutput;
 }
 
+pub trait SetGet<Q> {
+    type GetOutput<'a>
+    where
+        Self: 'a;
+    fn get(&self, value: &Q, policy: KeyPolicy) -> Self::GetOutput<'_>;
+}
+
 pub trait SetRelations {
     type RelationOutput;
     fn is_subset(&self, other: &Self, policy: KeyPolicy) -> Self::RelationOutput;
@@ -65,6 +72,24 @@ pub trait MapRemove<Q> {
 pub trait MapSearch<Q> {
     type SearchOutput;
     fn contains_key(&self, key: &Q, policy: KeyPolicy) -> Self::SearchOutput;
+}
+
+pub trait MapGet<Q> {
+    type GetOutput<'a>
+    where
+        Self: 'a;
+    type GetKeyValueOutput<'a>
+    where
+        Self: 'a;
+    fn get(&self, key: &Q, policy: KeyPolicy) -> Self::GetOutput<'_>;
+    fn get_key_value(&self, key: &Q, policy: KeyPolicy) -> Self::GetKeyValueOutput<'_>;
+}
+
+pub trait MapGetMut<Q> {
+    type GetMutOutput<'a>
+    where
+        Self: 'a;
+    fn get_mut(&mut self, key: &Q, policy: KeyPolicy) -> Self::GetMutOutput<'_>;
 }
 
 pub trait MapClone<Q> {

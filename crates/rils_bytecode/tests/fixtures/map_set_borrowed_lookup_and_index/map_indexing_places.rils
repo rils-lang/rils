@@ -1,0 +1,127 @@
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+impl Point {
+    fn sum(&self) -> i32 {
+        self.x + self.y
+    }
+
+    fn bump(&mut self, dx: i32, dy: i32) {
+        self.x = self.x + dx;
+        self.y = self.y + dy;
+    }
+}
+
+struct Holder {
+    map: HashMap<string, i32>,
+}
+
+fn read_nested(m: &HashMap<string, HashMap<i32, Vec<i32>>>) -> &Vec<i32> {
+    &m["group"][&1]
+}
+
+fn mut_btree_point(m: &mut BTreeMap<string, Point>) -> &mut Point {
+    &mut m["p"]
+}
+
+fn run() -> bool {
+let mut ok = true;
+
+// HashMap<string, i32>: Copy read, assign, compound assign, borrow, key mutation after borrow
+let mut hm: HashMap<string, i32> = HashMap::new();
+hm.insert(string::from("a"), 10);
+hm.insert(string::from("b"), 20);
+
+let mut k = string::from("a");
+ok = ok && hm["a"] == 10 && hm[&k] == 10;
+let r_a = &hm[&k];
+k.push_str("_changed");
+ok = ok && *r_a == 10 && k == "a_changed";
+
+hm["a"] = 15;
+hm["b"] = hm["b"] + 7;
+ok = ok && hm["a"] == 15 && hm["b"] == 27;
+
+let ra = &hm["a"];
+let rb = &hm["b"];
+ok = ok && (*ra + *rb == 42);
+
+let rm = &mut hm["a"];
+*rm = 100;
+ok = ok && hm["a"] == 100;
+
+// HashMap<string, Point>: field read/write and method calls through indexing
+let mut pts: HashMap<string, Point> = HashMap::new();
+pts.insert(string::from("p1"), Point { x: 2, y: 3 });
+ok = ok && pts["p1"].sum() == 5;
+pts["p1"].bump(4, 6);
+pts["p1"].x = 10;
+ok = ok && pts["p1"].x == 10 && pts["p1"].y == 9 && pts["p1"].sum() == 19;
+
+// BTreeMap<string, Point> & BTreeMap<i32, i32>
+let mut bpts: BTreeMap<string, Point> = BTreeMap::new();
+bpts.insert(string::from("p"), Point { x: 1, y: 2 });
+let p_mut = mut_btree_point(&mut bpts);
+p_mut.bump(9, 8);
+ok = ok && bpts["p"].x == 10 && bpts["p"].y == 10;
+
+let mut bmi: BTreeMap<i32, i32> = BTreeMap::new();
+bmi.insert(5, 50);
+bmi.insert(2, 20);
+bmi[&5] = bmi[&5] + 5;
+let b5 = &bmi[&5];
+let b2 = &bmi[&2];
+ok = ok && *b5 == 55 && *b2 == 20;
+
+// Nested HashMap<string, HashMap<i32, Vec<i32>>>
+let mut nested: HashMap<string, HashMap<i32, Vec<i32>>> = HashMap::new();
+let mut inner: HashMap<i32, Vec<i32>> = HashMap::new();
+inner.insert(1, vec![10, 20]);
+nested.insert(string::from("group"), inner);
+nested["group"][&1].push(30);
+let v_ref = read_nested(&nested);
+ok = ok && v_ref.len() == 3usize && v_ref[2] == 30;
+if let Some(inner_v) = nested["group"].get(&1) {
+    ok = ok && inner_v[0] == 10 && inner_v[2] == 30;
+} else {
+    ok = false;
+}
+let elem_ref = &nested["group"][&1][1];
+ok = ok && *elem_ref == 20;
+
+// Struct field holding HashMap: concurrent shared borrows must not lock mutably
+let mut holder = Holder { map: HashMap::new() };
+holder.map.insert(string::from("x"), 3);
+holder.map.insert(string::from("y"), 4);
+let hx = &holder.map["x"];
+let hy = &holder.map["y"];
+ok = ok && (*hx + *hy == 7);
+holder.map["x"] = 30;
+ok = ok && holder.map["x"] == 30;
+
+// Vec<HashMap<string, i32>>: concurrent shared borrows & mutable update
+let mut vm: Vec<HashMap<string, i32>> = Vec::new();
+let mut m0: HashMap<string, i32> = HashMap::new();
+m0.insert(string::from("k1"), 7);
+m0.insert(string::from("k2"), 8);
+vm.push(m0);
+let v1 = &vm[0]["k1"];
+let v2 = &vm[0]["k2"];
+ok = ok && (*v1 + *v2 == 15);
+vm[0]["k1"] = 70;
+ok = ok && vm[0]["k1"] == 70;
+
+// Box<HashMap<string, i32>> through Deref / DerefMut
+let mut boxed = Box::new(HashMap::<string, i32>::new());
+boxed.insert(string::from("box_k"), 11);
+ok = ok && boxed["box_k"] == 11;
+boxed["box_k"] = 22;
+let br = &boxed["box_k"];
+ok = ok && *br == 22;
+
+ok
+}
+
+run()

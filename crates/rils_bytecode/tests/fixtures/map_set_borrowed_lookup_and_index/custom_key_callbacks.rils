@@ -1,0 +1,138 @@
+use core::cmp::{Eq, Ord, Ordering, PartialEq, PartialOrd};
+use core::hash::{Hash, Hasher};
+
+struct Key {
+    bucket: i32,
+    id: i32,
+}
+
+impl PartialEq for Key {
+    fn eq(&self, other: &Key) -> bool {
+        self.bucket == other.bucket && self.id == other.id
+    }
+}
+
+impl Eq for Key {}
+
+impl Hash for Key {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Deliberately hash only `bucket` to exercise hash-collision candidate probing.
+        self.bucket.hash(state);
+    }
+}
+
+impl PartialOrd for Key {
+    fn partial_cmp(&self, other: &Key) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Key {
+    fn cmp(&self, other: &Key) -> Ordering {
+        match self.bucket.cmp(&other.bucket) {
+            Ordering::Equal => self.id.cmp(&other.id),
+            ord => ord,
+        }
+    }
+}
+
+fn run() -> bool {
+let mut ok = true;
+
+// HashMap<Key, i32> with deliberate hash collisions
+let mut hm: HashMap<Key, i32> = HashMap::new();
+hm.insert(Key { bucket: 1, id: 10 }, 100);
+hm.insert(Key { bucket: 1, id: 20 }, 200);
+hm.insert(Key { bucket: 2, id: 30 }, 300);
+
+let k10 = Key { bucket: 1, id: 10 };
+let k20 = Key { bucket: 1, id: 20 };
+let k_miss = Key { bucket: 1, id: 99 };
+
+if let Some(v) = hm.get(&k20) {
+    ok = ok && *v == 200;
+} else {
+    ok = false;
+}
+ok = ok && hm.get(&k_miss).is_none();
+
+if let Some((k, v)) = hm.get_key_value(&k10) {
+    ok = ok && k.bucket == 1 && k.id == 10 && *v == 100;
+} else {
+    ok = false;
+}
+
+if let Some(v) = hm.get_mut(&k20) {
+    *v = *v + 50;
+} else {
+    ok = false;
+}
+ok = ok && hm[&k20] == 250;
+
+hm[&k10] = 111;
+let r10 = &hm[&k10];
+let r20 = &hm[&k20];
+ok = ok && *r10 == 111 && *r20 == 250;
+
+let rm = &mut hm[&k10];
+*rm = 123;
+ok = ok && hm[&k10] == 123;
+
+// HashSet<Key> with collision probing
+let mut hs: HashSet<Key> = HashSet::new();
+hs.insert(Key { bucket: 1, id: 10 });
+hs.insert(Key { bucket: 1, id: 20 });
+if let Some(k) = hs.get(&k20) {
+    ok = ok && k.id == 20;
+} else {
+    ok = false;
+}
+ok = ok && hs.get(&k_miss).is_none();
+
+// BTreeMap<Key, i32> with custom Ord
+let mut bm: BTreeMap<Key, i32> = BTreeMap::new();
+bm.insert(Key { bucket: 2, id: 1 }, 21);
+bm.insert(Key { bucket: 1, id: 2 }, 12);
+bm.insert(Key { bucket: 1, id: 1 }, 11);
+
+let bk = Key { bucket: 1, id: 2 };
+if let Some((k, v)) = bm.get_key_value(&bk) {
+    ok = ok && k.bucket == 1 && k.id == 2 && *v == 12;
+} else {
+    ok = false;
+}
+if let Some(v) = bm.get_mut(&bk) {
+    *v = 120;
+} else {
+    ok = false;
+}
+ok = ok && bm[&bk] == 120;
+bm[&bk] = 125;
+let br = &bm[&bk];
+ok = ok && *br == 125;
+ok = ok && bm.get(&k_miss).is_none();
+
+// Nested map with custom keys (tests reentrant callbacks while outer container lease is held!)
+let mut nested: BTreeMap<Key, HashMap<Key, i32>> = BTreeMap::new();
+let mut inner: HashMap<Key, i32> = HashMap::new();
+inner.insert(Key { bucket: 1, id: 10 }, 77);
+nested.insert(Key { bucket: 1, id: 2 }, inner);
+ok = ok && nested[&bk][&k10] == 77;
+nested[&bk][&k10] = 88;
+let nr = &nested[&bk][&k10];
+ok = ok && *nr == 88;
+
+// BTreeSet<Key>
+let mut bs: BTreeSet<Key> = BTreeSet::new();
+bs.insert(Key { bucket: 1, id: 2 });
+if let Some(k) = bs.get(&bk) {
+    ok = ok && k.bucket == 1 && k.id == 2;
+} else {
+    ok = false;
+}
+ok = ok && bs.get(&k_miss).is_none();
+
+ok
+}
+
+run()

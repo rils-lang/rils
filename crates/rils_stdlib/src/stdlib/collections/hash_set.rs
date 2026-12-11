@@ -144,6 +144,19 @@ mod native {
         }
     }
     #[rils_where(T: Eq + Hash)]
+    impl<T, S: rils_stdlib::storage::SetGet<T>> HashSet<T, S> {
+        /// Returns a lexical shared reference to the stored element equal to `value`.
+        #[export_rils]
+        #[rils_key_ref]
+        #[rils_receiver_only_borrow]
+        #[rils_sequence_context(rils_stdlib::storage::hashed::set_get)]
+        #[rils_callback_fixed(core::hash::Hash, hash, core::hash::DefaultHasher)]
+        #[rils_return(Option<&T>)]
+        pub fn get(&self, value: &T) -> S::GetOutput<'_> {
+            self.0.get(value, rils_stdlib::storage::KeyPolicy::Hash)
+        }
+    }
+    #[rils_where(T: Eq + Hash)]
     impl<T, S: rils_stdlib::storage::SetRelations> HashSet<T, S> {
         /// Returns whether every element is present in the other set.
         #[export_rils]
