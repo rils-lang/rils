@@ -884,7 +884,10 @@ impl VirtualMachine<'_> {
                 };
                 VmStrRef::new_dynamic(text, next_guard)
             }
-            VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+            VmRefKind::Static
+            | VmRefKind::Stack(_)
+            | VmRefKind::HeapTemp(_)
+            | VmRefKind::Container(_) => {
                 let s = unsafe { &*vm_ref.target.as_ptr().cast::<VmString>() };
                 let out = unsafe { VmStrRef::from_vm_ref(s.as_str(), vm_ref) }
                     .map_err(|msg| BytecodeError::new(msg, span))?;
@@ -959,7 +962,10 @@ impl VirtualMachine<'_> {
                         self.exec_drop_register(base, src);
                         VmSliceRef::new_dynamic(len, next_guard, eff_mut)
                     }
-                    VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+                    VmRefKind::Static
+                    | VmRefKind::Stack(_)
+                    | VmRefKind::HeapTemp(_)
+                    | VmRefKind::Container(_) => {
                         if src.drop_bit_len > 0 {
                             unsafe {
                                 raw_ops::bits_clear_range(
@@ -1293,7 +1299,8 @@ impl VirtualMachine<'_> {
                 _ => src.layout_id,
             };
             if let Some(lease) = unsafe { vm_ref.container_lease() }
-                && let Err(msg) = lease.cell.check_element_write()
+                && let Some(cell) = &lease.cell
+                && let Err(msg) = cell.check_element_write()
             {
                 return Err(BytecodeError::new(msg, span));
             }

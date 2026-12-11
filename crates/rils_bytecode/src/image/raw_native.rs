@@ -174,7 +174,9 @@ pub(in crate::image) fn link_call_site(
         {
             return Some(RawNativePlan::String(plan));
         }
-        if let Some(plan) = str_slice::link_str_slice(owner_name, member.name, dst, args, layouts) {
+        if let Some(plan) =
+            str_slice::link_str_slice(owner_name, member.name, dst, args, layouts, fallback_import)
+        {
             return Some(RawNativePlan::StrSlice(plan));
         }
         if let Some(plan) = slice::link_slice(
@@ -257,9 +259,10 @@ impl RawVmContext for VmRawContext<'_, '_> {
     unsafe fn deref_vm_ref(&self, ref_ptr: *const u8) -> Option<*mut u8> {
         let vm_ref = unsafe { ptr::read(ref_ptr.cast::<VmRef>()) };
         match vm_ref.kind() {
-            VmRefKind::Stack(_) | VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
-                Some(vm_ref.target.as_ptr())
-            }
+            VmRefKind::Static
+            | VmRefKind::Stack(_)
+            | VmRefKind::HeapTemp(_)
+            | VmRefKind::Container(_) => Some(vm_ref.target.as_ptr()),
             VmRefKind::Dynamic(_) => None,
         }
     }

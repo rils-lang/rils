@@ -244,6 +244,43 @@ impl VirtualMachine<'_> {
                 unsafe { self.mark_slot_init(base, dst) };
                 return Ok(());
             }
+            NumericPlan::IntParse {
+                dst_kind,
+                payload_offset,
+            } => {
+                let s_ref = unsafe {
+                    *base
+                        .add(args[0].byte_offset as usize)
+                        .cast::<crate::image::borrow::VmStrRef>()
+                };
+                let text = unsafe { s_ref.as_str() };
+                macro_rules! do_parse_int {
+                    ($t:ty, $dst_ptr:expr, $off:expr) => {{
+                        match rils_stdlib::stdlib::num::parse_int::<$t>(text) {
+                            Ok(v) => unsafe {
+                                ptr::write($dst_ptr.cast::<u32>(), 0u32);
+                                ptr::write($dst_ptr.add($off as usize).cast::<$t>(), v);
+                            },
+                            Err(err) => {
+                                let err_tag = match err {
+                                    rils_stdlib::stdlib::num::ParseIntError::Empty => 0u32,
+                                    rils_stdlib::stdlib::num::ParseIntError::InvalidDigit => 1u32,
+                                    rils_stdlib::stdlib::num::ParseIntError::PosOverflow => 2u32,
+                                    rils_stdlib::stdlib::num::ParseIntError::NegOverflow => 3u32,
+                                };
+                                unsafe {
+                                    ptr::write($dst_ptr.cast::<u32>(), 1u32);
+                                    ptr::write($dst_ptr.add($off as usize).cast::<u32>(), err_tag);
+                                }
+                            }
+                        }
+                    }};
+                }
+                dispatch_int!(dst_kind, do_parse_int, dst_ptr, payload_offset);
+                self.exec_drop_register(base, args[0]);
+                unsafe { self.mark_slot_init(base, dst) };
+                return Ok(());
+            }
             _ => {}
         }
 
@@ -595,7 +632,8 @@ impl VirtualMachine<'_> {
             NumericPlan::PrimitiveDefault { .. }
             | NumericPlan::PrimitiveClone { .. }
             | NumericPlan::IntTryFrom { .. }
-            | NumericPlan::IntTryFromFloat { .. } => unreachable!(),
+            | NumericPlan::IntTryFromFloat { .. }
+            | NumericPlan::IntParse { .. } => unreachable!(),
         }
         Ok(())
     }

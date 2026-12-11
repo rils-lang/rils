@@ -129,18 +129,42 @@ pub(super) fn equal<C: NativeCallContext>(
             crate::storage::hashed::set_equal_values(context, left, right)
         };
     }
-    let comparison = context.read_pair(left, right, |left, right| plan(left, right, equal_leaf))?;
+    let compare_as_slices = context.is_slice(left) && context.is_slice(right);
+    let comparison = context.read_pair(left, right, |left, right| {
+        if compare_as_slices
+            && let (NativeRead::View(left), NativeRead::View(right)) = (&left, &right)
+        {
+            return plan_slice_views(left, right);
+        }
+        plan(left, right, equal_leaf).map(ComparisonPairs::from)
+    })?;
     match comparison {
-        Comparison::Result(value) => Ok(value),
-        Comparison::Children(children) => {
-            for step in children {
-                let left_child = context.project(left, step)?;
-                let right_child = context.project(right, step)?;
+        ComparisonPairs::Result(value) => Ok(value),
+        ComparisonPairs::Children(children) => {
+            for (left_step, right_step) in children {
+                let left_child = context.project(left, left_step)?;
+                let right_child = context.project(right, right_step)?;
                 if !super::context::test_partial_equal(context, &left_child, &right_child, false)? {
                     return Ok(false);
                 }
             }
             Ok(true)
+        }
+    }
+}
+
+enum ComparisonPairs {
+    Result(bool),
+    Children(Vec<(DynamicPathStep, DynamicPathStep)>),
+}
+
+impl From<Comparison> for ComparisonPairs {
+    fn from(comparison: Comparison) -> Self {
+        match comparison {
+            Comparison::Result(value) => Self::Result(value),
+            Comparison::Children(steps) => {
+                Self::Children(steps.into_iter().map(|step| (step, step)).collect())
+            }
         }
     }
 }
@@ -170,6 +194,37 @@ fn plan(
         }
         (NativeRead::Host(_), _) | (_, NativeRead::Host(_)) => Ok(Comparison::Result(false)),
     }
+}
+
+fn plan_slice_views(
+    left: &DynamicValueRef<'_>,
+    right: &DynamicValueRef<'_>,
+) -> Result<ComparisonPairs, String> {
+    let left_indexed = left.indexed()?;
+    let right_indexed = right.indexed()?;
+    if left_indexed.len() != right_indexed.len() {
+        return Ok(ComparisonPairs::Result(false));
+    }
+    let left_seq = left.layout()?.is_sequence();
+    let right_seq = right.layout()?.is_sequence();
+    Ok(ComparisonPairs::Children(
+        (0..left_indexed.len())
+            .map(|i| {
+                (
+                    if left_seq {
+                        DynamicPathStep::Index(i)
+                    } else {
+                        DynamicPathStep::Field(i)
+                    },
+                    if right_seq {
+                        DynamicPathStep::Index(i)
+                    } else {
+                        DynamicPathStep::Field(i)
+                    },
+                )
+            })
+            .collect(),
+    ))
 }
 
 fn plan_views(

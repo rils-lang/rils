@@ -470,3 +470,229 @@ pub fn get<C: NativeCallContext>(
     };
     publish_option_str(context, slice)
 }
+
+fn read_usize<C: NativeCallContext>(context: &C, value: &C::Value) -> Result<usize, C::Error> {
+    context.read(value, |read| {
+        read.with_rust::<usize, _>(|n| *n)
+            .or_else(|_| read.with_rust::<super::super::integer::Number<usize>, _>(|n| n.0))
+    })
+}
+
+pub fn as_bytes<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver] = arguments else {
+        return Err("str::as_bytes expects 1 argument".to_owned().into());
+    };
+    context.slice_bytes(receiver)
+}
+
+pub fn rsplit_once<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, delimiter] = arguments else {
+        return Err("str::rsplit_once expects 2 arguments".to_owned().into());
+    };
+    let parts = context.read_pair(receiver, delimiter, |recv, delim| {
+        with_text(&recv, |text| {
+            with_text(&delim, |delim| {
+                text.rsplit_once(delim)
+                    .map(|(left, right)| (subslice_range(text, left), subslice_range(text, right)))
+            })
+        })?
+    })?;
+    let str_ref_ty = Type::str_ref();
+    let tuple_ty = Type::Tuple(vec![str_ref_ty.clone(), str_ref_ty.clone()]);
+    let option_ty = Type::Option(Box::new(tuple_ty.clone()));
+    let option_layout = context.layout(&option_ty)?;
+    let encoded = match parts {
+        Some(((l_start, l_end), (r_start, r_end))) => {
+            let left = context.slice_str(receiver, l_start, l_end)?;
+            let right = context.slice_str(receiver, r_start, r_end)?;
+            let item_layout = context.layout(&str_ref_ty)?;
+            let tuple_layout = context.layout(&tuple_ty)?;
+            let left = context.encode_owned(left, item_layout.clone())?;
+            let right = context.encode_owned(right, item_layout)?;
+            let tuple = DynamicValue::record(tuple_layout, vec![left, right])?;
+            DynamicValue::some(option_layout, tuple)?
+        }
+        None => DynamicValue::none(option_layout)?,
+    };
+    context.publish(encoded)
+}
+
+pub fn rsplit<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, pattern] = arguments else {
+        return Err("str::rsplit expects 2 arguments".to_owned().into());
+    };
+    let ranges = context.read_pair(receiver, pattern, |recv, pat| {
+        with_text(&recv, |text| {
+            with_text(&pat, |pat| {
+                text.rsplit(pat)
+                    .map(|part| subslice_range(text, part))
+                    .collect::<Vec<_>>()
+            })
+        })?
+    })?;
+    let str_ref_ty = Type::str_ref();
+    let item_layout = context.layout(&str_ref_ty)?;
+    let mut items = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        let slice = context.slice_str(receiver, start, end)?;
+        items.push(context.encode_owned(slice, item_layout.clone())?);
+    }
+    let iter_ty = Type::Named {
+        name: "Iter".into(),
+        arguments: vec![str_ref_ty],
+    };
+    context.publish_owned_iterator(iter_ty, item_layout, items)
+}
+
+pub fn split_whitespace<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver] = arguments else {
+        return Err("str::split_whitespace expects 1 argument".to_owned().into());
+    };
+    let ranges = context.read(receiver, |recv| {
+        with_text(&recv, |text| {
+            text.split_whitespace()
+                .map(|part| subslice_range(text, part))
+                .collect::<Vec<_>>()
+        })
+    })?;
+    let str_ref_ty = Type::str_ref();
+    let item_layout = context.layout(&str_ref_ty)?;
+    let mut items = Vec::with_capacity(ranges.len());
+    for (start, end) in ranges {
+        let slice = context.slice_str(receiver, start, end)?;
+        items.push(context.encode_owned(slice, item_layout.clone())?);
+    }
+    let iter_ty = Type::Named {
+        name: "Iter".into(),
+        arguments: vec![str_ref_ty],
+    };
+    context.publish_owned_iterator(iter_ty, item_layout, items)
+}
+
+pub fn char_indices<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver] = arguments else {
+        return Err("str::char_indices expects 1 argument".to_owned().into());
+    };
+    let pairs = context.read(receiver, |recv| {
+        with_text(&recv, |text| text.char_indices().collect::<Vec<_>>())
+    })?;
+    let tuple_ty = Type::Tuple(vec![Type::USIZE, Type::Char]);
+    let tuple_layout = context.layout(&tuple_ty)?;
+    let usize_layout = DynamicLayout::copy_of::<usize>(Type::USIZE);
+    let char_layout = DynamicLayout::copy_of::<char>(Type::Char);
+    let mut items = Vec::with_capacity(pairs.len());
+    for (index, ch) in pairs {
+        let idx_val = DynamicValue::from_rust(usize_layout.clone(), index)?;
+        let ch_val = DynamicValue::from_rust(char_layout.clone(), ch)?;
+        items.push(DynamicValue::record(
+            tuple_layout.clone(),
+            vec![idx_val, ch_val],
+        )?);
+    }
+    let iter_ty = Type::Named {
+        name: "Iter".into(),
+        arguments: vec![tuple_ty],
+    };
+    context.publish_owned_iterator(iter_ty, tuple_layout, items)
+}
+
+pub fn match_indices<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, pattern] = arguments else {
+        return Err("str::match_indices expects 2 arguments".to_owned().into());
+    };
+    let matches = context.read_pair(receiver, pattern, |recv, pat| {
+        with_text(&recv, |text| {
+            with_text(&pat, |pat| {
+                text.match_indices(pat)
+                    .map(|(index, part)| (index, subslice_range(text, part)))
+                    .collect::<Vec<_>>()
+            })
+        })?
+    })?;
+    let str_ref_ty = Type::str_ref();
+    let tuple_ty = Type::Tuple(vec![Type::USIZE, str_ref_ty.clone()]);
+    let tuple_layout = context.layout(&tuple_ty)?;
+    let usize_layout = DynamicLayout::copy_of::<usize>(Type::USIZE);
+    let str_layout = context.layout(&str_ref_ty)?;
+    let mut items = Vec::with_capacity(matches.len());
+    for (index, (start, end)) in matches {
+        let idx_val = DynamicValue::from_rust(usize_layout.clone(), index)?;
+        let slice = context.slice_str(receiver, start, end)?;
+        let str_val = context.encode_owned(slice, str_layout.clone())?;
+        items.push(DynamicValue::record(
+            tuple_layout.clone(),
+            vec![idx_val, str_val],
+        )?);
+    }
+    let iter_ty = Type::Named {
+        name: "Iter".into(),
+        arguments: vec![tuple_ty],
+    };
+    context.publish_owned_iterator(iter_ty, tuple_layout, items)
+}
+
+pub fn is_char_boundary<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, index] = arguments else {
+        return Err("str::is_char_boundary expects 2 arguments"
+            .to_owned()
+            .into());
+    };
+    let index = read_usize(context, index)?;
+    let boundary = context.read(receiver, |read| {
+        with_text(&read, |text| text.is_char_boundary(index))
+    })?;
+    publish_bool(context, boundary)
+}
+
+pub fn floor_char_boundary<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, index] = arguments else {
+        return Err("str::floor_char_boundary expects 2 arguments"
+            .to_owned()
+            .into());
+    };
+    let index = read_usize(context, index)?;
+    let boundary = context.read(receiver, |read| {
+        with_text(&read, |text| super::floor_char_boundary(text, index))
+    })?;
+    publish_usize(context, boundary)
+}
+
+pub fn ceil_char_boundary<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, index] = arguments else {
+        return Err("str::ceil_char_boundary expects 2 arguments"
+            .to_owned()
+            .into());
+    };
+    let index = read_usize(context, index)?;
+    let boundary = context.read(receiver, |read| {
+        with_text(&read, |text| super::ceil_char_boundary(text, index))
+    })?;
+    publish_usize(context, boundary)
+}

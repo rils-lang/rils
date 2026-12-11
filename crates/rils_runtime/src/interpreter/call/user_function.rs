@@ -263,8 +263,10 @@ impl Interpreter {
                 .filter(|(_, ty)| !matches!(ty, Type::Unknown))
                 .map(|(name, ty)| (name.clone(), ty.clone()))
                 .collect();
+            let resolved_return =
+                expand_resolved_type(&return_type.substitute(&known), &function.closure, span)?;
             if let (Type::Result(ok_pat, err_pat), Type::Result(ok_act, err_act)) =
-                (return_type, expected)
+                (&resolved_return, expected)
             {
                 if ok_act.is_concrete_type() {
                     let ok_pat =
@@ -284,9 +286,7 @@ impl Interpreter {
                         .map_err(|message| RuntimeError::new(message, span))?;
                 }
             } else if expected.is_concrete_type() {
-                let return_type =
-                    expand_resolved_type(&return_type.substitute(&known), &function.closure, span)?;
-                infer_type_from_type(&return_type, expected, &mut substitutions)
+                infer_type_from_type(&resolved_return, expected, &mut substitutions)
                     .map_err(|message| RuntimeError::new(message, span))?;
             }
         }

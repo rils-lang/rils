@@ -289,9 +289,10 @@ fn resolve_callee(
                 .is_some()
             && let Some(result_ty) = call_result
         {
-            let target = if crate::standard_library::builtin_trait_name(trait_name)
-                == Some("TryFrom")
-                && let Type::Result(ok, _) = result_ty
+            let target = if matches!(
+                crate::standard_library::builtin_trait_name(trait_name),
+                Some("TryFrom" | "FromStr")
+            ) && let Type::Result(ok, _) = result_ty
             {
                 ok.as_ref()
             } else {

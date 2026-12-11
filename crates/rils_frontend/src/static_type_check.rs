@@ -479,8 +479,32 @@ impl<'a> Checker<'a> {
                     self.diagnostic(format!("method `{name}` requires an owned receiver"), *span);
                 }
             }
-            Expr::Borrow { target: object, .. }
-            | Expr::Try {
+            Expr::Borrow {
+                mutable,
+                target: object,
+                ..
+            } => {
+                if !*mutable
+                    && let Expr::Unary {
+                        operator: UnaryOp::Dereference,
+                        operand,
+                        ..
+                    } = object.as_ref()
+                {
+                    let inner_ty = self.ty(operand);
+                    if !matches!(inner_ty, Type::Reference { .. })
+                        && matches!(
+                            self.declaration_types.deref_target(&inner_ty),
+                            Some(Type::Str | Type::Slice(_))
+                        )
+                    {
+                        self.expression(operand);
+                        return;
+                    }
+                }
+                self.expression(object);
+            }
+            Expr::Try {
                 operand: object, ..
             } => self.expression(object),
             Expr::Index { object, index, .. } => {
@@ -589,18 +613,20 @@ impl<'a> Checker<'a> {
                     UnaryOp::Not | UnaryOp::Negate => self.check_unary(*operator, operand, *span),
                     UnaryOp::Dereference => {
                         let ty = self.ty(operand);
-                        if matches!(
-                            &ty,
-                            Type::Reference { inner, .. } if matches!(inner.as_ref(), Type::Str | Type::Slice(_))
-                        ) {
+                        let unsized_target = match &ty {
+                            Type::Reference { inner, .. }
+                                if matches!(inner.as_ref(), Type::Str | Type::Slice(_)) =>
+                            {
+                                Some(inner.as_ref().clone())
+                            }
+                            other => self
+                                .declaration_types
+                                .deref_target(other)
+                                .filter(|target| matches!(target, Type::Str | Type::Slice(_))),
+                        };
+                        if let Some(unsized_ty) = unsized_target {
                             self.diagnostic(
-                                format!(
-                                    "cannot dereference unsized type `{}`",
-                                    match &ty {
-                                        Type::Reference { inner, .. } => inner.as_ref(),
-                                        _ => unreachable!(),
-                                    }
-                                ),
+                                format!("cannot dereference unsized type `{unsized_ty}`"),
                                 *span,
                             );
                         } else if !matches!(

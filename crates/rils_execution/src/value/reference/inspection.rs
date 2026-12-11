@@ -32,7 +32,7 @@ impl Read<'_> {
 }
 
 impl ReferenceValue {
-    pub(crate) fn referent_type(&self) -> Result<crate::Type, String> {
+    pub fn referent_type(&self) -> Result<crate::Type, String> {
         self.with_referent_type(Clone::clone)
     }
 

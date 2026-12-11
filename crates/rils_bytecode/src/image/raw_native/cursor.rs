@@ -41,6 +41,16 @@ pub(in crate::image) enum LazySourcePlan {
 #[derive(Clone)]
 pub(in crate::image) enum CursorPlan {
     StrSplit,
+    StrRsplit,
+    StrSplitWhitespace,
+    StrCharIndices {
+        idx_offset: u8,
+        ch_offset: u8,
+    },
+    StrMatchIndices {
+        idx_offset: u8,
+        str_offset: u8,
+    },
     StrChars,
     StrBytes,
     StrLines,
@@ -194,6 +204,74 @@ pub(in crate::image) fn link_cursor(
                     && is_str_ref(args[1], layouts) =>
             {
                 Some(CursorPlan::StrSplit)
+            }
+            "rsplit"
+                if args.len() == 2
+                    && is_str_ref(args[0], layouts)
+                    && is_str_ref(args[1], layouts) =>
+            {
+                Some(CursorPlan::StrRsplit)
+            }
+            "split_whitespace" if args.len() == 1 && is_str_ref(args[0], layouts) => {
+                Some(CursorPlan::StrSplitWhitespace)
+            }
+            "char_indices" if args.len() == 1 && is_str_ref(args[0], layouts) => {
+                let VmLayoutKind::VmCursor {
+                    item_layout: Some(item),
+                    ..
+                } = layouts.get(dst.layout_id).kind
+                else {
+                    return None;
+                };
+                let VmLayoutKind::Tuple { fields, .. } = &layouts.get(item).kind else {
+                    return None;
+                };
+                if fields.len() != 2
+                    || !matches!(
+                        layouts.get(fields[0].layout_id).kind,
+                        VmLayoutKind::Integer(IntegerType::Usize)
+                    )
+                    || !matches!(layouts.get(fields[1].layout_id).kind, VmLayoutKind::Char)
+                {
+                    return None;
+                }
+                let idx_offset = u8::try_from(fields[0].offset).ok()?;
+                let ch_offset = u8::try_from(fields[1].offset).ok()?;
+                Some(CursorPlan::StrCharIndices {
+                    idx_offset,
+                    ch_offset,
+                })
+            }
+            "match_indices"
+                if args.len() == 2
+                    && is_str_ref(args[0], layouts)
+                    && is_str_ref(args[1], layouts) =>
+            {
+                let VmLayoutKind::VmCursor {
+                    item_layout: Some(item),
+                    ..
+                } = layouts.get(dst.layout_id).kind
+                else {
+                    return None;
+                };
+                let VmLayoutKind::Tuple { fields, .. } = &layouts.get(item).kind else {
+                    return None;
+                };
+                if fields.len() != 2
+                    || !matches!(
+                        layouts.get(fields[0].layout_id).kind,
+                        VmLayoutKind::Integer(IntegerType::Usize)
+                    )
+                    || !matches!(layouts.get(fields[1].layout_id).kind, VmLayoutKind::StrRef)
+                {
+                    return None;
+                }
+                let idx_offset = u8::try_from(fields[0].offset).ok()?;
+                let str_offset = u8::try_from(fields[1].offset).ok()?;
+                Some(CursorPlan::StrMatchIndices {
+                    idx_offset,
+                    str_offset,
+                })
             }
             "chars" if args.len() == 1 && is_str_ref(args[0], layouts) => {
                 Some(CursorPlan::StrChars)
@@ -453,7 +531,7 @@ impl VirtualMachine<'_> {
     ) -> Result<(), BytecodeError> {
         let dst_ptr = unsafe { base.add(dst.byte_offset as usize) };
         match plan {
-            CursorPlan::StrSplit => {
+            CursorPlan::StrSplit | CursorPlan::StrRsplit => {
                 let source =
                     unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<VmStrRef>()) };
                 if args[0].drop_bit_len > 0 {
@@ -475,11 +553,59 @@ impl VirtualMachine<'_> {
                     (VmString::from_str(pat_str), 0, 0)
                 };
                 self.drop_str_ref_slot(base, args[1]);
-                let cursor = VmCursor::new(VmCursorState::StrSplit {
+                let state = if matches!(plan, CursorPlan::StrSplit) {
+                    VmCursorState::StrSplit {
+                        source,
+                        pattern,
+                        offset: 0,
+                        single_byte,
+                        flags,
+                    }
+                } else {
+                    let end = source.len;
+                    VmCursorState::StrRsplit {
+                        source,
+                        pattern,
+                        end,
+                        single_byte,
+                        flags,
+                    }
+                };
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmCursor>(), VmCursor::new(state));
+                    self.mark_slot_init(base, dst);
+                }
+                Ok(())
+            }
+            CursorPlan::StrMatchIndices {
+                idx_offset,
+                str_offset,
+            } => {
+                let source =
+                    unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<VmStrRef>()) };
+                if args[0].drop_bit_len > 0 {
+                    unsafe {
+                        raw_ops::bits_clear_range(
+                            base.cast::<u64>(),
+                            args[0].drop_bit_start,
+                            args[0].drop_bit_len,
+                        );
+                    }
+                }
+                let pat_ref = unsafe { *base.add(args[1].byte_offset as usize).cast::<VmStrRef>() };
+                let pat_str = unsafe { pat_ref.as_str() };
+                let (pattern, flags) = if pat_str.is_empty() {
+                    (VmString::new(), SPLIT_EMPTY)
+                } else {
+                    (VmString::from_str(pat_str), 0)
+                };
+                self.drop_str_ref_slot(base, args[1]);
+                let cursor = VmCursor::new(VmCursorState::StrMatchIndices {
                     source,
                     pattern,
                     offset: 0,
-                    single_byte,
+                    idx_offset: *idx_offset,
+                    str_offset: *str_offset,
                     flags,
                 });
                 unsafe {
@@ -488,7 +614,11 @@ impl VirtualMachine<'_> {
                 }
                 Ok(())
             }
-            CursorPlan::StrChars | CursorPlan::StrBytes | CursorPlan::StrLines => {
+            CursorPlan::StrChars
+            | CursorPlan::StrBytes
+            | CursorPlan::StrLines
+            | CursorPlan::StrSplitWhitespace
+            | CursorPlan::StrCharIndices { .. } => {
                 let source =
                     unsafe { ptr::read(base.add(args[0].byte_offset as usize).cast::<VmStrRef>()) };
                 if args[0].drop_bit_len > 0 {
@@ -504,6 +634,18 @@ impl VirtualMachine<'_> {
                     CursorPlan::StrChars => VmCursorState::StrChars { source, offset: 0 },
                     CursorPlan::StrBytes => VmCursorState::StrBytes { source, offset: 0 },
                     CursorPlan::StrLines => VmCursorState::StrLines { source, offset: 0 },
+                    CursorPlan::StrSplitWhitespace => {
+                        VmCursorState::StrSplitWhitespace { source, offset: 0 }
+                    }
+                    CursorPlan::StrCharIndices {
+                        idx_offset,
+                        ch_offset,
+                    } => VmCursorState::StrCharIndices {
+                        source,
+                        offset: 0,
+                        idx_offset: *idx_offset,
+                        ch_offset: *ch_offset,
+                    },
                     _ => unreachable!(),
                 };
                 unsafe {

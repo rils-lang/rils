@@ -1,0 +1,134 @@
+fn static_bytes() -> &[u8] {
+    "aé中".as_bytes()
+}
+
+fn sum_bytes(slice: &[u8]) -> usize {
+    let mut total = 0usize;
+    for b in slice {
+        total = total + (*b as usize);
+    }
+    total
+}
+
+fn run() -> bool {
+// Static &str as_bytes: returning static &[u8], indexing, element borrow, iter, contains, to_vec
+let sb = static_bytes();
+assert_eq!(sb.len(), 6usize);
+assert!(!sb.is_empty());
+assert_eq!(sb[0usize], 97u8);
+assert_eq!(sb[1usize], 195u8);
+assert_eq!(sb[2usize], 169u8);
+let first_ref: &u8 = &sb[0usize];
+assert_eq!(*first_ref, 97u8);
+assert!(sb.contains(&173u8));
+assert!(!sb.contains(&0u8));
+assert_eq!(sb.to_vec(), vec![97u8, 195u8, 169u8, 228u8, 184u8, 173u8]);
+assert_eq!(sum_bytes(sb), 97usize + 195usize + 169usize + 228usize + 184usize + 173usize);
+assert!("".as_bytes().is_empty());
+
+// Local stack string (inline SSO <= 23B) as_bytes + NLL release before mutation
+let mut inline_s = string::from("hello");
+{
+    let b = inline_s.as_bytes();
+    assert_eq!(b.len(), 5usize);
+    assert_eq!(b[0usize], 104u8);
+    let r = &b[4usize];
+    assert_eq!(*r, 111u8);
+    let collected: Vec<u8> = b.iter().copied().collect();
+    assert_eq!(collected, vec![104u8, 101u8, 108u8, 108u8, 111u8]);
+}
+inline_s.push('!');
+assert_eq!(inline_s.as_str(), "hello!");
+
+// Local heap string (> 23B) as_bytes + NLL release before mutation
+let mut heap_s = string::from("012345678901234567890123456789");
+{
+    let b = heap_s.as_bytes();
+    assert_eq!(b.len(), 30usize);
+    assert_eq!(b[0usize], 48u8);
+    assert_eq!(b[29usize], 57u8);
+}
+heap_s.push('Z');
+assert_eq!(heap_s.len(), 31usize);
+
+// split_whitespace (ASCII + Unicode whitespace)
+let words: Vec<&str> = "  alpha\tbeta\n\r\n  gamma\u{3000}delta\u{00A0}eps  "
+    .split_whitespace()
+    .collect();
+assert_eq!(words, vec!["alpha", "beta", "gamma", "delta", "eps"]);
+assert!("   \t\n ".split_whitespace().collect::<Vec<&str>>().is_empty());
+assert!("".split_whitespace().collect::<Vec<&str>>().is_empty());
+
+// rsplit (single-byte, multi-byte, trailing delimiter, empty pattern, chained adapters)
+assert_eq!("a,b,c".rsplit(",").collect::<Vec<&str>>(), vec!["c", "b", "a"]);
+assert_eq!("a,b,".rsplit(",").collect::<Vec<&str>>(), vec!["", "b", "a"]);
+assert_eq!("".rsplit(",").collect::<Vec<&str>>(), vec![""]);
+assert_eq!("one::two::three".rsplit("::").collect::<Vec<&str>>(), vec!["three", "two", "one"]);
+assert_eq!("aé".rsplit("").collect::<Vec<&str>>(), vec!["", "é", "a", ""]);
+assert_eq!("".rsplit("").collect::<Vec<&str>>(), vec!["", ""]);
+assert_eq!("1,2,3,4".rsplit(",").take(2usize).collect::<Vec<&str>>(), vec!["4", "3"]);
+
+// rsplit_once
+assert_eq!("a/b/c".rsplit_once("/"), Some(("a/b", "c")));
+assert_eq!("a/b".rsplit_once("/"), Some(("a", "b")));
+assert_eq!("abc".rsplit_once("/"), None);
+assert_eq!("aé中é".rsplit_once("é"), Some(("aé中", "")));
+assert_eq!("ab".rsplit_once(""), Some(("ab", "")));
+
+// char_indices
+let ci: Vec<(usize, char)> = "aé中🦀".char_indices().collect();
+assert_eq!(ci, vec![(0usize, 'a'), (1usize, 'é'), (3usize, '中'), (6usize, '🦀')]);
+assert!("".char_indices().collect::<Vec<(usize, char)>>().is_empty());
+
+// match_indices
+let mi: Vec<(usize, &str)> = "abaaba".match_indices("aba").collect();
+assert_eq!(mi, vec![(0usize, "aba"), (3usize, "aba")]);
+let mi_utf8: Vec<(usize, &str)> = "中a中b中".match_indices("中").collect();
+assert_eq!(mi_utf8, vec![(0usize, "中"), (4usize, "中"), (8usize, "中")]);
+let mi_empty: Vec<(usize, &str)> = "aé".match_indices("").collect();
+assert_eq!(mi_empty, vec![(0usize, ""), (1usize, ""), (3usize, "")]);
+let mi_empty_str: Vec<(usize, &str)> = "".match_indices("").collect();
+assert_eq!(mi_empty_str, vec![(0usize, "")]);
+assert!("abc".match_indices("z").collect::<Vec<(usize, &str)>>().is_empty());
+
+// is_char_boundary, floor_char_boundary, ceil_char_boundary on "aé中🦀" (len = 10)
+let u = "aé中🦀";
+assert_eq!(u.len(), 10usize);
+assert!(u.is_char_boundary(0usize));
+assert!(u.is_char_boundary(1usize));
+assert!(!u.is_char_boundary(2usize));
+assert!(u.is_char_boundary(3usize));
+assert!(!u.is_char_boundary(4usize));
+assert!(!u.is_char_boundary(5usize));
+assert!(u.is_char_boundary(6usize));
+assert!(!u.is_char_boundary(7usize));
+assert!(!u.is_char_boundary(8usize));
+assert!(!u.is_char_boundary(9usize));
+assert!(u.is_char_boundary(10usize));
+assert!(!u.is_char_boundary(11usize));
+
+assert_eq!(u.floor_char_boundary(0usize), 0usize);
+assert_eq!(u.floor_char_boundary(1usize), 1usize);
+assert_eq!(u.floor_char_boundary(2usize), 1usize);
+assert_eq!(u.floor_char_boundary(3usize), 3usize);
+assert_eq!(u.floor_char_boundary(5usize), 3usize);
+assert_eq!(u.floor_char_boundary(9usize), 6usize);
+assert_eq!(u.floor_char_boundary(10usize), 10usize);
+assert_eq!(u.floor_char_boundary(99usize), 10usize);
+
+assert_eq!(u.ceil_char_boundary(0usize), 0usize);
+assert_eq!(u.ceil_char_boundary(1usize), 1usize);
+assert_eq!(u.ceil_char_boundary(2usize), 3usize);
+assert_eq!(u.ceil_char_boundary(3usize), 3usize);
+assert_eq!(u.ceil_char_boundary(4usize), 6usize);
+assert_eq!(u.ceil_char_boundary(7usize), 10usize);
+assert_eq!(u.ceil_char_boundary(10usize), 10usize);
+assert_eq!(u.ceil_char_boundary(99usize), 10usize);
+
+assert_eq!("".floor_char_boundary(5usize), 0usize);
+assert_eq!("".ceil_char_boundary(5usize), 0usize);
+
+true
+}
+
+run()

@@ -366,7 +366,7 @@ pub(super) fn extract_root_header(vm_ref: VmRef) -> Option<*const BorrowHeader> 
     match vm_ref.kind() {
         VmRefKind::Stack(h) => Some(h),
         VmRefKind::Container(lease) => unsafe { (*lease).root_header },
-        VmRefKind::HeapTemp(_) | VmRefKind::Dynamic(_) => None,
+        VmRefKind::Static | VmRefKind::HeapTemp(_) | VmRefKind::Dynamic(_) => None,
     }
 }
 

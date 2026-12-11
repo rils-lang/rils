@@ -790,7 +790,7 @@ impl Inferencer<'_> {
                         .map(|param| (param, Type::Unknown))
                         .collect();
                     if !unbound.is_empty() {
-                        let replaced = result.substitute(&unbound);
+                        let replaced = collapse_unknown_associated(result.substitute(&unbound));
                         if replaced != result {
                             had_unbound_method_generic = true;
                             result = replaced;
@@ -971,5 +971,69 @@ impl Inferencer<'_> {
             }
             Expr::Block(block) => self.block(block, returns),
         }
+    }
+}
+
+fn collapse_unknown_associated(ty: Type) -> Type {
+    match ty {
+        Type::Associated { base, .. } if !base.is_type_witness() => Type::Unknown,
+        Type::Associated {
+            base,
+            trait_name,
+            trait_arguments,
+            name,
+            arguments,
+        } => {
+            let base = collapse_unknown_associated(*base);
+            if !base.is_type_witness() {
+                Type::Unknown
+            } else {
+                Type::Associated {
+                    base: Box::new(base),
+                    trait_name,
+                    trait_arguments: trait_arguments
+                        .into_iter()
+                        .map(collapse_unknown_associated)
+                        .collect(),
+                    name,
+                    arguments: arguments
+                        .into_iter()
+                        .map(collapse_unknown_associated)
+                        .collect(),
+                }
+            }
+        }
+        Type::Option(inner) => Type::Option(Box::new(collapse_unknown_associated(*inner))),
+        Type::Result(ok, err) => Type::Result(
+            Box::new(collapse_unknown_associated(*ok)),
+            Box::new(collapse_unknown_associated(*err)),
+        ),
+        Type::Tuple(elements) => Type::Tuple(
+            elements
+                .into_iter()
+                .map(collapse_unknown_associated)
+                .collect(),
+        ),
+        Type::Array { element, length } => Type::Array {
+            element: Box::new(collapse_unknown_associated(*element)),
+            length,
+        },
+        Type::ArrayParameter { element, length } => Type::ArrayParameter {
+            element: Box::new(collapse_unknown_associated(*element)),
+            length,
+        },
+        Type::Slice(element) => Type::Slice(Box::new(collapse_unknown_associated(*element))),
+        Type::Reference { mutable, inner } => Type::Reference {
+            mutable,
+            inner: Box::new(collapse_unknown_associated(*inner)),
+        },
+        Type::Named { name, arguments } => Type::Named {
+            name,
+            arguments: arguments
+                .into_iter()
+                .map(collapse_unknown_associated)
+                .collect(),
+        },
+        other => other,
     }
 }

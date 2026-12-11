@@ -35,6 +35,20 @@ pub(crate) fn copy<T: RilsHostType + Copy>(value: &Value) -> Result<T, String> {
     })?
 }
 
+pub(crate) fn str_text(value: &Value) -> Result<String, String> {
+    use crate::value::borrowed::{Read, with_referent};
+    with_referent(value, |value| match value {
+        Read::Str(text) => Ok(text.to_owned()),
+        Read::Leaf(leaf) => leaf
+            .with_rust::<rils_stdlib::stdlib::string::String, _>(|s| s.as_str().to_owned())
+            .or_else(|_| leaf.with_rust::<String, _>(Clone::clone)),
+        Read::View(view) => view
+            .with_rust::<rils_stdlib::stdlib::string::String, _>(|s| s.as_str().to_owned())
+            .or_else(|_| view.with_rust::<String, _>(Clone::clone)),
+        Read::Host(_) => Err("expected `&str` or `string` argument".into()),
+    })?
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/native_input.rs"]
 mod tests;

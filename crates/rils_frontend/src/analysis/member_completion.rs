@@ -149,78 +149,96 @@ impl DocumentAnalysis {
             self.declared_trait_members
                 .insert(receiver.clone(), declared);
             let mut members = Vec::new();
-            let is_declared =
-                matches!(ty, Type::Named { name, .. } if declaration_types.is_declared_type(name));
-            if !ty.is_concrete_type() {
-                self.native_trait_members.insert(receiver.clone(), members);
-                continue;
-            }
-            for declaration in rils_builtins::BUILTINS
-                .iter()
-                .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
-            {
-                if !declaration_types.implements_trait(ty, declaration.path) {
+            let mut seen_native_names = std::collections::HashSet::new();
+            for (depth, candidate_ty) in deref_chain.iter().enumerate() {
+                if !candidate_ty.is_concrete_type() {
                     continue;
                 }
-                for member in declaration.members.iter().filter(|member| {
-                    member.receiver.is_some()
-                        && member.native_symbol.is_some()
-                        && (!is_declared || (!member.required && member.native_bridge))
-                }) {
-                    if is_declared && declaration_types.has_inherent_method(ty, member.name) {
+                let is_declared = matches!(candidate_ty, Type::Named { name, .. } if declaration_types.is_declared_type(name));
+                let mut layer_members = Vec::new();
+                for declaration in rils_builtins::BUILTINS
+                    .iter()
+                    .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
+                {
+                    if !declaration_types.implements_trait(candidate_ty, declaration.path) {
                         continue;
                     }
-                    if !crate::standard_library::builtin_member_receiver_available(receiver, member)
-                    {
-                        continue;
-                    }
-                    if declaration.path == "Iterator"
-                        && crate::standard_library::iterator_native_method_error(
-                            declaration_types,
-                            ty,
-                            member.name,
-                        )
-                        .is_some()
-                    {
-                        continue;
-                    }
-                    let candidates = crate::standard_library::native_trait_method_candidates(
-                        member.name,
-                        |owner| declaration_types.implements_trait(ty, owner),
-                    );
-                    if let [(owner, _)] = candidates.as_slice()
-                        && declaration_types
-                            .member_candidates(ty, member.name)
-                            .is_none_or(|available| {
-                                available
-                                    .iter()
-                                    .filter(|(_, result)| {
-                                        *result == crate::semantic::TraitObligation::Satisfied
-                                    })
-                                    .count()
-                                    == 1
-                            })
-                    {
-                        let required = declaration_types
-                            .trait_instance(ty, &Type::named(owner))
-                            .unwrap_or_else(|| {
-                                declaration_types.resolve_canonical(&Type::named(owner))
-                            });
-                        if declaration_types
-                            .builtin_impl_method_with_trait(ty, None, member.name)
-                            .is_some_and(|(_, _, provided)| {
-                                provided.is_some_and(|provided| {
-                                    declaration_types.resolve_canonical(&provided) == required
-                                })
-                            })
-                        {
-                            // The source template is the selected implementation
-                            // of this exact trait, not another same-named method.
+                    for member in declaration.members.iter().filter(|member| {
+                        member.receiver.is_some()
+                            && member.native_symbol.is_some()
+                            && (!is_declared || (!member.required && member.native_bridge))
+                    }) {
+                        if seen_native_names.contains(member.name) {
                             continue;
                         }
-                        members.push((owner.clone(), member.name.to_owned()));
+                        if depth > 0 && member.receiver == Some(rils_builtins::ReceiverMode::Owned)
+                        {
+                            continue;
+                        }
+                        if is_declared
+                            && declaration_types.has_inherent_method(candidate_ty, member.name)
+                        {
+                            continue;
+                        }
+                        if depth == 0
+                            && !crate::standard_library::builtin_member_receiver_available(
+                                receiver, member,
+                            )
+                        {
+                            continue;
+                        }
+                        if declaration.path == "Iterator"
+                            && crate::standard_library::iterator_native_method_error(
+                                declaration_types,
+                                candidate_ty,
+                                member.name,
+                            )
+                            .is_some()
+                        {
+                            continue;
+                        }
+                        let candidates = crate::standard_library::native_trait_method_candidates(
+                            member.name,
+                            |owner| declaration_types.implements_trait(candidate_ty, owner),
+                        );
+                        if let [(owner, _)] = candidates.as_slice()
+                            && declaration_types
+                                .member_candidates(candidate_ty, member.name)
+                                .is_none_or(|available| {
+                                    available
+                                        .iter()
+                                        .filter(|(_, result)| {
+                                            *result == crate::semantic::TraitObligation::Satisfied
+                                        })
+                                        .count()
+                                        == 1
+                                })
+                        {
+                            let required = declaration_types
+                                .trait_instance(candidate_ty, &Type::named(owner))
+                                .unwrap_or_else(|| {
+                                    declaration_types.resolve_canonical(&Type::named(owner))
+                                });
+                            if declaration_types
+                                .builtin_impl_method_with_trait(candidate_ty, None, member.name)
+                                .is_some_and(|(_, _, provided)| {
+                                    provided.is_some_and(|provided| {
+                                        declaration_types.resolve_canonical(&provided) == required
+                                    })
+                                })
+                            {
+                                // The source template is the selected implementation
+                                // of this exact trait, not another same-named method.
+                                continue;
+                            }
+                            layer_members.push((owner.clone(), member.name.to_owned()));
+                        }
                     }
                 }
+                for (_, name) in &layer_members {
+                    seen_native_names.insert(name.clone());
+                }
+                members.extend(layer_members);
             }
             members.sort();
             members.dedup();

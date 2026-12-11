@@ -18,6 +18,7 @@ mod option_result_methods;
 mod pattern_sugar_and_destructuring;
 mod prelude_scope;
 mod string_escapes_and_raw_strings;
+mod string_parse_methods_and_deref;
 mod structural_sequences;
 mod type_impl_callable_bounds;
 mod vec_array_slice_methods;

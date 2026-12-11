@@ -47,6 +47,36 @@ mod native {
         }
     }
 
+    impl<T: rils_stdlib::native::bridge::NativeOutput, E: rils_stdlib::native::bridge::NativeOutput>
+        rils_stdlib::native::bridge::NativeOutput for std::result::Result<T, E>
+    {
+        fn output_type() -> rils_stdlib::Type {
+            Result::<T, E>::output_type()
+        }
+        fn register(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<(), std::string::String> {
+            Result::<T, E>::register(context)
+        }
+        fn prepare(
+            context: &impl rils_stdlib::native::bridge::OutputContext,
+        ) -> std::result::Result<rils_stdlib::native::bridge::OutputPlan<Self>, std::string::String>
+        {
+            let plan = Result::<T, E>::prepare(context)?;
+            let layout = plan.layout().clone();
+            Ok(rils_stdlib::native::bridge::OutputPlan::new(
+                layout,
+                move |value, _| {
+                    let converted = match value {
+                        std::result::Result::Ok(v) => Result::Ok(v),
+                        std::result::Result::Err(e) => Result::Err(e),
+                    };
+                    plan.encode(converted)
+                },
+            ))
+        }
+    }
+
     #[rils_impl]
     impl<T: PartialEq, E: PartialEq> PartialEq for Result<T, E> {
         /// Compares the active variant and its value.

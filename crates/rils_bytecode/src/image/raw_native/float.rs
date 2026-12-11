@@ -47,6 +47,10 @@ pub(in crate::image) enum FloatPlan {
     FromBits {
         kind: FloatType,
     },
+    FloatParse {
+        kind: FloatType,
+        payload_offset: u32,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -228,6 +232,33 @@ pub(in crate::image) fn link_float_member(
                 && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Float(k) if k == kind) =>
         {
             return Some(FloatPlan::FromBits { kind });
+        }
+        "from_str"
+            if args.len() == 1
+                && matches!(layouts.get(args[0].layout_id).kind, VmLayoutKind::StrRef) =>
+        {
+            if let VmLayoutKind::Result {
+                ok,
+                err,
+                payload_offset,
+            } = layouts.get(dst.layout_id).kind
+                && matches!(layouts.get(ok).kind, VmLayoutKind::Float(k) if k == kind)
+            {
+                let err_layout = layouts.get(err);
+                let err_ok = matches!(
+                    &err_layout.kind,
+                    VmLayoutKind::Variant { name, variants, .. }
+                        if (name == "ParseFloatError" || name == "core::num::ParseFloatError")
+                            && variants.len() == 2
+                ) && err_layout.size == 4
+                    && err_layout.is_bitwise_copy();
+                if err_ok {
+                    return Some(FloatPlan::FloatParse {
+                        kind,
+                        payload_offset,
+                    });
+                }
+            }
         }
         _ => {}
     }
@@ -465,6 +496,53 @@ impl VirtualMachine<'_> {
                         unsafe { ptr::write(dst_ptr.cast::<f64>(), f64::from_bits(bits)) };
                     }
                 }
+            }
+            FloatPlan::FloatParse {
+                kind,
+                payload_offset,
+            } => {
+                let s_ref = unsafe {
+                    *base
+                        .add(args[0].byte_offset as usize)
+                        .cast::<crate::image::borrow::VmStrRef>()
+                };
+                let text = unsafe { s_ref.as_str() };
+                match kind {
+                    FloatType::F32 => match rils_stdlib::stdlib::num::parse_float::<f32>(text) {
+                        Ok(v) => unsafe {
+                            ptr::write(dst_ptr.cast::<u32>(), 0u32);
+                            ptr::write(dst_ptr.add(payload_offset as usize).cast::<f32>(), v);
+                        },
+                        Err(err) => {
+                            let tag = match err {
+                                rils_stdlib::stdlib::num::ParseFloatError::Empty => 0u32,
+                                rils_stdlib::stdlib::num::ParseFloatError::Invalid => 1u32,
+                            };
+                            unsafe {
+                                ptr::write(dst_ptr.cast::<u32>(), 1u32);
+                                ptr::write(dst_ptr.add(payload_offset as usize).cast::<u32>(), tag);
+                            }
+                        }
+                    },
+                    FloatType::F64 => match rils_stdlib::stdlib::num::parse_float::<f64>(text) {
+                        Ok(v) => unsafe {
+                            ptr::write(dst_ptr.cast::<u32>(), 0u32);
+                            ptr::write(dst_ptr.add(payload_offset as usize).cast::<f64>(), v);
+                        },
+                        Err(err) => {
+                            let tag = match err {
+                                rils_stdlib::stdlib::num::ParseFloatError::Empty => 0u32,
+                                rils_stdlib::stdlib::num::ParseFloatError::Invalid => 1u32,
+                            };
+                            unsafe {
+                                ptr::write(dst_ptr.cast::<u32>(), 1u32);
+                                ptr::write(dst_ptr.add(payload_offset as usize).cast::<u32>(), tag);
+                            }
+                        }
+                    },
+                }
+                self.exec_drop_register(base, args[0]);
+                unsafe { self.mark_slot_init(base, dst) };
             }
         }
         Ok(())

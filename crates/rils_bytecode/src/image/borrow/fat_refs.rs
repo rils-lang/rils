@@ -160,6 +160,30 @@ impl VmStrRef {
         end: usize,
     ) -> Result<Self, &'static str> {
         debug_assert!(start <= end && end <= self.len);
+        if let Some(VmRefKind::Dynamic(guard_ptr)) = self.guard_kind() {
+            let guard = unsafe { &*guard_ptr };
+            let sliced = Rc::new(
+                guard
+                    .reference
+                    .slice_str(start, end)
+                    .map_err(|_| "str subslice out of bounds or not on char boundary")?,
+            );
+            let next_guard =
+                unsafe { DynamicRefGuard::new(sliced, guard.root_depth, guard.root_header)? };
+            let new_len = end - start;
+            let ptr = if new_len == 0 {
+                NonNull::dangling()
+            } else {
+                unsafe { NonNull::new_unchecked(self.ptr.as_ptr().add(start)) }
+            };
+            let raw = Rc::into_raw(next_guard);
+            debug_assert_eq!(raw as usize & TAG_MASK, 0);
+            return Ok(Self {
+                ptr,
+                len: new_len,
+                guard_tagged: (raw as usize) | KIND_DYNAMIC,
+            });
+        }
         let cloned = unsafe { self.clone_ref()? };
         let new_len = end - start;
         let ptr = if new_len == 0 {
@@ -180,6 +204,45 @@ impl VmStrRef {
             None
         } else {
             Some(decode_guard_kind(self.guard_tagged))
+        }
+    }
+
+    /// Creates a zero-copy read-only `&[u8]` byte slice viewing this `VmStrRef`'s UTF-8 bytes.
+    ///
+    /// Returns `Ok(None)` only for `Dynamic` bridge guards so callers can fall back to the
+    /// bridged native context. Stack-backed `VmString` borrows preserve their `BorrowHeader`
+    /// `child_count` lease via a `ContainerBorrowLease`, while static literals use `guard_tagged == 0`.
+    #[inline]
+    pub(in crate::image) unsafe fn to_byte_slice(self) -> Result<Option<VmSliceRef>, &'static str> {
+        if self.guard_tagged == 0 {
+            return Ok(Some(VmSliceRef {
+                ptr: self.ptr,
+                len: self.len,
+                guard_tagged: 0,
+            }));
+        }
+        match decode_guard_kind(self.guard_tagged) {
+            VmRefKind::Static => Ok(Some(VmSliceRef {
+                ptr: self.ptr,
+                len: self.len,
+                guard_tagged: 0,
+            })),
+            VmRefKind::Stack(header) => {
+                let lease = unsafe { ContainerBorrowLease::new_stack_child(header)? };
+                Ok(Some(VmSliceRef::new_container(
+                    self.ptr, self.len, lease, false,
+                )))
+            }
+            VmRefKind::HeapTemp(_) | VmRefKind::Container(_) => {
+                unsafe { clone_guard(self.guard_tagged)? };
+                Ok(Some(VmSliceRef::from_raw_and_guard(
+                    self.ptr,
+                    self.len,
+                    self.guard_tagged,
+                    false,
+                )))
+            }
+            VmRefKind::Dynamic(_) => Ok(None),
         }
     }
 }
@@ -319,6 +382,9 @@ impl VmSliceRef {
 #[inline]
 fn decode_guard_kind(guard_tagged: usize) -> VmRefKind {
     let ptr = guard_tagged & !TAG_MASK;
+    if ptr == 0 {
+        return VmRefKind::Static;
+    }
     match guard_tagged & KIND_MASK {
         KIND_STACK => VmRefKind::Stack(ptr as *const BorrowHeader),
         KIND_DYNAMIC => VmRefKind::Dynamic(ptr as *const DynamicRefGuard),
@@ -331,6 +397,7 @@ fn decode_guard_kind(guard_tagged: usize) -> VmRefKind {
 #[inline]
 unsafe fn guard_frame_depth(guard_tagged: usize) -> u16 {
     match decode_guard_kind(guard_tagged) {
+        VmRefKind::Static => BorrowHeader::STATIC_DEPTH,
         VmRefKind::Stack(header) => unsafe { (*header).frame_depth() },
         VmRefKind::Dynamic(guard) => unsafe { (*guard).root_depth },
         VmRefKind::HeapTemp(guard) => unsafe { (*guard).frame_depth },
@@ -341,6 +408,7 @@ unsafe fn guard_frame_depth(guard_tagged: usize) -> u16 {
 #[inline(never)]
 unsafe fn clone_str_guard(guard_tagged: usize) -> Result<(), &'static str> {
     match decode_guard_kind(guard_tagged) {
+        VmRefKind::Static => Ok(()),
         VmRefKind::Stack(header) => unsafe { BorrowHeader::inc_child(header) },
         _ => unsafe { clone_guard(guard_tagged) },
     }
@@ -349,6 +417,7 @@ unsafe fn clone_str_guard(guard_tagged: usize) -> Result<(), &'static str> {
 #[inline(never)]
 unsafe fn drop_str_guard(guard_tagged: usize) {
     match decode_guard_kind(guard_tagged) {
+        VmRefKind::Static => {}
         VmRefKind::Stack(header) => unsafe { BorrowHeader::dec_child(header) },
         _ => unsafe { drop_guard(guard_tagged) },
     }
@@ -357,6 +426,7 @@ unsafe fn drop_str_guard(guard_tagged: usize) {
 #[inline(never)]
 unsafe fn clone_guard(guard_tagged: usize) -> Result<(), &'static str> {
     match decode_guard_kind(guard_tagged) {
+        VmRefKind::Static => Ok(()),
         VmRefKind::Stack(header) => unsafe { BorrowHeader::inc_borrow(header) },
         VmRefKind::Dynamic(guard) => {
             unsafe { Rc::increment_strong_count(guard) };
@@ -376,6 +446,7 @@ unsafe fn clone_guard(guard_tagged: usize) -> Result<(), &'static str> {
 #[inline(never)]
 unsafe fn drop_guard(guard_tagged: usize) {
     match decode_guard_kind(guard_tagged) {
+        VmRefKind::Static => {}
         VmRefKind::Stack(header) => unsafe { BorrowHeader::dec_borrow(header) },
         VmRefKind::Dynamic(guard) => unsafe { drop(Rc::from_raw(guard)) },
         VmRefKind::HeapTemp(guard) => unsafe { drop(Rc::from_raw(guard)) },

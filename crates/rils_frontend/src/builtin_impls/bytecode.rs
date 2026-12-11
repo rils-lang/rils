@@ -139,7 +139,9 @@ fn is_dynamic_trait_impl(implementation: &BuiltinImpl) -> bool {
     };
     !matches!(
         builtin_trait,
-        Some("From" | "Into" | "TryFrom" | "TryInto" | "FromIterator" | "Extend" | "Sum")
+        Some(
+            "From" | "Into" | "TryFrom" | "TryInto" | "FromIterator" | "Extend" | "Sum" | "FromStr"
+        )
     )
 }
 

@@ -3,7 +3,10 @@
 use rils_stdlib_macros::decl_rils;
 
 use super::{
-    num::{FloatToInt, TryFromFloatError, TryFromIntError, try_from_signed, try_from_unsigned},
+    num::{
+        FloatToInt, ParseIntError, TryFromFloatError, TryFromIntError, parse_int, try_from_signed,
+        try_from_unsigned,
+    },
     prelude::{Option, Result},
 };
 
@@ -62,7 +65,8 @@ unsigned_magnitude!(u8, u16, u32, u64, u128, usize);
 #[decl_rils(core::integer)]
 mod native {
     use super::{
-        FloatToInt, Integer, IntegerMagnitude, Option, Result, TryFromFloatError, TryFromIntError,
+        FloatToInt, Integer, IntegerMagnitude, Option, ParseIntError, Result, TryFromFloatError,
+        TryFromIntError, parse_int,
     };
 
     #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
@@ -190,6 +194,16 @@ mod native {
         /// Returns zero with this integer type's width and signedness.
         fn default() -> Self {
             Self(TNum::default())
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::str::FromStr for Number<TNum> {
+        type Err = ParseIntError;
+
+        /// Parses a decimal integer from a string slice.
+        fn from_str(s: &str) -> std::result::Result<Self, ParseIntError> {
+            parse_int::<TNum>(s).map(Self)
         }
     }
 

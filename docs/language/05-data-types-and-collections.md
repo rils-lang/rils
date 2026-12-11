@@ -213,16 +213,44 @@ let repeated = vec![0; 4];
 
 ## `&str`、`string` 与内建迭代器
 
-字符串字面量默认类型为静态 `&str`（`Copy + Clone`，零堆分配）；`string` 是拥有型可变 UTF-8 字符串，通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或 `format!(...)` 构造，并提供 `as_str(&self) -> &str`、`push(&mut self, char)`、`push_str(&mut self, &str)` 与 `clear(&mut self)`。`&string` 在参数、带标注 `let`、赋值与返回位点自动强制为 `&str`。
+字符串字面量默认类型为静态 `&str`（`Copy + Clone`，零堆分配）；`string` 是拥有型可变 UTF-8 字符串，通过 `"lit".to_string()`、`string::from("lit")`、`string::new()`、`string::with_capacity(n)` 或 `format!(...)` 构造，并提供：
 
-只读查询与切片方法定义在 `core::str::str` 上，对 `&str` 与拥有型 `string` 均可用；`len()` 和 `find/rfind()` 返回 UTF-8 字节位置，Unicode 字符数量应通过 `chars().count()` 获取，不能把字节长度当成字符数量：
+- 切片借用与 `Deref`：`as_str(&self) -> &str`，以及 `impl core::ops::Deref<Target = str> for string`（支持 `&*s`、`Deref::deref(&s)`、`T: Deref<Target = str>` 泛型约束与自动解引用调用全部 `str` 方法）；`&string` 在参数、带标注 `let`、赋值与返回位点自动强制为 `&str`。
+- 容量管理：`capacity(&self) -> usize`、`reserve(&mut self, usize)` 与 `shrink_to_fit(&mut self)`。
+- UTF-8 安全原地修改：`push(&mut self, char)`、`push_str(&mut self, &str)`、`pop(&mut self) -> Option<char>`、`truncate(&mut self, usize)`、`insert(&mut self, usize, char)`、`insert_str(&mut self, usize, &str)`、`remove(&mut self, usize) -> char`、`split_off(&mut self, usize) -> string`、`retain<F: FnMut<(char,), bool>>(&mut self, F)` 与 `clear(&mut self)`；所有按字节索引的修改方法（`truncate`/`insert`/`insert_str`/`remove`/`split_off`）在越界或非 UTF-8 字符边界处返回运行时错误，不会导致宿主 panic。
+
+只读查询、切片、字节视图、边界定位与解析方法定义在 `core::str::str` 上，经 `Deref<Target = str>` 对 `&str`、拥有型 `string`、多层 `Box<string>` 与用户 `Deref<Target = str>` 类型统一可用；`len()` 和 `find/rfind()` 返回 UTF-8 字节位置，Unicode 字符数量应通过 `chars().count()` 获取，不能把字节长度当成字符数量：
 
 ```rust
 let bytes = "R世".len();          // 4
 let characters = "R世".chars().count(); // 2
 ```
 
-其中 `trim`/`trim_start`/`trim_end` 返回零拷贝 `&str`，`strip_prefix`/`strip_suffix`/`get(start..end)` 返回 `Option<&str>`，`split_once` 返回 `Option<(&str, &str)>`；`to_lowercase`/`to_uppercase`/`repeat`/`replace`/`to_string` 返回新的拥有型 `string`。`chars()` 产生 `Iter<char>`，`bytes()` 产生 `Iter<u8>`，`lines()` 和 `split(pattern)` 产生零拷贝 `Iter<&str>`；四者均按 Rust 借用语义绑定 receiver 来源（迭代器存活期间禁止移动或修改局部 `string`，并在最后使用点经 NLL 释放），且可直接用于 `for`。
+其中 `trim`/`trim_start`/`trim_end` 返回零拷贝 `&str`，`strip_prefix`/`strip_suffix`/`get(start..end)` 返回 `Option<&str>`，`split_once`/`rsplit_once` 返回 `Option<(&str, &str)>`，`as_bytes(&self) -> &[u8]` 返回零拷贝只读 UTF-8 字节切片（静态 `&str` 保持静态来源，局部 `string` 保持词法借用保护）；`is_char_boundary(usize) -> bool`、`floor_char_boundary(usize) -> usize` 与 `ceil_char_boundary(usize) -> usize` 提供 UTF-8 字符边界查询与向内/向外取整；`to_lowercase`/`to_uppercase`/`repeat`/`replace`/`to_string` 返回新的拥有型 `string`。
+
+`chars()` 产生 `Iter<char>`，`char_indices()` 产生 `Iter<(usize, char)>`，`bytes()` 产生 `Iter<u8>`，`lines()`、`split(pattern)`、`rsplit(pattern)` 与 `split_whitespace()`（按 Unicode 空白拆分）产生零拷贝 `Iter<&str>`，`match_indices(pattern)` 产生零拷贝 `Iter<(usize, &str)>`；上述迭代器均按 Rust 借用语义仅绑定 receiver 来源（迭代器存活期间禁止移动或修改局部 `string`，并在最后使用点经 NLL 释放，不受临时 pattern 实参生命周期限制），且可直接用于 `for`。
+
+### 字符串解析（`core::str::FromStr` 与 `str::parse`）
+
+`core::str`（`std::str` 重导出，不自动注入 prelude）提供 `FromStr` trait 与结构化解析错误枚举 `ParseBoolError`、`ParseCharError`；`core::num`（`std::num` 重导出，不自动注入 prelude）同步导出结构化错误枚举 `ParseIntError`、`ParseFloatError`（连同既有 `TryFromIntError`、`TryFromFloatError`）：
+
+- `ParseIntError`：`Empty`、`InvalidDigit`、`PosOverflow`、`NegOverflow`
+- `ParseFloatError`：`Empty`、`Invalid`
+- `ParseBoolError`：`Invalid`
+- `ParseCharError`：`EmptyString`、`TooManyChars`
+
+四个错误枚举均为 `Copy + Clone + PartialEq + Eq + Hash + Debug + Display`。标准库已为全部 12 种整数（`i8..i128`、`isize`、`u8..u128`、`usize`）、2 种浮点（`f32`、`f64`）、`bool`、`char` 与 `string` 实现 `FromStr`（因 Rils 不允许空枚举，`<string as FromStr>::Err` 为 `()`）。
+
+`str::parse<F: core::str::FromStr>(&self) -> Result<F, <F as core::str::FromStr>::Err>` 支持方法级 turbofish（`"42".parse::<i32>()`）、由 `let` 类型标注或 `?` 返回上下文推导目标类型（`let n: Result<i32, ParseIntError> = "42".parse();`、`let x: i32 = s.parse()?;`）以及直接调用 `FromStr::from_str(s)` / `i32::from_str(s)`；用户自定义类型实现 `impl core::str::FromStr for MyType` 后自动接入 `str::parse`。
+
+```rust
+use core::num::ParseIntError;
+use core::str::FromStr;
+
+let n = "42".parse::<i32>();
+let f: Result<f64, core::num::ParseFloatError> = "-1.5e2".parse();
+let flag = "true".parse::<bool>();
+```
 
 `Iterator` 支持 `next/nth/count/last`，可通过 `take/skip/rev/enumerate/zip/chain/flat_map/flatten/take_while/skip_while/copied/cloned` 继续组成迭代器，通过
 `map/filter/filter_map` 转换或筛选，通过 `fold/reduce/for_each/any/all/find/find_map/position/min/max/sum/partition` 聚合、查询与分区，通过

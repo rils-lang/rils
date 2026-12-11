@@ -33,7 +33,7 @@ fn symbol(definition: &Definition, mapping: &Mapping, method: &ImplItemFn) -> St
     )
 }
 
-fn concrete_pattern(ty: &Type, mapping: &Mapping) -> syn::Result<Tokens> {
+pub(super) fn concrete_pattern(ty: &Type, mapping: &Mapping) -> syn::Result<Tokens> {
     if matches!(ty, Type::Path(path) if path.path.is_ident("Integer")) {
         return Ok(quote!(TypePattern::AnyInteger));
     }

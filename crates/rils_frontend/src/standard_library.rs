@@ -157,15 +157,11 @@ fn erase_type_variables(ty: Type) -> Type {
 }
 
 pub fn builtin_member_type(object: &Type, name: &str) -> Option<Type> {
-    let (_, mut self_type, mut generics) = builtin_owner(object)?;
+    let (_, self_type, mut generics) = builtin_owner(object)?;
     let Some(member) = builtin_member_for_type(object, name) else {
         let trait_name = defaults::builtin_default_signature_owner(object, name)?;
         return builtin_trait_member_type(trait_name, object, name);
     };
-    if matches!(self_type, Type::String) && rils_builtins::builtin_member("string", name).is_none()
-    {
-        self_type = Type::Str;
-    }
     if member.kind == rils_builtins::BuiltinMemberKind::Constant {
         return None;
     }
@@ -330,14 +326,7 @@ pub fn builtin_member_for_type(
     name: &str,
 ) -> Option<&'static rils_builtins::BuiltinMember> {
     let (owner, _, _) = builtin_owner(object)?;
-    let member = rils_builtins::builtin_member(owner, name).or_else(|| {
-        (owner == "string")
-            .then(|| {
-                rils_builtins::builtin_member("str", name)
-                    .filter(|member| member.receiver == Some(rils_builtins::ReceiverMode::Shared))
-            })
-            .flatten()
-    })?;
+    let member = rils_builtins::builtin_member(owner, name)?;
     builtin_member_receiver_available(object, member).then_some(member)
 }
 
@@ -346,6 +335,7 @@ pub fn builtin_trait_member_for_type(
     trait_name: &str,
     name: &str,
 ) -> Option<&'static rils_builtins::BuiltinMember> {
+    let trait_name = builtin_trait_name(trait_name).unwrap_or(trait_name);
     let (owner, _, _) = builtin_owner(object)?;
     let member = rils_builtins::builtin(owner)?
         .members

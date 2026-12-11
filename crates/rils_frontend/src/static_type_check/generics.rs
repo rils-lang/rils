@@ -57,9 +57,10 @@ impl Checker<'_> {
                     .declaration_types
                     .resolve_canonical(result_ty)
                     .substitute(&assumptions);
-                let actual_target = if crate::standard_library::builtin_trait_name(trait_name)
-                    == Some("TryFrom")
-                    && let Type::Result(ok, _) = &resolved_result
+                let actual_target = if matches!(
+                    crate::standard_library::builtin_trait_name(trait_name),
+                    Some("TryFrom" | "FromStr")
+                ) && let Type::Result(ok, _) = &resolved_result
                 {
                     ok.as_ref()
                 } else {
@@ -690,6 +691,41 @@ impl Checker<'_> {
             method_module = instance.method_module;
             bindings.extend(instance.bindings);
             signature = instance.signature;
+        } else if let Some((implementation, method, impl_bindings)) = self
+            .declaration_types
+            .builtin_inherent_impl_match(&target, name)
+        {
+            method_parameters = method.generic_parameters.clone();
+            method_module = implementation.module.clone();
+            bindings.extend(impl_bindings);
+            let params = method
+                .parameters
+                .iter()
+                .skip(usize::from(
+                    method.parameters.first().is_some_and(|p| p.name == "self"),
+                ))
+                .map(|param| {
+                    param
+                        .type_annotation
+                        .as_ref()
+                        .map(|ty| {
+                            self.declaration_types
+                                .resolve(ty, &implementation.module)
+                                .substitute(&bindings)
+                        })
+                        .unwrap_or(Type::Unknown)
+                })
+                .collect::<Vec<_>>();
+            let ret = method
+                .return_type
+                .as_ref()
+                .map(|ty| {
+                    self.declaration_types
+                        .resolve(ty, &implementation.module)
+                        .substitute(&bindings)
+                })
+                .unwrap_or(Type::Unit);
+            signature = Some(Type::function(params, ret));
         } else if let Type::BoundVariable { bounds, .. } = &target {
             let candidates = self
                 .declaration_types
@@ -865,6 +901,28 @@ impl Checker<'_> {
                     &resolved_result,
                     &mut bindings,
                 );
+            }
+            if let (Type::Result(ok_pat, err_pat), Type::Result(ok_res, err_res)) =
+                (return_type.as_ref(), &resolved_result)
+            {
+                if ok_res.is_type_witness() {
+                    let _ = crate::types::infer_generic_arguments(
+                        &self
+                            .declaration_types
+                            .resolve_canonical(&ok_pat.substitute(&bindings)),
+                        ok_res,
+                        &mut bindings,
+                    );
+                }
+                if err_res.is_type_witness() {
+                    let _ = crate::types::infer_generic_arguments(
+                        &self
+                            .declaration_types
+                            .resolve_canonical(&err_pat.substitute(&bindings)),
+                        err_res,
+                        &mut bindings,
+                    );
+                }
             }
         }
         let _ = crate::semantic::infer_callable_generics(

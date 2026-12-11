@@ -30,7 +30,7 @@ pub struct ReferenceValue {
     slice_view: bool,
 }
 
-struct ReferenceGuards {
+pub(crate) struct ReferenceGuards {
     outer: Rc<ReferenceValue>,
     inner: Option<Rc<ReferenceValue>>,
 }
@@ -106,13 +106,16 @@ impl ReferenceValue {
     }
 
     pub fn is_static_reference(&self) -> bool {
-        matches!(
+        (matches!(
             self.target,
             ReferenceTarget::StrSlice {
                 base: StrBacking::Static(_),
                 ..
             }
-        ) && self._guard.is_none()
+        ) || (matches!(self.target, ReferenceTarget::Storage(_))
+            && self.slice_view
+            && !self.owns_storage_lease))
+            && self._guard.is_none()
     }
 
     /// Borrow UTF-8 text from this reference (whether `&str` or `&string`).
@@ -203,6 +206,40 @@ impl ReferenceValue {
             owns_storage_lease: false,
             slice_view: false,
         })
+    }
+
+    /// Reads the UTF-8 byte sequence from this `&str` or `&string` reference along with a guard
+    /// preserving the active borrow lease (or `None` when static).
+    pub(crate) fn bytes_and_guard(
+        self: &Rc<Self>,
+    ) -> Result<(Vec<u8>, Option<Rc<ReferenceGuards>>), String> {
+        let base_ref = self.projection_referent()?;
+        if let ReferenceTarget::StrSlice { .. } = &base_ref.target {
+            let bytes = base_ref.with_str(|text| text.as_bytes().to_vec())?;
+            return Ok((bytes, base_ref._guard.clone()));
+        }
+        let shared = Rc::new(Self::shared_reborrow(base_ref)?);
+        let bytes = shared.with_str(|text| text.as_bytes().to_vec())?;
+        Ok((bytes, Some(ReferenceGuards::single(shared))))
+    }
+
+    /// Wraps a read-only sequence backing value as a `&[T]` slice view tied to `guard`.
+    pub(crate) fn new_guarded_slice(value: Value, guard: Option<Rc<ReferenceGuards>>) -> Self {
+        let slot = Rc::new(std::cell::RefCell::new(
+            crate::environment::StorageSlot::uninitialized(false),
+        ));
+        slot.borrow_mut().initialize(value);
+        let is_static = guard.is_none();
+        if !is_static {
+            slot.borrow_mut().add_reference();
+        }
+        Self {
+            mutable: false,
+            target: ReferenceTarget::Storage(slot),
+            _guard: guard,
+            owns_storage_lease: !is_static,
+            slice_view: true,
+        }
     }
 
     pub fn new_external(external: Rc<dyn ExternalReference>, mutable: bool) -> Self {
@@ -384,6 +421,16 @@ impl ReferenceValue {
         }
         match &self.target {
             ReferenceTarget::Storage(target) => {
+                if !mutable && !self.owns_storage_lease && self.slice_view && self._guard.is_none()
+                {
+                    return Ok(Self {
+                        mutable: false,
+                        target: ReferenceTarget::Storage(target.clone()),
+                        _guard: None,
+                        owns_storage_lease: false,
+                        slice_view: true,
+                    });
+                }
                 let mut reference = Self::new_storage(target.clone(), mutable);
                 reference._guard = self._guard.clone();
                 reference.slice_view = self.slice_view;

@@ -38,7 +38,6 @@
 ### 基础类型与标准库
 
 - 评估 `HashMap` / `BTreeMap` / `HashSet` 的借用查询（`get` / `get_mut`）与索引 place（遵守词法引用不逃逸规则）。
-- 补充常用字符串解析（`FromStr` / `str::parse`）、拆分/修改辅助方法（`split_whitespace`、`rsplit`/`rsplit_once`、`as_bytes`、`char_indices`、`string::pop`/`truncate`/`with_capacity`）、格式化和 Unicode 操作（不引入隐式深拷贝），并评估将 `string` 成员转发收口到 `Deref<Target = str>`。
 - 补齐 `Hasher` 的其他 Rust 风格方法。
 - **标准库声明与原生桥接扩展**：
   - 扩展 `decl_rils` 原生桥接与回调宏改写范围：支持普通自由函数的可变参数、可变 receiver 内的脚本回调、按需惰性迭代器输入、其他方法 receiver 的原生桥接与引用/容器值转换，以及对缺少实现的导出方法报错。

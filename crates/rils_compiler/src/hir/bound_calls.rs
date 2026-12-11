@@ -247,9 +247,10 @@ impl<'a> FunctionLowerer<'a> {
         let Some(result_ty) = self.expression_type(call) else {
             return Ok(None);
         };
-        let target = if rils_frontend::standard_library::builtin_trait_name(trait_name)
-            == Some("TryFrom")
-            && let Type::Result(ok, _) = &result_ty
+        let target = if matches!(
+            rils_frontend::standard_library::builtin_trait_name(trait_name),
+            Some("TryFrom" | "FromStr")
+        ) && let Type::Result(ok, _) = &result_ty
         {
             ok.as_ref().clone()
         } else {
@@ -303,13 +304,37 @@ impl<'a> FunctionLowerer<'a> {
             let name = rils_frontend::builtin_impl_function_name(implementation, member);
             return self.declared_body_call(call, &name, mode).map(Some);
         }
-        self.lower_numeric_conversion(
+        if let Some(expr) = self.lower_numeric_conversion(
             resolved_target,
             resolved_trait,
             member,
             arguments,
             call.span(),
-        )
+        )? {
+            return Ok(Some(expr));
+        }
+        if let Type::Named {
+            name: resolved_trait_name,
+            ..
+        } = resolved_trait
+            && let Some(symbol) = rils_frontend::standard_library::builtin_trait_member_for_type(
+                resolved_target,
+                resolved_trait_name,
+                member,
+            )
+            .and_then(|method| method.native_symbol)
+        {
+            return Ok(Some(HirExpression::CallNative {
+                symbol: symbol.into(),
+                return_type: Type::Unknown,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: call.span(),
+            }));
+        }
+        Ok(None)
     }
 
     /// Resolve a concrete owner associated trait call (such as `i64::from`,
@@ -404,13 +429,37 @@ impl<'a> FunctionLowerer<'a> {
             let name = rils_frontend::builtin_impl_function_name(implementation, member);
             return self.declared_body_call(call, &name, mode).map(Some);
         }
-        self.lower_numeric_conversion(
+        if let Some(expr) = self.lower_numeric_conversion(
             resolved_target,
             resolved_trait,
             member,
             arguments,
             call.span(),
-        )
+        )? {
+            return Ok(Some(expr));
+        }
+        if let Type::Named {
+            name: resolved_trait_name,
+            ..
+        } = resolved_trait
+            && let Some(symbol) = rils_frontend::standard_library::builtin_trait_member_for_type(
+                resolved_target,
+                resolved_trait_name,
+                member,
+            )
+            .and_then(|method| method.native_symbol)
+        {
+            return Ok(Some(HirExpression::CallNative {
+                symbol: symbol.into(),
+                return_type: Type::Unknown,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.expression(argument))
+                    .collect::<Result<_, _>>()?,
+                span: call.span(),
+            }));
+        }
+        Ok(None)
     }
 
     pub(super) fn bound_receiver_method(

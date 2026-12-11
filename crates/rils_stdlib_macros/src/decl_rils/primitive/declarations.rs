@@ -71,7 +71,11 @@ impl Definition {
                     for line in super::super::documentation(&method.attrs).lines() {
                         source.push_str(&format!("    /// {line}\n"));
                     }
-                    let signature = method.sig.to_token_stream().to_string();
+                    let signature = method
+                        .sig
+                        .to_token_stream()
+                        .to_string()
+                        .replace("std :: result :: ", "");
                     source.push_str(&format!("    {signature} {{}}\n"));
                 }
                 source.push_str("}\n");

@@ -199,6 +199,19 @@ fn path_tokens(
         }
     }
 
+    if bindings.is_empty()
+        && path.segments.len() == 3
+        && path.segments[0].ident == "std"
+        && path.segments[1].ident == "result"
+        && name == "Result"
+        && let [ok, error] = arguments.as_slice()
+    {
+        return Ok(quote!(TypePattern::Result {
+            ok: &#ok,
+            error: &#error,
+        }));
+    }
+
     let path_name = path
         .segments
         .iter()

@@ -125,6 +125,20 @@ impl VirtualMachine<'_> {
                     vm_ref.is_mutable()
                 };
                 match vm_ref.kind() {
+                    VmRefKind::Static => Ok(PlaceCursor::Direct {
+                        ptr: vm_ref.target.as_ptr(),
+                        layout_id: *inner_layout,
+                        flags: None,
+                        header: None,
+                        mutable: false,
+                        depth: BorrowHeader::STATIC_DEPTH,
+                        through_ref: true,
+                        via_index: false,
+                        origin: ModuleSlotOrigin::Local,
+                        heap_guard: None,
+                        container_lease: None,
+                        _keep_module: None,
+                    }),
                     VmRefKind::Stack(header) => Ok(PlaceCursor::Direct {
                         ptr: vm_ref.target.as_ptr(),
                         layout_id: *inner_layout,
@@ -441,6 +455,20 @@ impl VirtualMachine<'_> {
                     slice_ref.is_mutable()
                 };
                 match slice_ref.guard_kind() {
+                    VmRefKind::Static => Ok(PlaceCursor::Direct {
+                        ptr: unsafe { slice_ref.ptr.as_ptr().add(index * (*stride as usize)) },
+                        layout_id: *item_layout,
+                        flags: None,
+                        header: None,
+                        mutable: false,
+                        depth: BorrowHeader::STATIC_DEPTH,
+                        through_ref: true,
+                        via_index: true,
+                        origin: ModuleSlotOrigin::Local,
+                        heap_guard: None,
+                        container_lease: None,
+                        _keep_module: None,
+                    }),
                     VmRefKind::Stack(header) => Ok(PlaceCursor::Direct {
                         ptr: unsafe { slice_ref.ptr.as_ptr().add(index * (*stride as usize)) },
                         layout_id: *item_layout,
@@ -1065,7 +1093,8 @@ impl VirtualMachine<'_> {
                     ));
                 }
                 if let Some(lease) = &container_lease
-                    && let Err(msg) = lease.cell.check_element_write()
+                    && let Some(cell) = &lease.cell
+                    && let Err(msg) = cell.check_element_write()
                 {
                     return Err(BytecodeError::new(msg, span));
                 }
@@ -1175,6 +1204,7 @@ impl VirtualMachine<'_> {
                 flags,
                 header,
                 mutable: path_mutable,
+                depth,
                 via_index,
                 heap_guard,
                 container_lease,
@@ -1205,6 +1235,8 @@ impl VirtualMachine<'_> {
                     VmRef::new_container(target, lease, mutable)
                 } else if let Some(guard) = heap_guard {
                     VmRef::new_heap_temp(target, guard, mutable)
+                } else if header.is_none() && depth == BorrowHeader::STATIC_DEPTH && !mutable {
+                    VmRef::new_static(target)
                 } else {
                     let h = header.ok_or_else(|| {
                         BytecodeError::new("borrowed place is missing a BorrowHeader slot", span)

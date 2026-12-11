@@ -431,7 +431,11 @@ impl Checker<'_> {
                     Expr::Member { object, name, .. } => self
                         .expression_types
                         .get(object)
-                        .and_then(|ty| crate::standard_library::builtin_member_for_type(ty, name))
+                        .and_then(|ty| {
+                            let (target, _) =
+                                self.declaration_types.resolve_member_target(ty, name);
+                            crate::standard_library::builtin_member_for_type(&target, name)
+                        })
                         .is_some_and(|member| member.borrows_from_receiver_only),
                     Expr::Path { segments, .. } if segments.len() >= 2 => {
                         let member_name = segments.last().map(String::as_str).unwrap_or("");
@@ -440,7 +444,13 @@ impl Checker<'_> {
                             .first()
                             .and_then(|arg| self.expression_types.get(arg))
                             .and_then(|ty| {
-                                crate::standard_library::builtin_member_for_type(ty, member_name)
+                                let (target, _) = self
+                                    .declaration_types
+                                    .resolve_member_target(ty, member_name);
+                                crate::standard_library::builtin_member_for_type(
+                                    &target,
+                                    member_name,
+                                )
                             })
                             .or_else(|| rils_builtins::builtin_member(&owner, member_name))
                             .is_some_and(|member| member.borrows_from_receiver_only)

@@ -174,12 +174,16 @@ impl DocumentAnalysis {
             let receiver = site
                 .receiver
                 .and_then(|id| self.typeck_results.expression_type(id));
+            let owned_target;
             let target = if let Some(ty) = &site.explicit_self {
                 Some(ty)
             } else if let Some(required) = required {
                 receiver.and_then(|ty| declarations.trait_call_self(required, &symbol.name, ty))
+            } else if let Some(ty) = receiver {
+                owned_target = declarations.resolve_member_target(ty, &symbol.name).0;
+                Some(&owned_target)
             } else {
-                receiver.map(|ty| declarations.member_target(ty, &symbol.name))
+                None
             };
             let arguments: Vec<_> = site
                 .arguments

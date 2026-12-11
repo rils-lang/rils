@@ -672,6 +672,10 @@ struct Pipe<I: Iterator<Item = i32>> {
 
 `core::iter`（`std::iter` 与 prelude 重导出）同时提供 `FromIterator<A>`、`Extend<A>` 与 `Iterator::collect<B: FromIterator<Self::Item>>(self) -> B`。标准库集合、`string`、`Option<T>`、`Box<T>` 与数值类型均已接入上述 trait；自定义类型实现 `FromIterator` / `Extend` 后同样可接入 `.collect::<MyType>()`、`iter.partition::<MyType, _>(...)` 与泛型 `C: Extend<T>`。`core::iter::Sum<A = Self>`（由 `core::iter` 与 `std::iter` 导出、不自动注入 prelude，与 Rust 标准库保持一致）为 14 种内建数值类型提供拥有型与共享借用求和实现（`Sum<T>` 与 `Sum<&T>`），用户类型亦可通过 `use core::iter::Sum;` 实现自定义 `impl Sum` / `impl Sum<T>` 并直接接入 `Iterator::sum`。
 
+`core::str::FromStr`（由 `core::str` 与 `std::str` 导出，不自动注入 prelude）声明关联错误类型 `type Err;` 与 `fn from_str(s: &str) -> Result<Self, Self::Err>;`；标准库已为全部 12 种整数、2 种浮点、`bool`、`char` 与 `string`（`Err = ()`）实现 `FromStr`，用户类型实现 `FromStr` 后可直接配合 `str::parse`（支持 turbofish、期望返回类型推导与 `?`）及 `FromStr::from_str(...)` 使用。
+
+关联类型值（`type Target = str;`）与 trait 约束中的关联类型等式绑定（如 `T: core::ops::Deref<Target = str>`、`T: Deref<Target = [u8]>`）允许绑定 unsized 切片类型 `str` 与 `[T]`；`string` 通过内置 `impl core::ops::Deref for string { type Target = str; ... }` 将只读字符串方法转发统一纳入标准 `Deref` 协议，支持 `&*s`、`Deref::deref(&s)` 与泛型 `T: Deref<Target = str>`，同时保持禁止在值位置解引用 `*s` 或可变借用 `&mut *s` 的 unsized 约束。
+
 Trait 本身也可以声明类型参数，impl 必须给出相同数量的类型实参，方法签名按这些实参检查：
 
 ```rils

@@ -40,6 +40,10 @@ pub trait NativeCallContext {
 
     /// Type information without extracting or cloning the language payload.
     fn type_name(&self, value: &Self::Value) -> String;
+    /// Returns whether `value` is a borrowed slice (`&[T]` or `&mut [T]`).
+    fn is_slice(&self, _value: &Self::Value) -> bool {
+        false
+    }
     /// Render with the caller's script and host formatting implementations.
     fn format_value(
         &mut self,
@@ -173,4 +177,7 @@ pub trait NativeCallContext {
         start: usize,
         end: usize,
     ) -> Result<Self::Value, Self::Error>;
+    /// Create a read-only `&[u8]` byte slice borrowing from `receiver` (`&str` or `string`),
+    /// preserving static or local provenance and active borrow leases.
+    fn slice_bytes(&self, receiver: &Self::Value) -> Result<Self::Value, Self::Error>;
 }

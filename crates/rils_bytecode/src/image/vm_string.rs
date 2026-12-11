@@ -392,6 +392,193 @@ impl VmString {
             self.repr.inline.len_tag = 0;
         }
     }
+
+    #[inline]
+    pub(in crate::image) fn with_capacity(capacity: usize) -> Self {
+        if capacity <= INLINE_CAP {
+            Self::new()
+        } else {
+            Self::from_heap_string(String::with_capacity(capacity))
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn capacity(&self) -> usize {
+        if self.is_heap() {
+            decode_heap_cap(unsafe { self.repr.heap.cap_tagged })
+        } else {
+            INLINE_CAP
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn reserve(&mut self, additional: usize) {
+        if !self.is_heap() {
+            let cur_len = self.inline_len();
+            if cur_len
+                .checked_add(additional)
+                .is_some_and(|total| total <= INLINE_CAP)
+            {
+                return;
+            }
+            let total = cur_len
+                .checked_add(additional)
+                .expect("VmString capacity overflow");
+            let mut heap = String::with_capacity(total);
+            heap.push_str(self.as_str());
+            *self = Self::from_heap_string(heap);
+        } else {
+            let mut heap = unsafe { self.take_heap_string() };
+            heap.reserve(additional);
+            *self = Self::from_heap_string(heap);
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn shrink_to_fit(&mut self) {
+        if self.is_heap() {
+            let mut heap = unsafe { self.take_heap_string() };
+            if heap.len() <= INLINE_CAP {
+                *self = Self::from_str(&heap);
+            } else {
+                heap.shrink_to_fit();
+                *self = Self::from_heap_string(heap);
+            }
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn pop(&mut self) -> Option<char> {
+        let ch = self.as_str().chars().next_back()?;
+        let new_len = self.len() - ch.len_utf8();
+        if self.is_heap() {
+            self.repr.heap.len = new_len;
+        } else {
+            self.repr.inline.len_tag = encode_inline_len(new_len);
+        }
+        Some(ch)
+    }
+
+    #[inline]
+    pub(in crate::image) fn truncate(&mut self, new_len: usize) -> Result<(), String> {
+        let len = self.len();
+        if new_len >= len {
+            return Ok(());
+        }
+        if !self.as_str().is_char_boundary(new_len) {
+            return Err(format!(
+                "byte index {new_len} is not a char boundary in string of length {len}"
+            ));
+        }
+        if self.is_heap() {
+            self.repr.heap.len = new_len;
+        } else {
+            self.repr.inline.len_tag = encode_inline_len(new_len);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(in crate::image) fn insert(&mut self, idx: usize, ch: char) -> Result<(), String> {
+        let mut utf8 = [0u8; 4];
+        self.insert_str(idx, ch.encode_utf8(&mut utf8))
+    }
+
+    #[inline]
+    pub(in crate::image) fn insert_str(&mut self, idx: usize, s: &str) -> Result<(), String> {
+        let len = self.len();
+        if idx > len {
+            return Err(format!(
+                "insertion index {idx} is out of bounds for string of length {len}"
+            ));
+        }
+        if !self.as_str().is_char_boundary(idx) {
+            return Err(format!(
+                "byte index {idx} is not a char boundary in string of length {len}"
+            ));
+        }
+        if s.is_empty() {
+            return Ok(());
+        }
+        if !self.is_heap() {
+            if let Some(new_len) = len.checked_add(s.len())
+                && new_len <= INLINE_CAP
+            {
+                unsafe {
+                    let buf = &mut self.repr.inline.buf;
+                    buf.copy_within(idx..len, idx + s.len());
+                    buf[idx..idx + s.len()].copy_from_slice(s.as_bytes());
+                    self.repr.inline.len_tag = encode_inline_len(new_len);
+                }
+                return Ok(());
+            }
+            let total = len
+                .checked_add(s.len())
+                .expect("VmString capacity overflow");
+            let mut heap = String::with_capacity(total.max(32));
+            heap.push_str(self.as_str());
+            heap.insert_str(idx, s);
+            *self = Self::from_heap_string(heap);
+        } else {
+            let mut heap = unsafe { self.take_heap_string() };
+            heap.insert_str(idx, s);
+            *self = Self::from_heap_string(heap);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(in crate::image) fn remove(&mut self, idx: usize) -> Result<char, String> {
+        let len = self.len();
+        if idx >= len {
+            return Err(format!(
+                "removal index {idx} is out of bounds for string of length {len}"
+            ));
+        }
+        if !self.as_str().is_char_boundary(idx) {
+            return Err(format!(
+                "byte index {idx} is not a char boundary in string of length {len}"
+            ));
+        }
+        if !self.is_heap() {
+            let ch = self.as_str()[idx..].chars().next().expect("idx < len");
+            let ch_len = ch.len_utf8();
+            let new_len = len - ch_len;
+            unsafe {
+                let buf = &mut self.repr.inline.buf;
+                buf.copy_within(idx + ch_len..len, idx);
+                self.repr.inline.len_tag = encode_inline_len(new_len);
+            }
+            Ok(ch)
+        } else {
+            let mut heap = unsafe { self.take_heap_string() };
+            let ch = heap.remove(idx);
+            *self = Self::from_heap_string(heap);
+            Ok(ch)
+        }
+    }
+
+    #[inline]
+    pub(in crate::image) fn split_off(&mut self, at: usize) -> Result<Self, String> {
+        let len = self.len();
+        if at > len {
+            return Err(format!(
+                "split index {at} is out of bounds for string of length {len}"
+            ));
+        }
+        if !self.as_str().is_char_boundary(at) {
+            return Err(format!(
+                "byte index {at} is not a char boundary in string of length {len}"
+            ));
+        }
+        let tail = Self::from_str(&self.as_str()[at..]);
+        if self.is_heap() {
+            self.repr.heap.len = at;
+        } else {
+            self.repr.inline.len_tag = encode_inline_len(at);
+        }
+        Ok(tail)
+    }
 }
 
 impl Default for VmString {
