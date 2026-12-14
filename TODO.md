@@ -37,6 +37,7 @@
 
 ### 基础类型与标准库
 
+- **`std::env` 模块与命令行参数传递**：新增 `std::env` 标准库模块（提供命令行参数、环境变量等只读查询，并接入对应 `std::env` capability 隔离与宿主注入），同步在 CLI `rils run` 支持向脚本透传命令行参数（如 `rils run ... -- <args...>`）。
 - **可选标准库模块裁剪与权限门控**：为 `std::process`、`std::net` 等重型或高权限系统能力设计 Cargo feature 编译期裁剪与运行期 Capability 授权（例如 CLI 显式权限开关），使精简/嵌入运行时可完全排除或禁止执行对应模块。
 - **标准库声明与原生桥接扩展**：
   - 扩展 `decl_rils` 原生桥接与回调宏改写范围：支持普通自由函数的可变参数、可变 receiver 内的脚本回调、按需惰性迭代器输入、其他方法 receiver 的原生桥接与引用/容器值转换，以及对缺少实现的导出方法报错。
@@ -68,6 +69,7 @@
   - 编译后按实际 host imports 裁剪或外置运行时契约，避免完整 Unity manifest 在每个脚本资产中重复内嵌。
   - 在 `rils-capi` / `RilsForUnity` 中继续扩展 C ABI 生命周期/值交换/诊断能力，以及 Unity direct C# handler 的显式 override 层、enum/常量与超过 16 字节 struct transport。
 - 工具链与部署：
+  - 提供 `rils new` 项目脚手架命令，一键创建包含 `rils.toml` 与初始入口文件的标准 Rils 项目。
   - 完善 CLI 的项目检查、模块图、Manifest 校验和诊断导出命令。
   - 提供标准库 API 目录和由 `rils_builtins` 生成的文档入口。
   - 继续扩展 `tools/rils-bench`（`python tools/benchmark.py`）的解释器、磁盘字节码与 Analyzer 基准场景。
