@@ -11,14 +11,14 @@ use crate::args::RunArgs;
 pub(super) fn run(options: RunArgs, limits: ExecutionLimits) -> Result<(), String> {
     let path = options.path.as_deref().unwrap_or(Path::new("."));
     let value = if path.is_dir() {
-        run_source(&project_entry(path)?.0, limits)
+        run_source(&project_entry(path)?.0, &options.args, limits)
     } else if path
         .extension()
         .is_some_and(|extension| extension == "rils")
     {
-        run_source(path, limits)
+        run_source(path, &options.args, limits)
     } else {
-        run_bytecode(path, limits)
+        run_bytecode(path, &options.args, limits)
     }?;
 
     if options.print_result && !value.is_unit() {
@@ -52,20 +52,27 @@ pub(super) fn project_entry(directory: &Path) -> Result<(PathBuf, Option<String>
     }
 }
 
-fn run_source(path: &Path, limits: ExecutionLimits) -> Result<RilsValue, String> {
+fn run_source(path: &Path, args: &[String], limits: ExecutionLimits) -> Result<RilsValue, String> {
     let source = fs::read_to_string(path)
         .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
     let mut engine = Engine::new();
     engine.set_execution_limits(limits);
     engine
+        .set_args(std::iter::once(path.to_string_lossy().into_owned()).chain(args.iter().cloned()));
+    engine
         .eval_file(path)
         .map_err(|error| error.render(&path.to_string_lossy(), &source))
 }
 
-fn run_bytecode(path: &Path, limits: ExecutionLimits) -> Result<RilsValue, String> {
+fn run_bytecode(
+    path: &Path,
+    args: &[String],
+    limits: ExecutionLimits,
+) -> Result<RilsValue, String> {
     let module = BytecodeModule::read_file(path).map_err(|error| error.to_string())?;
     let mut host = BytecodeHost::standard();
     host.enable_standard_io()?;
+    host.set_args(std::iter::once(path.to_string_lossy().into_owned()).chain(args.iter().cloned()));
     module
         .execute_with_host_and_limits(&host, limits)
         .map_err(|error| {

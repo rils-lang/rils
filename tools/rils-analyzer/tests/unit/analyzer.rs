@@ -12,6 +12,7 @@ mod declared_ranges;
 mod external_function_exports;
 mod generic_type_defaults;
 mod hasher_methods;
+mod impl_visibility_self_and_env;
 mod iterator_adapters_and_consumers;
 mod macro_delimiters_and_builtins;
 mod map_set_borrowed_lookup_and_index;

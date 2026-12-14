@@ -64,6 +64,36 @@ impl Engine {
         self.interpreter.set_host_value_formatter(None);
     }
 
+    pub fn set_args<I, S>(&mut self, args: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.interpreter
+            .set_args(args.into_iter().map(Into::into).collect());
+    }
+
+    pub fn clear_args(&mut self) {
+        self.interpreter.clear_args();
+    }
+
+    pub fn set_env_vars<I, K, V>(&mut self, vars: I)
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        self.interpreter.set_env_vars(
+            vars.into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect(),
+        );
+    }
+
+    pub fn clear_env_vars(&mut self) {
+        self.interpreter.clear_env_vars();
+    }
+
     pub fn register_module(&mut self, path: &str) -> Result<(), String> {
         self.interpreter
             .register_host_module(&parse_module_path(path)?)

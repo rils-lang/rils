@@ -82,6 +82,10 @@ pub(crate) struct RunArgs {
     /// Print the non-unit return value after successful execution.
     #[arg(long)]
     pub(crate) print_result: bool,
+
+    /// Arguments forwarded to the script via `std::env::args()` (pass after `--`).
+    #[arg(last = true, value_name = "ARG")]
+    pub(crate) args: Vec<String>,
 }
 
 #[derive(Debug, Args)]

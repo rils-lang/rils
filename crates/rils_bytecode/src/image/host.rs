@@ -1,5 +1,6 @@
 use std::{
-    collections::{HashMap, HashSet},
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
 };
 
@@ -40,6 +41,7 @@ pub struct BytecodeHost {
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     pub(super) declarations: crate::runtime_builtins::NativeOwnedContext,
     type_contract: Option<crate::HostContract>,
+    env: Rc<RefCell<rils_execution::EnvConfig>>,
 }
 
 impl BytecodeHost {
@@ -51,6 +53,7 @@ impl BytecodeHost {
             host_value_formatter: None,
             declarations: Default::default(),
             type_contract: None,
+            env: Rc::new(RefCell::new(rils_execution::EnvConfig::default())),
         }
     }
 
@@ -243,6 +246,41 @@ impl BytecodeHost {
         self.enable_standard_capability("std::fs")
     }
 
+    pub fn enable_standard_env(&mut self) -> Result<(), String> {
+        self.enable_standard_capability("std::env")
+    }
+
+    pub fn set_args<I, S>(&mut self, args: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.env.borrow_mut().args = Some(Rc::from(
+            args.into_iter().map(Into::into).collect::<Vec<String>>(),
+        ));
+    }
+
+    pub fn clear_args(&mut self) {
+        self.env.borrow_mut().args = None;
+    }
+
+    pub fn set_env_vars<I, K, V>(&mut self, vars: I)
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        self.env.borrow_mut().vars = Some(Rc::new(
+            vars.into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect::<BTreeMap<String, String>>(),
+        ));
+    }
+
+    pub fn clear_env_vars(&mut self) {
+        self.env.borrow_mut().vars = None;
+    }
+
     pub fn enable_standard_library(&mut self) -> Result<(), String> {
         for capability in Self::standard_library_capabilities() {
             self.enable_standard_capability(capability)?;
@@ -380,11 +418,21 @@ impl BytecodeHost {
                         Default::default(),
                     )
                 });
+            let handler: Rc<BytecodeHostHandler> = if capability == "std::env" {
+                let env = self.env.clone();
+                let inner = function.function.clone();
+                Rc::new(move |arguments| {
+                    let snapshot = env.borrow().clone();
+                    rils_execution::with_env_config(&snapshot, || inner(arguments))
+                })
+            } else {
+                function.function.clone()
+            };
             self.functions.entry(name).or_default().push(HostBinding {
                 context,
                 signature,
                 capability: capability.into(),
-                kind: HostBindingKind::DynamicValue(function.function.clone()),
+                kind: HostBindingKind::DynamicValue(handler),
             });
         }
         Ok(())

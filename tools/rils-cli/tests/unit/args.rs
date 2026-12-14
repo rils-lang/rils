@@ -85,6 +85,34 @@ fn print_result_applies_only_to_run_command() {
 }
 
 #[test]
+fn run_forwards_trailing_arguments_after_double_dash() {
+    let default_target =
+        Cli::try_parse_from(["rils", "run", "--", "alpha", "--beta", "-n", "1"]).unwrap();
+    assert!(matches!(
+        default_target.command,
+        CliCommand::Run(run) if run.path.is_none() && run.args == ["alpha", "--beta", "-n", "1"]
+    ));
+
+    let explicit_target = Cli::try_parse_from([
+        "rils",
+        "run",
+        "--print-result",
+        "app.rils",
+        "--",
+        "--flag",
+        "value",
+    ])
+    .unwrap();
+    assert!(matches!(
+        explicit_target.command,
+        CliCommand::Run(run)
+            if run.print_result
+                && run.path.as_deref() == Some(std::path::Path::new("app.rils"))
+                && run.args == ["--flag", "value"]
+    ));
+}
+
+#[test]
 fn parses_nested_host_manifest_link_command() {
     let cli = Cli::try_parse_from([
         "rils",

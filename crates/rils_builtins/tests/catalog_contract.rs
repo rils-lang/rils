@@ -1757,3 +1757,61 @@ fn string_parse_methods_and_deref_are_exported() {
         );
     }
 }
+
+#[test]
+fn std_env_module_functions_and_var_error_contract() {
+    let std_members = builtin_module_members("std");
+    assert!(
+        std_members.contains(&"env"),
+        "`std` module must expose `env`: {std_members:?}"
+    );
+    assert_eq!(
+        builtin_module_members("std::env"),
+        &["VarError", "args", "current_dir", "temp_dir", "var", "vars"]
+    );
+    assert!(
+        rils_builtins::builtin_module_documentation("std::env").is_some(),
+        "`std::env` must declare module documentation"
+    );
+    assert!(
+        rils_builtins::standard_host_capabilities().contains(&"std::env"),
+        "standard host capabilities must include `std::env`"
+    );
+
+    for name in ["args", "var", "vars", "current_dir", "temp_dir"] {
+        let path = format!("std::env::{name}");
+        let decl = builtin(&path).unwrap_or_else(|| panic!("missing `{path}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Host("std::env"));
+        assert!(
+            decl.signature.is_some(),
+            "`{path}` must declare a signature"
+        );
+        assert!(
+            !decl.documentation.is_empty(),
+            "`{path}` must declare documentation"
+        );
+    }
+
+    let var_error = builtin("std::env::VarError").expect("missing `std::env::VarError`");
+    assert_eq!(var_error.kind, BuiltinKind::Enum);
+    for variant in ["NotPresent", "NotUnicode"] {
+        let member = var_error
+            .member(variant)
+            .unwrap_or_else(|| panic!("missing `VarError::{variant}`"));
+        assert_eq!(member.kind, BuiltinMemberKind::Variant);
+    }
+    for trait_name in ["Copy", "Clone", "PartialEq", "Eq", "Hash"] {
+        assert!(
+            var_error
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`std::env::VarError` must implement `{trait_name}`"
+        );
+    }
+    assert!(
+        !builtin_module_members("prelude").contains(&"VarError"),
+        "`VarError` must not be injected into prelude"
+    );
+}
