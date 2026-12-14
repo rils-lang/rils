@@ -1,0 +1,10 @@
+[project]
+name = "ext_process"
+src = "src"
+
+[lib]
+prelude = "src/prelude.rils"
+
+[host]
+manifests = ["manifest/process.rilshm"]
+capabilities = ["std::process", "app::core"]

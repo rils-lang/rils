@@ -17,6 +17,7 @@ prelude = true
 
 [host]
 manifest_dirs = [".rils/manifest"]
+capabilities = ["game::time"]
 ```
 
 `name` 是项目对外的逻辑名称；`src` 可以使用字符串指定一个脚本根目录，也可以使用字符串列表指定多个脚本根目录。脚本根目录下
@@ -55,7 +56,10 @@ use crate::api::{Client, model::{User, Role}};
 ## Host Manifest
 
 项目可以在 `.rils/manifest/` 下按模块保存多个 `.rilshm` fragment，工具会按稳定顺序加载并
-合并它们。需要单文件部署时可显式执行 Manifest link；JSON 只作为显式交换格式，不是运行时
+合并它们。依赖库包自身的 `rils.toml` 也可以通过 `[host]`（或依赖根下的默认 `.rils/manifest/`）
+贡献 `.rilshm` 契约与 `capabilities` 声明；加载主项目时会自动合并依赖贡献的 Manifest 并汇总
+`required_capabilities()`，同时保持“声明不等于授权”——运行时仍须由宿主显式授予 capability。
+需要单文件部署时可显式执行 Manifest link；JSON 只作为显式交换格式，不是运行时
 默认产物。Manifest 的二进制布局见 [Host Manifest](capi/host-manifest.md)。
 
 ## 无项目配置时

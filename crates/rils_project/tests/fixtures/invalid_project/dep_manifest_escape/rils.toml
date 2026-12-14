@@ -1,0 +1,6 @@
+[project]
+name = "invalid_dep_escape"
+src = "."
+
+[dependencies.ext_bad]
+path = "dep"

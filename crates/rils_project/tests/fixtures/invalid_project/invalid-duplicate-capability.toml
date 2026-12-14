@@ -1,0 +1,6 @@
+[project]
+name = "invalid_duplicate_cap"
+src = "."
+
+[host]
+capabilities = ["std::process", "std::process"]

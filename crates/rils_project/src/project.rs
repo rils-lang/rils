@@ -21,6 +21,7 @@ pub(crate) struct ProjectBuild {
     pub(crate) source_roots: Vec<PathBuf>,
     pub(crate) configured_manifests: Vec<PathBuf>,
     pub(crate) configured_manifest_dirs: Vec<PathBuf>,
+    pub(crate) required_capabilities: Vec<String>,
     pub(crate) unity_binding_assemblies: Vec<String>,
     pub(crate) dependencies: BTreeMap<String, ProjectDependency>,
 }
@@ -107,6 +108,7 @@ impl Project {
             prelude: None,
             source_roots: vec![root],
             host_manifests,
+            required_capabilities: Vec::new(),
             unity_binding_assemblies: Vec::new(),
             dependencies: BTreeMap::new(),
             modules: BTreeMap::new(),
@@ -136,6 +138,7 @@ impl Project {
             source_roots: vec![root],
             configured_manifests: Vec::new(),
             configured_manifest_dirs: Vec::new(),
+            required_capabilities: Vec::new(),
             unity_binding_assemblies: Vec::new(),
             dependencies: BTreeMap::new(),
         })
@@ -167,18 +170,24 @@ impl Project {
             source_roots,
             configured_manifests,
             configured_manifest_dirs,
+            mut required_capabilities,
             unity_binding_assemblies,
             dependencies,
         } = input;
-        let host_manifests =
-            if configured_manifests.is_empty() && configured_manifest_dirs.is_empty() {
-                files::discover_default_host_manifests(&root, &source_roots)?
-            } else {
-                files::discover_configured_host_manifests(
-                    configured_manifests,
-                    &configured_manifest_dirs,
-                )?
-            };
+        let mut host_manifests = files::resolve_host_manifests(
+            &root,
+            &source_roots,
+            configured_manifests,
+            &configured_manifest_dirs,
+        )?;
+        for dependency in dependencies.values() {
+            host_manifests.extend(dependency.host_manifests.iter().cloned());
+            required_capabilities.extend(dependency.required_capabilities.iter().cloned());
+        }
+        host_manifests.sort();
+        host_manifests.dedup();
+        required_capabilities.sort();
+        required_capabilities.dedup();
         let mut modules = BTreeMap::new();
         for source_root in &source_roots {
             files::collect_modules(&mut modules, source_root, "", origin)?;
@@ -196,6 +205,7 @@ impl Project {
             prelude,
             source_roots,
             host_manifests,
+            required_capabilities,
             unity_binding_assemblies,
             dependencies,
             modules,
@@ -241,6 +251,11 @@ impl Project {
     }
     pub fn host_manifests(&self) -> &[PathBuf] {
         &self.host_manifests
+    }
+    /// Declarative host capabilities required by this project and its dependencies.
+    /// Declaring a capability does not grant runtime authorization.
+    pub fn required_capabilities(&self) -> &[String] {
+        &self.required_capabilities
     }
     pub fn unity_binding_assemblies(&self) -> &[String] {
         &self.unity_binding_assemblies

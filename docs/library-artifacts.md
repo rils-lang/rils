@@ -33,5 +33,10 @@ rils library verify output/library.rilslib
 后续链接阶段需要把库的公开类型、trait、impl 和函数接口提取为独立声明表，并让 `.rilsbc` 通过稳定
 库身份和符号导入引用它们。在这一阶段完成前，`.rilslib` 不能替代源码依赖参与入口编译或执行。
 
+`.rilslib` 长期保持平台无关、宿主无关、经 verifier 校验的纯字节码定位，不内嵌操作系统原生机器码。
+涉及原生宿主能力的扩展包采用分层模型：由包内 `.rilshm` 与 `[host].capabilities` 声明契约，
+由纯 Rils 包装层（源码或 `.rilslib`）提供高级语言 API，底层执行仍由宿主或后续版本的独立原生插件层提供（见
+[项目依赖与打包](project-dependencies-and-packaging.md)）。
+
 Unity 开发期继续支持源码依赖。`.rilslib` 是可选的显式导出与独立分发形式，不要求包作者在每次
 修改源码后手动生成二进制库。

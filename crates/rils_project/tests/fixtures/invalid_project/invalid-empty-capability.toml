@@ -1,0 +1,6 @@
+[project]
+name = "invalid_empty_cap"
+src = "."
+
+[host]
+capabilities = [""]

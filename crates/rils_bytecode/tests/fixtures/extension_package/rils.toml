@@ -1,0 +1,7 @@
+[project]
+name = "extension_app"
+src = "src"
+
+[dependencies.ext_calc]
+path = "packages/ext_calc"
+prelude = true

@@ -67,6 +67,10 @@ pub(crate) fn compute_project_fingerprint(
             push_file(prelude);
         }
         for dependency in project.dependencies() {
+            let dependency_manifest = dependency.root.join(rils_project::PROJECT_FILE_NAME);
+            if dependency_manifest.is_file() {
+                push_file(&dependency_manifest);
+            }
             if let Some(prelude) = dependency.prelude.as_deref() {
                 push_file(prelude);
             }

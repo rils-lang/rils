@@ -114,6 +114,16 @@ RilsScriptAsset
 
 这些优化不能改变依赖解析、SourceId、模块路径和 prelude 注入的语义。
 
+## 宿主扩展包边界（预留）
+
+依赖库包可以在自身 `rils.toml` 中通过 `[host]` 贡献 `.rilshm` Host Manifest（或在未显式配置路径时沿用依赖根下的默认 `.rils/manifest/` 发现规则），并可选声明 `capabilities = [...]` 表达所需的宿主能力。主项目加载时会自动：
+
+- 将依赖贡献的 `.rilshm` 按稳定顺序合并到 `Project::host_manifests()`，供编译器、增量构建指纹、`rils host-manifest link` 与 `rils-analyzer` 共同消费；
+- 将主项目与依赖声明的能力去重汇总到 `Project::required_capabilities()`，同时保留各依赖的 `ProjectDependency::{host_manifests, required_capabilities}` 归属信息；
+- **严格区分声明与授权**：`[host].capabilities` 仅作为声明性元数据，不会在运行期自动向 `BytecodeHost` 或 `Engine` 授予任何权限。
+
+这一分层模型为后续原生能力扩展（DLC）预留稳定边界：扩展包由“`.rilshm` 宿主契约 + `capabilities` 声明 + 纯 Rils 包装层（源码或 `.rilslib`）”组成；底层原生实现始终留在 `.rilslib` 之外（嵌入宿主由 Rust/C# 宿主按契约实现，独立运行时的可选动态插件加载器留待后续版本在 `.rilslib` 动态链接就绪后叠加）。
+
 ## 可分发库产物
 
 库项目可以使用 `rils library compile` 显式导出 `.rilslib`，格式与当前能力边界见
