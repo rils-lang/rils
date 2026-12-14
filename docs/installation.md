@@ -74,7 +74,7 @@ rils --version
 运行脚本和启动交互环境：
 
 ```console
-rils examples/hello.rils
+rils run examples/hello.rils
 rils repl
 ```
 
@@ -86,7 +86,7 @@ VS Code 插件的正式平台包会自带匹配的 Analyzer；只有其他编辑
 运行源码、项目目录或字节码时，程序写入标准输出的内容会直接出现在终端。需要同时查看入口的返回值时，加上 `--print-result`。成功执行后，CLI 会将非 `()` 返回值追加到标准输出，并在值的末尾换行。REPL 默认回显每次输入的非 `()` 结果。
 
 ```console
-rils --print-result examples/hello.rils
+rils run --print-result examples/hello.rils
 rils run --print-result path/to/project
 rils run --print-result scripts/main.rilsbc
 ```
@@ -100,7 +100,7 @@ CLI 默认将步数预算设为平台的 `usize::MAX`，不再使用原来的 10
 需要限额时，传入正整数 `--max-steps N`；参数可以放在子命令前后：
 
 ```console
-rils --max-steps 1000000 examples/hello.rils
+rils --max-steps 1000000 run examples/hello.rils
 rils run scripts/main.rilsbc --max-steps 1000000
 rils run path/to/project --max-steps 1000000
 rils repl --max-steps 1000000
@@ -149,7 +149,7 @@ rils-up override set 0.4.0
 `.rils-version`、全局默认版本。也可以仅为一次命令选择版本：
 
 ```console
-rils +0.5.0 script.rils
+rils +0.5.0 run script.rils
 ```
 
 ## 从源码构建

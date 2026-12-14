@@ -1,19 +1,15 @@
-use clap::{Args, CommandFactory, Parser, Subcommand, error::ErrorKind};
+use clap::{Args, Parser, Subcommand};
 use std::{num::NonZeroUsize, path::PathBuf};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "rils",
     version,
-    about = "Command-line tooling for the Rils scripting language",
-    subcommand_precedence_over_arg = true
+    about = "Command-line tooling for the Rils scripting language"
 )]
 pub(crate) struct Cli {
     #[command(subcommand)]
-    pub(crate) command: Option<CliCommand>,
-
-    #[command(flatten)]
-    entry: RunArgs,
+    pub(crate) command: CliCommand,
 
     /// Limit execution steps per invocation (default: platform maximum).
     #[arg(long, global = true, value_name = "STEPS")]
@@ -27,30 +23,19 @@ impl Cli {
             ..rils::ExecutionLimits::default()
         }
     }
-
-    pub(crate) fn into_command(self) -> Result<CliCommand, clap::Error> {
-        match self.command {
-            None => Ok(CliCommand::Run(self.entry)),
-            Some(CliCommand::Run(mut run)) if self.entry.path.is_none() => {
-                run.print_result |= self.entry.print_result;
-                Ok(CliCommand::Run(run))
-            }
-            Some(command) if self.entry.path.is_none() && !self.entry.print_result => Ok(command),
-            Some(_) => Err(Self::command().error(
-                ErrorKind::ArgumentConflict,
-                "use a path and --print-result with file or project execution",
-            )),
-        }
-    }
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum CliCommand {
     /// Start an interactive Rils session.
     Repl,
+    /// Compile a script file or project directory into a `.rilsbc` bytecode module.
     Compile {
-        #[command(flatten)]
-        output: OutputCommand,
+        /// Script file, project directory, or `rils.toml` manifest (defaults to the current directory).
+        #[arg(default_value = ".", value_name = "PATH")]
+        input: String,
+        #[arg(short, long, value_name = "OUTPUT")]
+        output: Option<String>,
         /// Omit internal diagnostic symbols and source locations.
         #[arg(long)]
         strip: bool,

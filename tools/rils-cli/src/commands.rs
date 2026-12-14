@@ -15,7 +15,7 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
     let cli = Cli::try_parse_from(std::iter::once("rils".to_owned()).chain(arguments))
         .unwrap_or_else(|error| error.exit());
     let limits = cli.execution_limits();
-    match cli.into_command().unwrap_or_else(|error| error.exit()) {
+    match cli.command {
         CliCommand::Run(options) => match execution::run(options, limits) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -25,6 +25,7 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
         },
         CliCommand::Repl => crate::repl::run(limits),
         CliCommand::Compile {
+            input,
             output,
             strip,
             cache_dir,
@@ -48,8 +49,8 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
                 None
             };
             compile_file(
-                &output.input,
-                output.output.as_deref(),
+                &input,
+                output.as_deref(),
                 strip,
                 cache_dir.as_deref(),
                 prune_options.as_ref(),
@@ -325,21 +326,53 @@ fn compile_file(
     cache_dir: Option<&Path>,
     prune: Option<&rils::PruneOptions>,
 ) -> ExitCode {
-    let source = match fs::read_to_string(input) {
+    let input_path = Path::new(input);
+    let (entry_path, default_output) = if input_path.is_dir() {
+        let (entry, project_name) = match execution::project_entry(input_path) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let default_name = project_name.unwrap_or_else(|| "main".to_owned());
+        (entry, input_path.join(format!("{default_name}.rilsbc")))
+    } else if input_path.is_file()
+        && input_path
+            .file_name()
+            .is_some_and(|name| name == "rils.toml")
+    {
+        let directory = input_path.parent().unwrap_or_else(|| Path::new("."));
+        let (entry, project_name) = match execution::project_entry(directory) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let default_name = project_name.unwrap_or_else(|| "main".to_owned());
+        (entry, directory.join(format!("{default_name}.rilsbc")))
+    } else {
+        (
+            input_path.to_path_buf(),
+            input_path.with_extension("rilsbc"),
+        )
+    };
+    let source = match fs::read_to_string(&entry_path) {
         Ok(source) => source,
         Err(error) => {
-            eprintln!("failed to read `{input}`: {error}");
+            eprintln!("failed to read `{}`: {error}", entry_path.display());
             return ExitCode::FAILURE;
         }
     };
     let module = match cache_dir {
-        Some(dir) => rils::compile_file_cached(input, dir).map(|out| out.module),
-        None => rils::compile_file(input),
+        Some(dir) => rils::compile_file_cached(&entry_path, dir).map(|out| out.module),
+        None => rils::compile_file(&entry_path),
     };
     let module = match module {
         Ok(module) => module,
         Err(error) => {
-            eprintln!("{}", error.render(input, &source));
+            eprintln!("{}", error.render(&entry_path.to_string_lossy(), &source));
             return ExitCode::FAILURE;
         }
     };
@@ -353,10 +386,7 @@ fn compile_file(
         },
         None => module,
     };
-    let output = output.map_or_else(
-        || PathBuf::from(input).with_extension("rilsbc"),
-        PathBuf::from,
-    );
+    let output = output.map_or(default_output, PathBuf::from);
     if cache_dir.is_some() {
         let bytes = if strip {
             module.to_stripped_bytes()

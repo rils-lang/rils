@@ -103,3 +103,49 @@ fn rejects_invalid_pattern_sugar_and_mut_pattern_forms() {
         );
     }
 }
+
+#[test]
+fn editor_parser_recovers_empty_match_and_blockless_if_let_while_strict_rejects() {
+    use rils_syntax::{
+        SourceId, lex_with_source_id,
+        parser::{ParseCapabilities, parse_for_editor},
+    };
+
+    let cases = [
+        ("empty match", "fn f(x: i32) { match x {} }"),
+        ("match without braces", "fn f(x: i32) { match x }"),
+        (
+            "match partial arm",
+            "fn f(x: Option<i32>) { match x { Some(v) } }",
+        ),
+        (
+            "if let without braces",
+            "fn f(x: Option<i32>) { if let Some(v) = x }",
+        ),
+        (
+            "while let without braces",
+            "fn f(x: Option<i32>) { while let Some(v) = x }",
+        ),
+    ];
+
+    for (label, source) in cases {
+        let strict_tokens = lex(source).unwrap();
+        assert!(
+            parse(strict_tokens).is_err(),
+            "strict parser must reject `{label}`: {source}"
+        );
+        let source_id = SourceId::new(1);
+        let editor_tokens = lex_with_source_id(source, source_id).unwrap();
+        assert!(
+            parse_for_editor(
+                editor_tokens,
+                &[],
+                &[],
+                ParseCapabilities::USER,
+                (source_id, source),
+            )
+            .is_ok(),
+            "editor parser must recover `{label}`: {source}"
+        );
+    }
+}

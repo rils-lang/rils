@@ -308,9 +308,16 @@ impl Server {
             return Ok(json!(items));
         };
         let owner_end = offset.saturating_sub(member_prefix.len() + 2);
+        let resolved_qualifier = resolve_path_alias_at(&document.text, &qualifier, owner_end);
         let mut declared_items = declarations()
             .into_iter()
-            .flat_map(|decls| decls.path_completions(&qualifier, module_at(owner_end)))
+            .flat_map(|decls| {
+                let mut items = decls.path_completions(&qualifier, module_at(owner_end));
+                if items.is_empty() && resolved_qualifier != qualifier {
+                    items = decls.path_completions(&resolved_qualifier, module_at(owner_end));
+                }
+                items
+            })
             .filter(|(name, _, _)| name.starts_with(&member_prefix))
             .map(|(name, kind, detail)| declared_completion(&name, kind, &detail))
             .collect::<Vec<_>>();
@@ -381,7 +388,7 @@ impl Server {
         if !declared_items.is_empty() {
             return Ok(json!(declared_items));
         }
-        let qualifier = resolve_path_alias(&document.text, &qualifier);
+        let qualifier = resolved_qualifier;
         if let Some(declaration) = host.host_type(&qualifier)
             && let Some(enum_definition) = &declaration.enum_definition
         {
@@ -443,12 +450,14 @@ impl Server {
                     "detail": format!("built-in {}::{child}", qualifier),
                     "sortText": format!("0_{child}")
                 });
-                if let Some(declaration) =
-                    declaration.filter(|declaration| !declaration.documentation.is_empty())
+                if let Some(doc) = declaration
+                    .map(|declaration| declaration.documentation)
+                    .filter(|doc| !doc.is_empty())
+                    .or_else(|| rils_builtins::builtin_module_documentation(&path))
                 {
                     item["documentation"] = json!({
                         "kind": "markdown",
-                        "value": declaration.documentation,
+                        "value": doc,
                     });
                 }
                 items.push(item);

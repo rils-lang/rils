@@ -20,7 +20,7 @@
 运行单文件示例：
 
 ```console
-rils examples/domain_model.rils
+rils run examples/domain_model.rils
 ```
 
 `standard_fs.rils` 会在当前目录短暂创建并删除 `rils-standard-library-example.txt`，因此自动测试只

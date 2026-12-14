@@ -196,10 +196,7 @@ impl Inferencer<'_> {
                             .push((name, name_span, initializer.span()));
                     }
                 } else {
-                    self.infer_pattern(pattern, &ty);
-                    if type_annotation.is_none() {
-                        self.push_pattern_hint_sites(pattern);
-                    }
+                    self.infer_pattern_with_hints(pattern, &ty, type_annotation.is_none());
                 }
                 Type::Unit
             }
@@ -507,7 +504,6 @@ impl Inferencer<'_> {
                 self.loop_breaks.push(Some(Vec::new()));
                 self.with_scope_value(|inferencer| {
                     inferencer.infer_pattern(pattern, &value_type);
-                    inferencer.push_pattern_hint_sites(pattern);
                     inferencer.block_contents(body, returns);
                 });
                 self.merge_loop_breaks()
@@ -572,7 +568,6 @@ impl Inferencer<'_> {
                         inferencer.hint_sites.push(HintSite::Binding(binding_span));
                     } else {
                         inferencer.infer_pattern(pattern, &item_type);
-                        inferencer.push_pattern_hint_sites(pattern);
                     }
                     inferencer.block_contents(body, returns);
                 });

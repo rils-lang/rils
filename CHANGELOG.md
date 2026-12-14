@@ -7,6 +7,8 @@
 
 ### Breaking Changes
 
+- **CLI 移除隐式 `rils <path>` 与裸 `rils` 执行入口，要求显式指定子命令。**
+  - `rils` 后的首个位置参数现严格作为子命令（`run`、`compile`、`verify`、`repl`、`library`、`host-manifest`）解析；执行脚本、项目或字节码须使用 `rils run`，输入未知子命令（如 `rils new`）现直接报 `unrecognized subcommand` 错误，不再被当作字节码路径读取。`--print-result` 亦收拢为 `rils run` 的专用选项。
 - **`Iterator::any`、`Iterator::all`、`Iterator::find` 与 `Iterator::position` 接收者改为 `&mut self`。**
   - 以上四个短路查询方法与新加入的 `Iterator::find_map` 一并对齐 `Iterator::next`/`Iterator::nth` 及 Rust 标准库签名，在短路返回后允许继续消费同一迭代器的剩余元素，不再强制消费并销毁整个迭代器。
   - 对临时表达式调用（如 `[1, 2, 3].into_iter().any(pred)`）仍通过自动可变借用保持直接可用；对具名不可变局部迭代器调用或以按值形式通过 UFCS 调用（如 `Iterator::any(it, pred)`）现会在编译期拒绝。
@@ -40,6 +42,7 @@
 
 ### Migration
 
+- **CLI 显式子命令迁移：** 将 `rils <path>` 改为 `rils run <path>`，将项目目录下的裸 `rils` 改为 `rils run`，将 `rils --print-result ...` 改为 `rils run --print-result ...`（全局 `--max-steps` 仍支持置于子命令前后）。
 - **`Iterator::{any, all, find, position}` 接收者迁移：** 若在具名局部迭代器上调用这些方法，请将绑定改为 `let mut it = ...;`；若使用 UFCS 路径调用，请将 `Iterator::any(it, f)`（及 `all`/`find`/`position`）改为传递可变引用 `Iterator::any(&mut it, f)`。临时迭代器链式调用（如 `v.iter().any(f)`）无需修改。
 - **`Option::expect` / `Result::expect` / `Result::expect_err` 参数迁移：** 将调用处的 `.expect("msg".to_string())` / `.expect_err("msg".to_string())` 直接简化为 `.expect("msg")` / `.expect_err("msg")`；若消息来自已有的拥有型 `string` 变量，请改为传递共享借用 `&msg`。
 - **`&str` 字符串字面量与拥有型 `string`：**
@@ -56,6 +59,7 @@
 
 ### Added
 
+- `rils compile` 支持直接传入项目目录（如 `rils compile .`、`rils compile path/to/project` 或省略路径默认 `.`）及 `rils.toml`，自动定位项目 `main.rils` 入口并在未指定 `-o` 时于项目目录输出 `<project_name>.rilsbc`（无 `rils.toml` 时输出 `main.rilsbc`）。
 - 为分层原生扩展包预留项目与契约边界（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
   - `rils.toml` 的 `[host]` 段新增可选声明字段 `capabilities = [...]`（校验非空、长度上限、禁止空白/控制字符与同文件重复），作为项目或依赖包所需宿主能力的声明性元数据（不自动授予运行期权限）；`Project::required_capabilities()` 汇总并去重排序主项目与全部依赖的能力需求。
   - 依赖库包支持通过自身 `rils.toml` 的 `[host]`（或依赖根下的默认 `.rils/manifest/`）贡献 `.rilshm` Host Manifest（带逃逸边界校验）；`ProjectDependency` 新增 `host_manifests` 与 `required_capabilities`，主项目加载时自动合并依赖贡献的 `.rilshm` 至 `Project::host_manifests()`，使字节码编译、增量构建指纹（同步追踪依赖 `rils.toml`）、`rils host-manifest link` 与 `rils-analyzer` 自动识别扩展包宿主契约。
@@ -158,6 +162,12 @@
 
 ### Fixed
 
+- 修复 `rils-analyzer` 与编辑器解析恢复的若干体验问题：
+  - 补齐内建、宿主与项目模块悬停（悬停 `std::fs::read_to_string` 中的 `std`/`fs`、`use std::fs;` 或别名 `fs::` 均显示 `mod ...` 与 `rils_builtins` 模块文档）；
+  - 将 `use` 别名解析改为基于词法 token 的作用域感知提取，修复输入 `use std::fs;` 后键入未完成 `fs::` 时无法弹出模块成员补全的问题（同时支持 `as` 重命名、分组 `use` 与局部 `use`）；
+  - 扩展编辑器容错解析器 `parse_for_editor`（严格解析器仍报错），在空 `match expr {}`、未写完的 `match` 分支与尚未补全 `{}` 的 `if let`/`while let`/`if`/`while`/`for`/`let ... else` 编辑态下保留 scrutinee 悬停、模式绑定类型推导与行内提示；
+  - 修复 `if let`、`while let` 与解构 `let`/`for` 重复发射行内类型提示（如 `: string: string`）以及显式标注类型的解构 `let` 仍误发提示的问题。
+- 修复 `rils_driver` 在路径 `canonicalize()` 失败回退时未规范化相对路径导致同一入口文件分配重复 `SourceId` 的问题。
 - 修复静态所有权检查中 `is_container_extract` 在拥有型接收者调用（如 `v.iter_mut().take(2)`）上误剥离源可变借用租约的问题，以及字节码 VM `LayoutTable` 未将 `Iter<T>` 标记为可能包含引用导致惰性包装借用迭代器的 `Iter<i32>` 跳过运行时逃逸检查的问题。
 - 修复静态借用检查器在通过不可变引用（如 `&[T]` 或 `&Vec<T>`）隐式 reborrow 调用 `&mut self` 方法时未静态报错的问题，以及字节码链接期 `SlicePlan`/`ArrayIter` 因结构化类型路径名为 `"[T]"`/`"[T; N]"` 导致切片方法回退 `Value` 桥接拷贝的问题。
 - 修复 AST 解释器在临时值（如 `map.into_iter().next()`、`make_vec().push(...)`、`Counter::new(1).bump(1)`、`StepIter::new(...).next()`）与原生结构体字段 place（如 `holder.range.next()`）上调用 `&self`/`&mut self` 方法时未自动借用或错误移出接收者的问题，与字节码 VM 行为保持一致。

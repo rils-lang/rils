@@ -947,7 +947,6 @@ impl Inferencer<'_> {
                 self.maybe_record_pattern_reborrow(value, pattern, &resolved_value_type);
                 let then_type = self.with_scope_value(|inferencer| {
                     inferencer.infer_pattern(pattern, &value_type);
-                    inferencer.push_pattern_hint_sites(pattern);
                     inferencer.block_contents(then_branch, returns)
                 });
                 let else_type = else_branch
@@ -998,6 +997,7 @@ impl Inferencer<'_> {
                     }
                 }
                 if matches!(resolved_value_type, Type::Reference { mutable: true, .. })
+                    && !arms.is_empty()
                     && arms
                         .iter()
                         .all(|arm| self.pattern_destructures_ref(&arm.pattern))

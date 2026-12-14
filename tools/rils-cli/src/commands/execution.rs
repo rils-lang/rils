@@ -11,7 +11,7 @@ use crate::args::RunArgs;
 pub(super) fn run(options: RunArgs, limits: ExecutionLimits) -> Result<(), String> {
     let path = options.path.as_deref().unwrap_or(Path::new("."));
     let value = if path.is_dir() {
-        run_source(&project_entry(path)?, limits)
+        run_source(&project_entry(path)?.0, limits)
     } else if path
         .extension()
         .is_some_and(|extension| extension == "rils")
@@ -28,21 +28,22 @@ pub(super) fn run(options: RunArgs, limits: ExecutionLimits) -> Result<(), Strin
     Ok(())
 }
 
-fn project_entry(directory: &Path) -> Result<PathBuf, String> {
+pub(super) fn project_entry(directory: &Path) -> Result<(PathBuf, Option<String>), String> {
     let manifest = directory.join("rils.toml");
     if manifest.is_file() {
         let project = Project::from_file(&manifest)
             .map_err(|error| format!("failed to load `{}`: {error}", manifest.display()))?;
-        return project
+        let entry = project
             .source_roots()
             .iter()
             .map(|root| root.join("main.rils"))
             .find(|entry| entry.is_file())
-            .ok_or_else(|| format!("project `{}` has no main.rils entry point", project.name()));
+            .ok_or_else(|| format!("project `{}` has no main.rils entry point", project.name()))?;
+        return Ok((entry, Some(project.name().to_owned())));
     }
     let entry = directory.join("main.rils");
     if entry.is_file() {
-        Ok(entry)
+        Ok((entry, None))
     } else {
         Err(format!(
             "no main.rils entry point in `{}`; specify an entry file",

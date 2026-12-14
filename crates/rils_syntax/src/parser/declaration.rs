@@ -163,7 +163,7 @@ impl Parser<'_> {
                     span: else_token.span,
                 });
             }
-            Some(self.block("expected `{` after `else` in `let ... else`")?)
+            Some(self.editor_or_block("expected `{` after `else` in `let ... else`")?)
         } else {
             None
         };
@@ -762,7 +762,7 @@ impl Parser<'_> {
             self.expect(&TokenKind::Equal, "expected `=` after `while let` pattern")?;
             let value = self.expression()?;
             self.loop_depth += 1;
-            let body = self.block("expected `{` after `while let` expression");
+            let body = self.editor_or_block("expected `{` after `while let` expression");
             self.loop_depth -= 1;
             let body = body?;
             let span = start.merge(body.span);
@@ -775,7 +775,7 @@ impl Parser<'_> {
         }
         let condition = self.expression()?;
         self.loop_depth += 1;
-        let body = self.block("expected `{` after `while` condition");
+        let body = self.editor_or_block("expected `{` after `while` condition");
         self.loop_depth -= 1;
         let body = body?;
         let span = start.merge(body.span);
@@ -788,7 +788,7 @@ impl Parser<'_> {
 
     pub(super) fn loop_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         self.loop_depth += 1;
-        let body = self.block("expected `{` after `loop`");
+        let body = self.editor_or_block("expected `{` after `loop`");
         self.loop_depth -= 1;
         let body = body?;
         Ok(Stmt::Loop {
@@ -802,7 +802,7 @@ impl Parser<'_> {
         self.expect(&TokenKind::In, "expected `in` after loop pattern")?;
         let iterable = self.expression()?;
         self.loop_depth += 1;
-        let body = self.block("expected `{` after for-loop iterator");
+        let body = self.editor_or_block("expected `{` after for-loop iterator");
         self.loop_depth -= 1;
         let body = body?;
         let span = start.merge(body.span);

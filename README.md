@@ -18,7 +18,7 @@ Rils（Rust-Inspired Lightweight Script）是一门面向宿主嵌入的轻量�
 
 ```console
 rils --version
-rils examples/hello.rils
+rils run examples/hello.rils
 rils repl
 ```
 

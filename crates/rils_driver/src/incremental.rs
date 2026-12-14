@@ -77,12 +77,7 @@ pub fn sync_file_modules(
 
     let entry_module = project.module_for_file(entry_path);
     let entry_is_prelude = project.prelude().is_some_and(|prelude_path| {
-        prelude_path == entry_path
-            || entry_path.canonicalize().is_ok_and(|entry_path| {
-                prelude_path
-                    .canonicalize()
-                    .is_ok_and(|path| path == entry_path)
-            })
+        crate::sources::source_path_key(prelude_path) == crate::sources::source_path_key(entry_path)
     });
     if entry_module.is_none() && !entry_is_prelude {
         return Err(DriverError::message(

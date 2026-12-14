@@ -11,6 +11,7 @@ pub use catalog::*;
 pub use convert::*;
 pub use entries::*;
 pub use imports::*;
+pub use modules::builtin_module_documentation;
 pub use numeric::*;
 pub use rils_stdlib::NATIVE_DERIVES;
 pub use rils_stdlib::stdlib::fmt::capabilities as format_capabilities;

@@ -580,6 +580,15 @@ impl Parser<'_> {
 
     pub(super) fn match_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
         let value = self.expression()?;
+        if !self.check(&TokenKind::LeftBrace)
+            && let Some(end) = self.editor_statement_end()
+        {
+            return Ok(Expr::Match {
+                value: Box::new(value),
+                arms: Vec::new(),
+                span: start.merge(end),
+            });
+        }
         self.expect(&TokenKind::LeftBrace, "expected `{` after match expression")?;
         let mut arms = Vec::new();
 
@@ -590,6 +599,19 @@ impl Parser<'_> {
             } else {
                 None
             };
+            if !self.check(&TokenKind::FatArrow)
+                && let Some(end) = self.editor_statement_end()
+            {
+                arms.push(MatchArm {
+                    pattern,
+                    guard,
+                    expression: Expr::Literal {
+                        value: Literal::Unit,
+                        span: end,
+                    },
+                });
+                continue;
+            }
             self.expect(&TokenKind::FatArrow, "expected `=>` after match pattern")?;
             // Match arms whose body begins with a block-like expression (`{ ... }`, `if`,
             // `match`) terminate at the closing `}` (just like Rust's `ExpressionWithBlock`),
@@ -608,6 +630,21 @@ impl Parser<'_> {
                     let match_token = self.advance().clone();
                     (self.match_expression(match_token.span)?, true)
                 }
+                _ if self.editor_source.is_some()
+                    && (self.check(&TokenKind::RightBrace)
+                        || self.check(&TokenKind::Comma)
+                        || self.is_at_end()
+                        || self.starts_statement_only()) =>
+                {
+                    let end = self.previous().span.end;
+                    (
+                        Expr::Literal {
+                            value: Literal::Unit,
+                            span: Span::in_source(self.previous().span.source, end, end),
+                        },
+                        true,
+                    )
+                }
                 _ => (self.expression()?, false),
             };
             if self.take(&TokenKind::Comma).is_none()
@@ -623,7 +660,7 @@ impl Parser<'_> {
             });
         }
 
-        if arms.is_empty() {
+        if arms.is_empty() && self.editor_source.is_none() {
             return Err(self.error_here("match expression requires at least one arm"));
         }
         let right = self.expect(&TokenKind::RightBrace, "expected `}` after match arms")?;

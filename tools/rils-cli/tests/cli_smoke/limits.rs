@@ -32,19 +32,10 @@ fn step_budget_applies_to_source_bytecode_and_project_entry_points() {
     )
     .unwrap();
 
-    for (path, run_command) in [
-        (&source, false),
-        (&source, true),
-        (&bytecode, false),
-        (&bytecode, true),
-        (&project, true),
-    ] {
+    for path in [&source, &bytecode, &project] {
         for budget in [None, Some("10"), Some("10000")] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_rils"));
-            if run_command {
-                command.arg("run");
-            }
-            command.arg(path).arg("--print-result");
+            command.arg("run").arg(path).arg("--print-result");
             if let Some(budget) = budget {
                 command.args(["--max-steps", budget]);
             }
@@ -119,6 +110,7 @@ fn cli_can_run_beyond_the_embedded_api_default_step_budget() {
     let bytecode = directory.join("long_loop.rilsbc");
     module.write_file(&bytecode).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+        .arg("run")
         .arg("--print-result")
         .arg(&bytecode)
         .output()

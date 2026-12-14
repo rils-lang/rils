@@ -118,6 +118,108 @@ impl Server {
         let declaration = rils_builtins::builtin(&export.canonical_path)?;
         Some((declaration, token.span))
     }
+
+    /// Resolve a module segment in a qualified path or `use` import (for example
+    /// `fs` in `std::fs::read_to_string`, `use std::fs;`, or aliased `fs::read_to_string`).
+    pub(super) fn qualified_module_hover(
+        &self,
+        doc: &Document,
+        offset: usize,
+        allow_standalone: bool,
+    ) -> Option<(Value, Span)> {
+        use TokenKind as K;
+        let tokens = doc.tokens()?;
+        let mut index = tokens.partition_point(|t| t.span.end <= offset);
+        if !tokens
+            .get(index)
+            .is_some_and(|t| t.span.start <= offset && matches!(t.kind, K::Identifier(_)))
+            && index > 0
+            && tokens[index - 1].span.end == offset
+            && matches!(tokens[index - 1].kind, K::Identifier(_))
+        {
+            index -= 1;
+        }
+        let token = tokens.get(index)?;
+        if token.span.start > offset || !matches!(token.kind, K::Identifier(_)) {
+            return None;
+        }
+        let mut start = index;
+        while start >= 2
+            && tokens[start - 1].kind == K::ColonColon
+            && matches!(
+                tokens[start - 2].kind,
+                K::Identifier(_) | K::Crate | K::Super
+            )
+        {
+            start -= 2;
+        }
+        let has_following_colon = tokens
+            .get(index + 1)
+            .is_some_and(|next| next.kind == K::ColonColon);
+        if start == index && !has_following_colon && !allow_standalone {
+            return None;
+        }
+        let segments: Vec<_> = tokens[start..=index]
+            .iter()
+            .step_by(2)
+            .map(|t| text_at(&doc.text, t.span).to_owned())
+            .collect();
+        let raw_path = segments.join("::");
+        let resolved = resolve_path_alias_at(&doc.text, &raw_path, offset);
+
+        if !rils_builtins::builtin_module_members(&resolved).is_empty()
+            || rils_builtins::builtin_module_documentation(&resolved).is_some()
+        {
+            let context = resolved
+                .rsplit_once("::")
+                .map(|(parent, _)| parent.to_owned());
+            let name = resolved.rsplit("::").next().unwrap_or(&resolved);
+            let doc_text = rils_builtins::builtin_module_documentation(&resolved).unwrap_or("");
+            return Some((
+                super::navigation::hover_contents(context, &format!("mod {name}"), doc_text),
+                token.span,
+            ));
+        }
+
+        let host = self.host_for_source(doc.source_id);
+        let host_prefix = format!("{resolved}::");
+        let is_host_module = host
+            .modules()
+            .any(|m| m.name == resolved || m.name.starts_with(&host_prefix))
+            || host.types().any(|t| t.name.starts_with(&host_prefix))
+            || host.functions().any(|f| f.name.starts_with(&host_prefix));
+        if is_host_module {
+            let context = resolved
+                .rsplit_once("::")
+                .map(|(parent, _)| parent.to_owned());
+            let name = resolved.rsplit("::").next().unwrap_or(&resolved);
+            return Some((
+                super::navigation::hover_contents(context, &format!("mod {name}"), ""),
+                token.span,
+            ));
+        }
+
+        let declarations = self.completion_declarations(doc)?;
+        let file_module = self.document_module(doc.source_id);
+        let module = self
+            .editor_analysis(doc)?
+            .lexical_module(doc.source_id, offset)
+            .unwrap_or(&file_module);
+        let resolved_segments: Vec<String> = resolved.split("::").map(str::to_owned).collect();
+        let export = rils_frontend::exports::resolve_export(
+            declarations.module_exports(),
+            module,
+            &resolved_segments,
+        )?;
+        if export.kind != SymbolKind::Module {
+            return None;
+        }
+        let context = (!export.module_path.is_empty()).then(|| export.module_path.clone());
+        Some((
+            super::navigation::hover_contents(context, &format!("mod {}", export.name), ""),
+            token.span,
+        ))
+    }
 }
 
 fn document(path: &str) -> Option<&'static BuiltinDocument> {
