@@ -67,6 +67,7 @@ fn bytecode_terminal_io_does_not_grant_filesystem_access() {
         .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rils"))
         .current_dir(&directory)
+        .arg("run")
         .arg("--print-result")
         .arg(image)
         .output()
