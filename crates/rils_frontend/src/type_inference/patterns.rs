@@ -9,6 +9,7 @@ impl Inferencer<'_> {
         pattern: &Pattern,
         expected: &Type,
         borrowed: Option<bool>,
+        emit_hints: bool,
         scalar_types: &mut Vec<Type>,
     ) {
         // Structural and literal patterns inspect the referent. A binding keeps
@@ -29,6 +30,7 @@ impl Inferencer<'_> {
                 pattern,
                 inner,
                 Some(*mutable && borrowed.unwrap_or(true)),
+                emit_hints,
                 scalar_types,
             );
             return;
@@ -47,7 +49,7 @@ impl Inferencer<'_> {
                 {
                     return;
                 }
-                self.define_pattern_binding(name, *span, expected, borrowed);
+                self.define_pattern_binding(name, *span, expected, borrowed, emit_hints);
             }
             Pattern::At {
                 name,
@@ -55,8 +57,8 @@ impl Inferencer<'_> {
                 pattern,
                 ..
             } => {
-                self.define_pattern_binding(name, *name_span, expected, borrowed);
-                self.pattern(pattern, expected, borrowed, scalar_types);
+                self.define_pattern_binding(name, *name_span, expected, borrowed, emit_hints);
+                self.pattern(pattern, expected, borrowed, emit_hints, scalar_types);
             }
             Pattern::Or { patterns, .. } => {
                 let outer_scope = self.scopes.last().cloned().unwrap_or_default();
@@ -75,7 +77,7 @@ impl Inferencer<'_> {
                         &self.module_path,
                         &mut branch_spans,
                     );
-                    self.pattern(alt, expected, borrowed, scalar_types);
+                    self.pattern(alt, expected, borrowed, emit_hints, scalar_types);
                     let branch_scope = self.scopes.last().cloned().unwrap_or_default();
                     for (name, span) in branch_spans {
                         all_spans.push((name.clone(), span));
@@ -151,6 +153,7 @@ impl Inferencer<'_> {
                                 element,
                                 types.get(index).unwrap_or(&Type::Unknown),
                                 borrowed,
+                                emit_hints,
                                 scalar_types,
                             );
                         }
@@ -160,6 +163,7 @@ impl Inferencer<'_> {
                                 element,
                                 types.get(suffix_start + offset).unwrap_or(&Type::Unknown),
                                 borrowed,
+                                emit_hints,
                                 scalar_types,
                             );
                         }
@@ -181,6 +185,7 @@ impl Inferencer<'_> {
                                 element,
                                 types.get(index).unwrap_or(&Type::Unknown),
                                 borrowed,
+                                emit_hints,
                                 scalar_types,
                             );
                         }
@@ -188,7 +193,7 @@ impl Inferencer<'_> {
                 }
                 Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. } => {
                     for element in elements {
-                        self.pattern(element, &Type::Unknown, borrowed, scalar_types);
+                        self.pattern(element, &Type::Unknown, borrowed, emit_hints, scalar_types);
                     }
                 }
                 other => {
@@ -199,7 +204,7 @@ impl Inferencer<'_> {
                         ),
                     );
                     for element in elements {
-                        self.pattern(element, &Type::Unknown, borrowed, scalar_types);
+                        self.pattern(element, &Type::Unknown, borrowed, emit_hints, scalar_types);
                     }
                 }
             },
@@ -220,7 +225,7 @@ impl Inferencer<'_> {
                             );
                         }
                         for child in prefix.iter().chain(suffix) {
-                            self.pattern(child, element, borrowed, scalar_types);
+                            self.pattern(child, element, borrowed, emit_hints, scalar_types);
                         }
                     } else {
                         if elements.len() != *length {
@@ -236,7 +241,7 @@ impl Inferencer<'_> {
                             );
                         }
                         for child in elements {
-                            self.pattern(child, element, borrowed, scalar_types);
+                            self.pattern(child, element, borrowed, emit_hints, scalar_types);
                         }
                     }
                 }
@@ -250,12 +255,12 @@ impl Inferencer<'_> {
                         ),
                     );
                     for child in elements {
-                        self.pattern(child, &Type::Unknown, borrowed, scalar_types);
+                        self.pattern(child, &Type::Unknown, borrowed, emit_hints, scalar_types);
                     }
                 }
                 Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. } => {
                     for child in elements {
-                        self.pattern(child, &Type::Unknown, borrowed, scalar_types);
+                        self.pattern(child, &Type::Unknown, borrowed, emit_hints, scalar_types);
                     }
                 }
                 other => {
@@ -266,7 +271,7 @@ impl Inferencer<'_> {
                         ),
                     );
                     for child in elements {
-                        self.pattern(child, &Type::Unknown, borrowed, scalar_types);
+                        self.pattern(child, &Type::Unknown, borrowed, emit_hints, scalar_types);
                     }
                 }
             },
@@ -280,6 +285,7 @@ impl Inferencer<'_> {
                         field,
                         payload.get(&index.to_string()).unwrap_or(&Type::Unknown),
                         borrowed,
+                        emit_hints,
                         scalar_types,
                     );
                 }
@@ -293,6 +299,7 @@ impl Inferencer<'_> {
                                 .get(&(suffix_start + offset).to_string())
                                 .unwrap_or(&Type::Unknown),
                             borrowed,
+                            emit_hints,
                             scalar_types,
                         );
                     }
@@ -313,6 +320,7 @@ impl Inferencer<'_> {
                         field,
                         payload.get(name).unwrap_or(&Type::Unknown),
                         borrowed,
+                        emit_hints,
                         scalar_types,
                     );
                 }
@@ -337,6 +345,7 @@ impl Inferencer<'_> {
         span: Span,
         expected: &Type,
         borrowed: Option<bool>,
+        emit_hints: bool,
     ) {
         self.define_binding(
             name,
@@ -354,7 +363,9 @@ impl Inferencer<'_> {
             },
         );
         self.track_inferred_binding(name, span, span, None);
-        self.hint_sites.push(HintSite::Binding(span));
+        if emit_hints && !name.starts_with("#rils_") {
+            self.hint_sites.push(HintSite::Binding(span));
+        }
     }
 
     fn pattern_variant_fields(

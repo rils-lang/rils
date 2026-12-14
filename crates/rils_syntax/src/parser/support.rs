@@ -57,12 +57,25 @@ impl Parser<'_> {
             .ok_or_else(|| self.error_here(message))
     }
 
+    pub(super) fn editor_or_block(&mut self, message: &str) -> Result<Block, ParseError> {
+        if self.check(&TokenKind::LeftBrace) {
+            self.block(message)
+        } else if let Some(span) = self.editor_statement_end() {
+            Ok(Block {
+                statements: Vec::new(),
+                span,
+            })
+        } else {
+            self.block(message)
+        }
+    }
+
     pub(super) fn if_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
         if self.take(&TokenKind::Let).is_some() {
             let pattern = self.pattern()?;
             self.expect(&TokenKind::Equal, "expected `=` after `if let` pattern")?;
             let value = self.expression()?;
-            let then_branch = self.block("expected `{` after `if let` expression")?;
+            let then_branch = self.editor_or_block("expected `{` after `if let` expression")?;
             let else_branch = self.parse_else_branch()?;
             let end = else_branch
                 .as_ref()
@@ -76,7 +89,7 @@ impl Parser<'_> {
             });
         }
         let condition = self.expression()?;
-        let then_branch = self.block("expected `{` after `if` condition")?;
+        let then_branch = self.editor_or_block("expected `{` after `if` condition")?;
         let else_branch = self.parse_else_branch()?;
         let end = else_branch
             .as_ref()
@@ -95,7 +108,7 @@ impl Parser<'_> {
                 Ok(Some(Box::new(self.if_expression(if_token.span)?)))
             } else {
                 Ok(Some(Box::new(Expr::Block(
-                    self.block("expected `{` or `if` after `else`")?,
+                    self.editor_or_block("expected `{` or `if` after `else`")?,
                 ))))
             }
         } else {

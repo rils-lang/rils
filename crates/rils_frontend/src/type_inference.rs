@@ -34,6 +34,7 @@ pub(crate) struct RawTypeHint {
 
 /// Keep insertion sites in source traversal order. Later uses can still
 /// constrain a binding after its declaration has been visited.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum HintSite {
     Binding(Span),
     Return { name: Span, position: usize },
@@ -324,10 +325,14 @@ impl<'a> Inferencer<'a> {
                 self.result.expression_types_by_id.insert(id, resolved);
             }
         }
+        let mut seen_hints = HashSet::new();
         self.result.hints = self
             .hint_sites
             .iter()
             .filter_map(|site| {
+                if !seen_hints.insert(*site) {
+                    return None;
+                }
                 let (span, position, ty, prefix) = match *site {
                     HintSite::Binding(span) => {
                         (span, span.end, &self.result.binding_types[&span], ": ")

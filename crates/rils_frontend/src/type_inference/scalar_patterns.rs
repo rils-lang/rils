@@ -43,23 +43,16 @@ impl Inferencer<'_> {
         }
     }
 
-    pub(super) fn push_pattern_hint_sites(&mut self, pattern: &Pattern) {
-        let resolved = self.patterns.resolved_pattern(&self.pattern_ids, pattern);
-        let mut spans = HashMap::new();
-        super::patterns::collect_pattern_binding_spans(
-            resolved,
-            &self.declaration_types,
-            &self.module_path,
-            &mut spans,
-        );
-        let mut ordered = spans.into_values().collect::<Vec<_>>();
-        ordered.sort_by_key(|span| (span.source, span.start, span.end));
-        for span in ordered {
-            self.hint_sites.push(HintSite::Binding(span));
-        }
+    pub(super) fn infer_pattern(&mut self, pattern: &Pattern, matched: &Type) {
+        self.infer_pattern_with_hints(pattern, matched, true);
     }
 
-    pub(super) fn infer_pattern(&mut self, pattern: &Pattern, matched: &Type) {
+    pub(super) fn infer_pattern_with_hints(
+        &mut self,
+        pattern: &Pattern,
+        matched: &Type,
+        emit_hints: bool,
+    ) {
         let id = self.pattern_ids.id(pattern);
         let pattern = self.patterns.resolved_pattern(&self.pattern_ids, pattern);
         let (expected, borrowed) = match matched {
@@ -67,7 +60,7 @@ impl Inferencer<'_> {
             ty => (ty, None),
         };
         let mut scalar_types = Vec::new();
-        self.pattern(pattern, expected, borrowed, &mut scalar_types);
+        self.pattern(pattern, expected, borrowed, emit_hints, &mut scalar_types);
         if !scalar_types.is_empty() {
             self.pending_patterns.push(PendingPattern {
                 id,

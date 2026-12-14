@@ -261,27 +261,135 @@ pub(super) fn qualified_path_at(text: &str, byte_offset: usize) -> Option<String
     path.contains("::").then(|| path.to_owned())
 }
 
-pub(super) fn resolve_path_alias(text: &str, qualifier: &str) -> String {
+pub(super) fn resolve_path_alias_at(text: &str, qualifier: &str, offset: usize) -> String {
     let (root, suffix) = qualifier
         .split_once("::")
         .map_or((qualifier, None), |(root, suffix)| (root, Some(suffix)));
-    if let Ok(tokens) = lex(text)
-        && let Ok(program) = parse(tokens)
+    let imports = visible_use_imports_at(text, offset);
+    if let Some(import) = imports
+        .iter()
+        .find(|import| import.binding_name() == Some(root))
     {
-        for statement in &program.statements {
-            let Stmt::Use { imports, .. } = statement else {
-                continue;
-            };
-            if let Some(import) = imports
-                .iter()
-                .find(|import| import.binding_name() == Some(root))
-            {
-                let path = import.path.join("::");
-                return suffix.map_or(path.clone(), |suffix| format!("{path}::{suffix}"));
+        let path = import.path.join("::");
+        return suffix.map_or(path.clone(), |suffix| format!("{path}::{suffix}"));
+    }
+    qualifier.to_owned()
+}
+
+/// Extract `use` imports visible at `offset` directly from tokens so incomplete
+/// edits elsewhere in the file (for example typing `fs::`) still resolve aliases.
+fn visible_use_imports_at(text: &str, offset: usize) -> Vec<rils_frontend::ast::UseImport> {
+    use rils_frontend::token::{Token, TokenKind as K};
+    let tokens = lex(text)
+        .or_else(|_| lex(&text[..floor_char_boundary(text, offset.min(text.len()))]))
+        .unwrap_or_default();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut scopes = vec![(0usize, usize::MAX)];
+    let mut scope_stack = vec![0usize];
+    let mut raw_uses: Vec<(usize, Vec<Token>)> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i].kind {
+            K::Use => {
+                let current_scope = *scope_stack.last().expect("root scope");
+                let mut use_tokens = Vec::new();
+                let mut use_brace_depth = 0usize;
+                while i < tokens.len() {
+                    let kind = &tokens[i].kind;
+                    if use_brace_depth == 0
+                        && !use_tokens.is_empty()
+                        && matches!(
+                            kind,
+                            K::Fn
+                                | K::Struct
+                                | K::Enum
+                                | K::Trait
+                                | K::Impl
+                                | K::Let
+                                | K::Const
+                                | K::Static
+                                | K::Mod
+                                | K::Return
+                                | K::If
+                                | K::While
+                                | K::For
+                                | K::Loop
+                                | K::Match
+                                | K::Pub
+                                | K::Use
+                        )
+                    {
+                        break;
+                    }
+                    if *kind == K::RightBrace && use_brace_depth == 0 {
+                        break;
+                    }
+                    use_tokens.push(tokens[i].clone());
+                    match kind {
+                        K::LeftBrace => use_brace_depth += 1,
+                        K::RightBrace => use_brace_depth -= 1,
+                        K::Semicolon if use_brace_depth == 0 => {
+                            i += 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if !use_tokens.is_empty() {
+                    raw_uses.push((current_scope, use_tokens));
+                }
+            }
+            K::LeftBrace => {
+                let id = scopes.len();
+                scopes.push((tokens[i].span.start, usize::MAX));
+                scope_stack.push(id);
+                i += 1;
+            }
+            K::RightBrace => {
+                if scope_stack.len() > 1 {
+                    let id = scope_stack.pop().unwrap();
+                    scopes[id].1 = tokens[i].span.end;
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    let clamped = offset.min(text.len());
+    let mut visible: Vec<(usize, Vec<Token>)> = raw_uses
+        .into_iter()
+        .filter(|(scope_id, _)| {
+            let (start, end) = scopes[*scope_id];
+            start <= clamped && clamped <= end
+        })
+        .collect();
+    // Prefer innermost lexical scopes first when resolving shadowed imports.
+    visible.sort_by_key(|(scope_id, _)| std::cmp::Reverse(scopes[*scope_id].0));
+    let mut imports = Vec::new();
+    for (_, mut use_tokens) in visible {
+        let Some(last) = use_tokens.last() else {
+            continue;
+        };
+        let end = Span::in_source(last.span.source, last.span.end, last.span.end);
+        if last.kind != K::Semicolon {
+            use_tokens.push(Token::new(K::Semicolon, end));
+        }
+        if let Ok(program) = parse(use_tokens) {
+            for statement in program.statements {
+                if let Stmt::Use {
+                    imports: stmt_imports,
+                    ..
+                } = statement
+                {
+                    imports.extend(stmt_imports);
+                }
             }
         }
     }
-    qualifier.to_owned()
+    imports
 }
 
 pub(super) fn resolve_project_path(current: &str, qualifier: &str) -> Option<String> {

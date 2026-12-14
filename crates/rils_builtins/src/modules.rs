@@ -673,3 +673,52 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
         ],
     },
 ];
+
+/// Documentation for built-in standard-library modules and submodules.
+pub fn builtin_module_documentation(path: &str) -> Option<&'static str> {
+    match path {
+        "core" => Some("Host-independent core APIs."),
+        "core::boxed" => Some("Heap-allocated values (`Box`)."),
+        "core::cell" => Some("Interior mutability primitives (`Cell`)."),
+        "core::clone" => Some("Explicit value duplication (`Clone` and `Copy`)."),
+        "core::cmp" => Some(
+            "Equality and ordering traits (`PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Ordering`).",
+        ),
+        "core::collections" => Some(
+            "Host-independent collection types (`BTreeMap`, `BTreeSet`, `BinaryHeap`, `VecDeque`).",
+        ),
+        "core::convert" => {
+            Some("Value-to-value conversion traits (`From`, `Into`, `TryFrom`, `TryInto`).")
+        }
+        "core::default" => Some("Default value construction (`Default`)."),
+        "core::fmt" => Some("Formatting traits and utilities (`Display`, `Debug`, `Formatter`)."),
+        "core::hash" => Some("Generic hashing support (`Hash`, `Hasher`)."),
+        "core::iter" => Some(
+            "Composable external iteration (`Iterator`, `IntoIterator`, `FromIterator`, `Extend`, `Sum`, `Range`).",
+        ),
+        "core::num" => Some("Numeric parsing and conversion error types."),
+        "core::ops" => Some(
+            "Overloadable operators, dereferencing, and callable traits (`Add`, `Deref`, `DerefMut`, `Fn`, `FnMut`, `FnOnce`).",
+        ),
+        "core::option" => Some("Optional values (`Option`, `Some`, `None`)."),
+        "core::rc" => Some("Single-threaded reference-counted pointers (`Rc`, `Weak`)."),
+        "core::ref_cell" => Some("Dynamically checked interior mutability (`RefCell`)."),
+        "core::result" => Some("Error handling with the `Result` type (`Result`, `Ok`, `Err`)."),
+        "core::str" => Some("String slice parsing trait and error types (`FromStr`)."),
+        "core::weak" => Some("Non-owning reference-counted pointer (`Weak`)."),
+        "prelude" => Some("Names imported into every script."),
+        "std" => Some("Host and platform APIs."),
+        "std::collections" => Some(
+            "Standard collection types (`Vec`, `VecDeque`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `BinaryHeap`).",
+        ),
+        "std::convert" => Some("Re-exports of `core::convert` conversion traits."),
+        "std::fs" => Some("File system operations (requires the `std::fs` host capability)."),
+        "std::io" => Some(
+            "Standard input/output macros and IO error types (requires the `std::io` host capability).",
+        ),
+        "std::iter" => Some("Re-exports of `core::iter` iterator traits and types."),
+        "std::num" => Some("Re-exports of `core::num` numeric error types."),
+        "std::str" => Some("Re-exports of `core::str` parsing traits and error types."),
+        _ => None,
+    }
+}

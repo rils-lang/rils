@@ -289,7 +289,7 @@ impl Server {
             .iter()
             .find(|project| project.module_for_file(&path).is_some())?;
         let qualified = qualified_path_at(&document.text, offset)
-            .map(|qualified| resolve_path_alias(&document.text, &qualified))
+            .map(|qualified| resolve_path_alias_at(&document.text, &qualified, offset))
             .or_else(|| imported_path_at(self, document, offset))
             .or_else(|| {
                 // A project index can resolve an explicit import even when this buffer
@@ -354,8 +354,17 @@ impl Server {
                     json!({"contents": builtin_documents::hover(decl), "range": range(&document.text, span)}),
                 );
             }
+            if let Some((contents, span)) = self.qualified_module_hover(document, offset, false) {
+                return Ok(json!({"contents": contents, "range": range(&document.text, span)}));
+            }
             return Ok(Value::Null);
         };
+        if symbol.kind == SymbolKind::Module
+            && symbol.definition_span.is_none()
+            && let Some((contents, span)) = self.qualified_module_hover(document, offset, true)
+        {
+            return Ok(json!({"contents": contents, "range": range(&document.text, span)}));
+        }
         if let Some(method) = analysis.method_hover(symbol.span) {
             return Ok(json!({
                 "contents": hover_contents(Some(method.owner.clone()), &method.detail, method.documentation),

@@ -773,19 +773,21 @@ impl<'a> BackwardAnalyzer<'a> {
                 self.walk_expr(value, live, loop_ctx);
             }
             Expr::Match { value, arms, .. } => {
-                let mut later_live = HashSet::new();
-                for arm in arms.iter().rev() {
-                    let mut arm_live = live.clone();
-                    self.walk_expr(&arm.expression, &mut arm_live, loop_ctx);
-                    let pattern = self.expression_types.arm_pattern(arm);
-                    if let Some(guard) = &arm.guard {
-                        arm_live.extend(later_live.iter().cloned());
-                        self.walk_expr(guard, &mut arm_live, loop_ctx);
+                if !arms.is_empty() {
+                    let mut later_live = HashSet::new();
+                    for arm in arms.iter().rev() {
+                        let mut arm_live = live.clone();
+                        self.walk_expr(&arm.expression, &mut arm_live, loop_ctx);
+                        let pattern = self.expression_types.arm_pattern(arm);
+                        if let Some(guard) = &arm.guard {
+                            arm_live.extend(later_live.iter().cloned());
+                            self.walk_expr(guard, &mut arm_live, loop_ctx);
+                        }
+                        Self::remove_pattern_bindings(pattern, &mut arm_live);
+                        later_live.extend(arm_live);
                     }
-                    Self::remove_pattern_bindings(pattern, &mut arm_live);
-                    later_live.extend(arm_live);
+                    *live = later_live;
                 }
-                *live = later_live;
                 self.walk_expr(value, live, loop_ctx);
             }
             Expr::Block(block) => self.walk_block(block, live, loop_ctx),
