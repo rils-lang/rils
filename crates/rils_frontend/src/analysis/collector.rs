@@ -208,6 +208,19 @@ impl Analyzer {
     }
 
     fn field_definition(&self, type_name: &str, field_name: &str) -> Option<StructFieldSymbol> {
+        let resolved_self;
+        let type_name = if let Some(self_type) = self.self_types.last().and_then(Option::as_deref) {
+            if type_name == "Self" {
+                self_type
+            } else if let Some(rest) = type_name.strip_prefix("Self::") {
+                resolved_self = format!("{self_type}::{rest}");
+                &resolved_self
+            } else {
+                type_name
+            }
+        } else {
+            type_name
+        };
         if let Some(variant) = self.declaration_types.variant(type_name, &self.module_path) {
             let member = variant
                 .fields

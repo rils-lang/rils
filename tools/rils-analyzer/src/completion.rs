@@ -29,9 +29,18 @@ impl Server {
                 .unwrap_or(&file_module)
         };
         if let Some(slot) = slot {
+            let owner = if slot.owner == "Self" || slot.owner.starts_with("Self::") {
+                tokens
+                    .and_then(|tokens| {
+                        record::resolve_self_owner(tokens, slot.owner_offset, &slot.owner)
+                    })
+                    .unwrap_or_else(|| slot.owner.clone())
+            } else {
+                slot.owner.clone()
+            };
             let Some(fields) = declarations().and_then(|decls| {
                 decls.constructor_field_completions(
-                    &slot.owner,
+                    &owner,
                     module_at(slot.owner_offset),
                     document.source_id,
                 )
@@ -326,6 +335,13 @@ impl Server {
             return Ok(json!(items));
         };
         let owner_end = offset.saturating_sub(member_prefix.len() + 2);
+        let qualifier = if qualifier == "Self" || qualifier.starts_with("Self::") {
+            tokens
+                .and_then(|tokens| record::resolve_self_owner(tokens, owner_end, &qualifier))
+                .unwrap_or(qualifier)
+        } else {
+            qualifier
+        };
         let resolved_qualifier = resolve_path_alias_at(&document.text, &qualifier, owner_end);
         let mut declared_items = declarations()
             .into_iter()

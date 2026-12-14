@@ -839,8 +839,20 @@ impl Analyzer {
                         Span::in_source(span.source, span.start, span.start + name.len()),
                     );
                 }
-                self.variant_symbol_for_path(semantic_path, *span, false);
-                let owner = semantic_path.join("::");
+                let self_expanded;
+                let resolved_path = if semantic_path.first().map(String::as_str) == Some("Self")
+                    && let Some(self_type) = self.self_types.last().and_then(Option::as_deref)
+                {
+                    let mut expanded: Vec<String> =
+                        self_type.split("::").map(str::to_owned).collect();
+                    expanded.extend(semantic_path[1..].iter().cloned());
+                    self_expanded = expanded;
+                    self_expanded.as_slice()
+                } else {
+                    semantic_path
+                };
+                self.variant_symbol_for_path(resolved_path, *span, false);
+                let owner = resolved_path.join("::");
                 for field in fields {
                     self.record_field_symbol(&owner, &field.name, field.name_span);
                     self.expression(&field.value);
