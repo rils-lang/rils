@@ -436,10 +436,27 @@ impl<'a> Checker<'a> {
             };
             self.check_generic_call(expression, &[], &result);
         }
-        if let Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } = expression
+        if let Expr::Path { segments, span } = expression {
+            self.check_type_path_visibility(&segments.join("::"), *span);
+            self.check_function_path_visibility(&segments.join("::"), *span);
+            self.check_inherent_associated_method_access(
+                segments,
+                &[],
+                segments.last().map_or(*span, |member| {
+                    crate::analysis::member_name_span(*span, member)
+                }),
+            );
+        } else if let Expr::GenericPath {
+            segments,
+            owner_arguments,
+            member_span,
+            span,
+            ..
+        } = expression
         {
             self.check_type_path_visibility(&segments.join("::"), *span);
             self.check_function_path_visibility(&segments.join("::"), *span);
+            self.check_inherent_associated_method_access(segments, owner_arguments, *member_span);
         }
         if let Expr::Variable { name, span } = expression
             && !self.value_bindings.contains(span)
@@ -450,11 +467,11 @@ impl<'a> Checker<'a> {
             Expr::Member {
                 object,
                 name,
-                arguments,
+                arguments: type_arguments,
                 span,
             } => {
                 self.expression(object);
-                for ty in arguments {
+                for ty in type_arguments {
                     self.check_type_visibility(ty, *span);
                     if let Some(error) = self
                         .declaration_types
@@ -464,11 +481,12 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let object_type = self.ty(object);
-                self.check_field_access(
-                    &object_type,
-                    name,
-                    crate::analysis::member_name_span(*span, name),
-                );
+                let member_span = crate::analysis::member_name_span(*span, name);
+                if arguments.is_some() {
+                    self.check_inherent_method_access(&object_type, name, member_span);
+                } else {
+                    self.check_field_access(&object_type, name, member_span);
+                }
                 if let Some(owner) = crate::standard_library::builtin_owner_name(&object_type)
                     && let Some(member) = rils_builtins::builtin_member(owner, name)
                     && !crate::standard_library::builtin_member_receiver_available(

@@ -78,9 +78,27 @@ impl Server {
             }) {
                 let mut inherent_items = Vec::new();
                 if let Some(analysis) = current_analysis {
-                    inherent_items.extend(analysis.inherent_completions(receiver_type).iter()
-                        .filter(|(name, _)| name.starts_with(&member_prefix))
-                        .map(|(name, detail)| json!({"label": detail, "filterText": name, "insertText": name, "kind": 2, "detail": detail})));
+                    inherent_items.extend(
+                        analysis
+                            .inherent_completions(receiver_type)
+                            .iter()
+                            .filter(|(name, _)| {
+                                name.starts_with(&member_prefix)
+                                    && declarations().is_none_or(|decls| {
+                                        decls
+                                            .inherent_method_access(
+                                                receiver_type,
+                                                name,
+                                                module_at(dot_offset),
+                                                document.source_id,
+                                            )
+                                            .is_none_or(|(_, visible)| visible)
+                                    })
+                            })
+                            .map(|(name, detail)| {
+                                json!({"label": detail, "filterText": name, "insertText": name, "kind": 2, "detail": detail})
+                            }),
+                    );
                     let fields = analysis.declared_fields(receiver_type);
                     inherent_items.extend(
                         fields
@@ -312,9 +330,14 @@ impl Server {
         let mut declared_items = declarations()
             .into_iter()
             .flat_map(|decls| {
-                let mut items = decls.path_completions(&qualifier, module_at(owner_end));
+                let mut items =
+                    decls.path_completions(&qualifier, module_at(owner_end), document.source_id);
                 if items.is_empty() && resolved_qualifier != qualifier {
-                    items = decls.path_completions(&resolved_qualifier, module_at(owner_end));
+                    items = decls.path_completions(
+                        &resolved_qualifier,
+                        module_at(owner_end),
+                        document.source_id,
+                    );
                 }
                 items
             })

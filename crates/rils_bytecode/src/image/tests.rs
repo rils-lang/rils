@@ -2533,8 +2533,8 @@ fn compiles_impls_declared_inside_modules() {
 
                     impl Number {
                         fn new(value: i32) -> Self { Self { value: value } }
-                        fn twenty() -> Self { Self::new(20) }
-                        fn add(&mut self, amount: i32) {
+                        pub fn twenty() -> Self { Self::new(20) }
+                        pub fn add(&mut self, amount: i32) {
                             let next = self.value + amount;
                             *self = Number { value: next };
                         }

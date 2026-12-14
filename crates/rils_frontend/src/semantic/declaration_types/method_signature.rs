@@ -13,14 +13,16 @@ pub(super) struct InherentMethod {
     pub receiver: Option<ReceiverMode>,
     pub(super) receiver_type: Option<Type>,
     pub(super) definition: Span,
+    pub(super) visibility: crate::ast::Visibility,
+    pub(super) scope: crate::exports::ExportVisibility,
     pub(super) signature: Type,
     pub(super) generic_parameters: Vec<crate::ast::GenericParameter>,
     generics: Vec<String>,
     pub(super) detail: String,
 }
 
-impl From<&ImplMethod> for InherentMethod {
-    fn from(method: &ImplMethod) -> Self {
+impl InherentMethod {
+    pub(super) fn new(method: &ImplMethod, scope: crate::exports::ExportVisibility) -> Self {
         Self {
             receiver: receivers::source_receiver(&method.parameters),
             receiver_type: method
@@ -29,6 +31,8 @@ impl From<&ImplMethod> for InherentMethod {
                 .filter(|p| p.name == "self")
                 .and_then(|p| p.type_annotation.clone()),
             definition: method.name_span,
+            visibility: method.visibility.clone(),
+            scope,
             signature: signature_template(
                 &method.parameters,
                 method.return_type.clone().unwrap_or(Type::Unknown),
@@ -76,6 +80,8 @@ impl DeclarationTypeResolver {
     pub(super) fn source_inherent_path_completions(
         &self,
         owner: &Type,
+        module: &[String],
+        source: crate::SourceId,
     ) -> Vec<(String, crate::analysis::SymbolKind, String)> {
         let Type::Named {
             name: canonical_owner,
@@ -110,7 +116,9 @@ impl DeclarationTypeResolver {
                 false
             };
             for (name, method) in &decl.methods {
-                if decl.matching_method(self, &probe, name).is_some() || matches_owner {
+                if (decl.matching_method(self, &probe, name).is_some() || matches_owner)
+                    && self.is_inherent_method_visible(method, module, source)
+                {
                     let kind = if method.receiver.is_some() {
                         crate::analysis::SymbolKind::Method
                     } else {

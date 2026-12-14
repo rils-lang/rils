@@ -3,15 +3,15 @@ pub struct Counter {
 }
 
 impl Counter {
-    fn new(value: i32) -> Self {
+    pub fn new(value: i32) -> Self {
         Counter { value: value }
     }
 
-    fn score(&self) -> i32 {
+    pub fn score(&self) -> i32 {
         self.value * 2
     }
 
-    fn bump(&mut self, delta: i32) {
+    pub fn bump(&mut self, delta: i32) {
         self.value = self.value + delta;
     }
 }
@@ -21,11 +21,11 @@ pub struct Boxed<T> {
 }
 
 impl<T> Boxed<T> {
-    fn new(inner: T) -> Self {
+    pub fn new(inner: T) -> Self {
         Boxed { inner: inner }
     }
 
-    fn get(&self) -> &T {
+    pub fn get(&self) -> &T {
         &self.inner
     }
 }

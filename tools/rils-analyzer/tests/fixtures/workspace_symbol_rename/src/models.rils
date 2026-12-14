@@ -11,14 +11,14 @@ pub struct Player {
 }
 
 impl Player {
-    fn create(hp: i32) -> Player {
+    pub fn create(hp: i32) -> Player {
         Player {
             hp: hp,
             bonus: BASE_BONUS,
         }
     }
 
-    fn total_hp(&self) -> i32 {
+    pub fn total_hp(&self) -> i32 {
         self.hp + self.bonus
     }
 }

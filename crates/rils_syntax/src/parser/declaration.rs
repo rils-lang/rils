@@ -251,6 +251,7 @@ impl Parser<'_> {
         let span = start.merge(body.span);
         Ok(ImplMethod {
             definition_module: None,
+            visibility: Visibility::Private,
             attributes: Vec::new(),
             name,
             name_span,
@@ -417,6 +418,20 @@ impl Parser<'_> {
         let mut associated_types = Vec::new();
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
             let attributes = self.attributes()?;
+            let (visibility, visibility_span) = if let Some(pub_token) = self.take(&TokenKind::Pub)
+            {
+                (self.visibility_after_pub()?, Some(pub_token.span))
+            } else {
+                (Visibility::Private, None)
+            };
+            if let Some(span) = visibility_span
+                && trait_name.is_some()
+            {
+                return Err(ParseError {
+                    message: "visibility qualifiers are not permitted on trait impl items".into(),
+                    span,
+                });
+            }
             if let Some(keyword) = self.take(&TokenKind::Type) {
                 if !attributes.is_empty() {
                     return Err(ParseError {
@@ -448,6 +463,10 @@ impl Parser<'_> {
                 "only `fn` and `type` declarations are allowed in impl",
             )?;
             let mut method = self.function_declaration(function.span, true)?;
+            method.visibility = visibility;
+            if let Some(vis_span) = visibility_span {
+                method.span = vis_span.merge(method.span);
+            }
             method.attributes = attributes;
             if methods
                 .iter()
@@ -505,6 +524,12 @@ impl Parser<'_> {
         let mut associated_types = Vec::new();
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
             let attributes = self.attributes()?;
+            if let Some(pub_token) = self.take(&TokenKind::Pub) {
+                return Err(ParseError {
+                    message: "visibility qualifiers are not permitted on trait items".into(),
+                    span: pub_token.span,
+                });
+            }
             if let Some(keyword) = self.take(&TokenKind::Type) {
                 if !attributes.is_empty() {
                     return Err(ParseError {

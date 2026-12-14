@@ -5,29 +5,29 @@ pub struct Counter {
 pub type AliasCounter = Counter;
 
 impl Counter {
-    fn new(value: i32) -> Self {
+    pub fn new(value: i32) -> Self {
         Counter { value: value }
     }
 
-    fn score(&self) -> i32 {
+    pub fn score(&self) -> i32 {
         self.value * 3 + 1
     }
 
-    fn bump(&mut self, delta: i32) {
+    pub fn bump(&mut self, delta: i32) {
         self.value = self.value + delta;
     }
 
-    fn combine(&self, other: &Self) -> Self {
+    pub fn combine(&self, other: &Self) -> Self {
         Counter {
             value: self.value + other.value,
         }
     }
 
-    fn with_tag<T: Copy>(&self, tag: T) -> (T, i32) {
+    pub fn with_tag<T: Copy>(&self, tag: T) -> (T, i32) {
         (tag, self.value)
     }
 
-    fn into_value(self) -> i32 {
+    pub fn into_value(self) -> i32 {
         self.value
     }
 }
@@ -37,21 +37,21 @@ pub struct Boxed<T> {
 }
 
 impl<T> Boxed<T> {
-    fn new(inner: T) -> Self {
+    pub fn new(inner: T) -> Self {
         Boxed { inner: inner }
     }
 
-    fn get(&self) -> &T {
+    pub fn get(&self) -> &T {
         &self.inner
     }
 
-    fn into_inner(self) -> T {
+    pub fn into_inner(self) -> T {
         self.inner
     }
 }
 
 impl<T: Copy> Boxed<T> {
-    fn dup(&self) -> (T, T) {
+    pub fn dup(&self) -> (T, T) {
         (self.inner, self.inner)
     }
 }
@@ -62,11 +62,11 @@ pub enum Token {
 }
 
 impl Token {
-    fn num(value: i32) -> Self {
+    pub fn num(value: i32) -> Self {
         Token::Num(value)
     }
 
-    fn unwrap_or_zero(&self) -> i32 {
+    pub fn unwrap_or_zero(&self) -> i32 {
         match self {
             Token::Num(n) => *n,
             Token::Empty => 0,

@@ -84,6 +84,7 @@ impl DeclarationTypeResolver {
         &self,
         path: &str,
         module: &[String],
+        source: crate::SourceId,
     ) -> Vec<(String, SymbolKind, String)> {
         if self.inaccessible_type_path(path, module).is_some() {
             return Vec::new();
@@ -137,7 +138,7 @@ impl DeclarationTypeResolver {
                     )
                 })
                 .collect();
-            items.extend(self.source_inherent_path_completions(&owner));
+            items.extend(self.source_inherent_path_completions(&owner, module, source));
             return items;
         }
         let builtin = crate::standard_library::builtin_type_arguments(&owner)

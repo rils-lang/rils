@@ -87,6 +87,112 @@ impl DeclarationTypeResolver {
         Some((field.visibility.clone(), visible))
     }
 
+    pub(super) fn is_inherent_method_visible(
+        &self,
+        method: &method_signature::InherentMethod,
+        module: &[String],
+        source: crate::SourceId,
+    ) -> bool {
+        method.visibility.is_public()
+            || (self.packages.sources.get(&source)
+                == self.packages.sources.get(&method.definition.source)
+                && method.scope.contains_module(module))
+    }
+
+    /// Accessibility of an inherent instance method on a resolved receiver (following deref chain).
+    pub fn inherent_method_access(
+        &self,
+        ty: &Type,
+        name: &str,
+        module: &[String],
+        source: crate::SourceId,
+    ) -> Option<(Visibility, bool)> {
+        let mut current = match ty {
+            Type::Reference { inner, .. } => inner.as_ref().clone(),
+            other => other.clone(),
+        };
+        let mut visited = HashSet::new();
+        for _ in 0..32 {
+            if !visited.insert(current.to_string()) {
+                break;
+            }
+            let mut matches = self
+                .inherent_methods
+                .iter()
+                .filter_map(|decl| decl.matching_method(self, &current, name).map(|(m, _)| m));
+            if let Some(method) = matches.next() {
+                if matches.next().is_some() {
+                    return None;
+                }
+                let visible = self.is_inherent_method_visible(method, module, source);
+                return Some((method.visibility.clone(), visible));
+            }
+            let Some(next) = self.deref_step(&current) else {
+                break;
+            };
+            current = next;
+        }
+        None
+    }
+
+    /// Accessibility of an inherent associated function or method accessed via `Type::member`.
+    pub fn inherent_associated_method_access(
+        &self,
+        owner: &Type,
+        member: &str,
+        module: &[String],
+        source: crate::SourceId,
+    ) -> Option<(Visibility, bool)> {
+        let mut resolved = self.associated_owner(owner, module);
+        let Type::Named {
+            name: canonical_owner,
+            arguments,
+        } = &mut resolved
+        else {
+            return None;
+        };
+        if self.traits.contains_key(canonical_owner.as_str())
+            || !self.is_declared_type(canonical_owner)
+        {
+            return None;
+        }
+        let canonical_owner = canonical_owner.clone();
+        if arguments.is_empty()
+            && let Some(declaration) = self.type_parameters.get(&canonical_owner)
+        {
+            arguments.extend(
+                declaration
+                    .parameters
+                    .iter()
+                    .map(|p| Type::Variable(format!("#owner:{canonical_owner}:{}", p.name))),
+            );
+        }
+        let mut matches = self.inherent_methods.iter().filter_map(|decl| {
+            decl.matching_method(self, &resolved, member)
+                .map(|(m, _)| m)
+        });
+        if let Some(method) = matches.next() {
+            if matches.next().is_some() {
+                return None;
+            }
+            let visible = self.is_inherent_method_visible(method, module, source);
+            return Some((method.visibility.clone(), visible));
+        }
+        let mut by_owner = self.inherent_methods.iter().filter_map(|decl| {
+            let method = decl.methods.get(member)?;
+            let Type::Named { name, .. } = self.resolve(&decl.target, &decl.module) else {
+                return None;
+            };
+            (name == canonical_owner).then_some(method)
+        });
+        let method = by_owner.next()?;
+        if by_owner.next().is_some() {
+            return None;
+        }
+        let visible = self.is_inherent_method_visible(method, module, source);
+        Some((method.visibility.clone(), visible))
+    }
+
     pub fn inaccessible_type(&self, ty: &Type, module: &[String]) -> Option<String> {
         let child = |ty: &Type| self.inaccessible_type(ty, module);
         let children = |types: &[Type]| types.iter().find_map(child);

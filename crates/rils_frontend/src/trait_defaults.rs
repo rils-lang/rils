@@ -179,6 +179,7 @@ fn expand_statements(
                             substitution::block(&mut body, &bindings);
                             methods.push(ImplMethod {
                                 definition_module: definition_module.clone(),
+                                visibility: crate::ast::Visibility::Private,
                                 attributes: Vec::new(),
                                 name: method.name.clone(),
                                 name_span: method.name_span,
