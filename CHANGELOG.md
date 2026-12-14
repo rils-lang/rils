@@ -56,6 +56,10 @@
 
 ### Added
 
+- 补齐 `core::hash::Hasher` 的 14 个 Rust 风格默认方法与类型化哈希分派（不改变 `.rilsbc` v9 磁盘格式）：
+  - **14 个默认写入方法**：在保持 `finish(&self) -> u64` 与 `write(&mut self, bytes: &[u8])` 为唯二必需方法（对现有用户 `impl Hasher` 100% 向后兼容）的基础上，为 `core::hash::Hasher` 新增 `write_u8`、`write_u16`、`write_u32`、`write_u64`、`write_u128`、`write_usize`、`write_i8`、`write_i16`、`write_i32`、`write_i64`、`write_i128`、`write_isize`、`write_length_prefix(usize)` 与 `write_str(&str)`（支持 `&string -> &str` 自动强制）。
+  - **精确对齐 Rust 默认委托链与类型化 `Hash::hash` 回放**：`DefaultHasher` 直接在 Rust `std::collections::hash_map::DefaultHasher` 上执行并与 Rust 标准库逐位一致；用户自定义 `impl Hasher` 自动继承全部默认实现（`write_u*` 按本机字节序调用 `write`，`write_i*` 按二进制补码位模式委托给对应 `write_u*`，`write_length_prefix` 委托给 `write_usize`，`write_str` 依次调用 `write(s.as_bytes())` 与 `write_u8(0xff)`），支持按需重写并在直接调用、泛型 `H: Hasher` 调用、`Hash::hash` 与 `#[derive(Hash)]` 中正确拦截。
+  - **全栈与工具链同步**：支持 `h.write_*`、`Hasher::write_*`、`<T as Hasher>::write_*`、`DefaultHasher::write_*`/`MyHasher::write_*` 与泛型 `H::write_*` 调用，同步补齐非密封内建 trait 的 `impl` 方法签名/缺失/多余成员校验，AST 解释器、字节码 VM、重载及可执行裁剪 `.rilsbc` v9 与 `rils-analyzer`（补全、悬停、签名提示）完全一致。
 - 新增 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 借用查询方法与 `HashMap`/`BTreeMap` 下标索引 place（不改变 `.rilsbc` v9 磁盘格式）：
   - **集合借用查询**：为 `HashMap<K, V>`（`K: Eq + Hash`）与 `BTreeMap<K, V>`（`K: Ord`）新增 `get(&self, key: &K) -> Option<&V>`、`get_mut(&mut self, key: &K) -> Option<&mut V>` 与 `get_key_value(&self, key: &K) -> Option<(&K, &V)>`；为 `HashSet<T>`（`T: Eq + Hash`）与 `BTreeSet<T>`（`T: Ord`）新增只读 `get(&self, value: &T) -> Option<&T>`（维护哈希/有序不变量，不提供 `get_mut` 或 Set 索引）；全部方法支持 `string` 键的 `&str` / `&string` 零分配 `KeyRef` 查询，返回值仅绑定接收者集合生命周期（`#[rils_receiver_only_borrow]`），遵守独占可变借用、NLL 释放与防逃逸规则；保留既有 `get_cloned` 兼容。
   - **Map 下标索引 place**：`HashMap<K, V>`（`K: Eq + Hash`）与 `BTreeMap<K, V>`（`K: Ord`）支持完整 place 索引（Copy 读取 `map[&k]`、`&map[&k]`、`&mut map[&k]`、原位赋值 `map[&k] = v`、字段与方法链 `map[&k].field`/`map[&k].method()`、嵌套 `nested[&k1][&k2]` 及经由 `Vec`/`Box`/结构体字段访问），键实参遵循 `KeyRef` 规则并在索引求值后立即释放租约，缺失键统一返回运行时错误 `"no entry found for key"`（不静默插入），静态拒绝非 `Copy` 按值移出、缺失键 trait bound、Set 索引及索引表达式内的已移动键；同步补齐借用检查器对索引下标表达式的移动/借用校验与 `Expr::GenericPath` 接收者借用判断。

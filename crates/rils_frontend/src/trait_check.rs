@@ -12,7 +12,7 @@ mod contracts;
 mod orphan;
 pub(crate) mod overlap;
 
-use contracts::{check_builtin_associated_types, check_contract};
+use contracts::{check_builtin_associated_types, check_builtin_methods, check_contract};
 mod iterator_contract;
 
 use coherence::{CoherenceKey, check_local_coherence, check_project_coherence};
@@ -73,9 +73,16 @@ pub(crate) fn analyze_with_declarations(
         coherence_diagnostics: Vec::new(),
         verified_impls: Vec::new(),
     };
-    check_impls(&program.statements, module, resolver, &traits, &mut result);
+    let invalid_impls = check_local_coherence(program, module, resolver, host_types, &mut result);
+    check_impls(
+        &program.statements,
+        module,
+        resolver,
+        &traits,
+        &invalid_impls,
+        &mut result,
+    );
     iterator_contract::check(&[(module, program)], resolver, &mut result.diagnostics);
-    check_local_coherence(program, module, resolver, host_types, &mut result);
     orphan::check_inherent_targets(program, module, resolver, host_types, &mut result);
     result
 }
@@ -274,6 +281,19 @@ fn check_project_impls(
                         *span,
                         &mut result.diagnostics,
                     );
+                    if coherent {
+                        check_builtin_methods(
+                            declarations.resolver,
+                            module_path,
+                            &trait_name,
+                            &target,
+                            trait_arguments,
+                            associated_types,
+                            methods,
+                            *span,
+                            &mut result.diagnostics,
+                        );
+                    }
                     continue;
                 };
                 let contract_valid = check_contract(
@@ -341,6 +361,7 @@ fn check_impls(
     module: &[String],
     resolver: &crate::semantic::DeclarationTypeResolver,
     traits: &HashMap<String, TraitRequirement>,
+    invalid_impls: &HashSet<crate::Span>,
     result: &mut TraitCheckResult,
 ) {
     for statement in statements {
@@ -352,7 +373,14 @@ fn check_impls(
             } => {
                 let mut child = module.to_vec();
                 child.push(name.clone());
-                check_impls(module_statements, &child, resolver, traits, result);
+                check_impls(
+                    module_statements,
+                    &child,
+                    resolver,
+                    traits,
+                    invalid_impls,
+                    result,
+                );
             }
             Stmt::Impl {
                 generic_parameters,
@@ -398,6 +426,19 @@ fn check_impls(
                             *span,
                             &mut result.diagnostics,
                         );
+                        if !invalid_impls.contains(span) {
+                            check_builtin_methods(
+                                resolver,
+                                module,
+                                &trait_name,
+                                target,
+                                trait_arguments,
+                                associated_types,
+                                methods,
+                                *span,
+                                &mut result.diagnostics,
+                            );
+                        }
                     }
                     continue;
                 };
@@ -413,7 +454,7 @@ fn check_impls(
                     *span,
                     &mut result.diagnostics,
                 );
-                if supported && contract_valid {
+                if supported && contract_valid && !invalid_impls.contains(span) {
                     result.verified_impls.push(*span);
                 }
             }

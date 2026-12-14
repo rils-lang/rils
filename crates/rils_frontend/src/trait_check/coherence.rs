@@ -184,7 +184,7 @@ pub(super) fn check_local_coherence(
     resolver: &crate::semantic::DeclarationTypeResolver,
     host_types: &HashSet<String>,
     result: &mut TraitCheckResult,
-) {
+) -> HashSet<crate::Span> {
     #[allow(clippy::too_many_arguments)]
     fn visit(
         statements: &[Stmt],
@@ -280,4 +280,5 @@ pub(super) fn check_local_coherence(
     result
         .verified_impls
         .retain(|span| !invalid_impls.contains(span));
+    invalid_impls
 }

@@ -118,6 +118,9 @@ pub(super) fn resolve_associated_path(
             {
                 return Ok(selector);
             }
+            if let Some(selector) = native_trait_default_selector(&target, member, &environment) {
+                return Ok(selector);
+            }
             Err(RuntimeError::new(
                 format!("struct `{root}` has no associated function `{member}`"),
                 span,
@@ -167,6 +170,9 @@ pub(super) fn resolve_associated_path(
             {
                 return Ok(selector);
             }
+            if let Some(selector) = native_trait_default_selector(&target, member, &environment) {
+                return Ok(selector);
+            }
             Err(RuntimeError::new(
                 format!("enum `{root}` has no variant `{member}`"),
                 span,
@@ -212,6 +218,9 @@ pub(super) fn resolve_associated_path(
             if let Some(selector) =
                 builtin_receiverless_trait_selector(&target, member, &environment)
             {
+                return Ok(selector);
+            }
+            if let Some(selector) = native_trait_default_selector(&target, member, &environment) {
                 return Ok(selector);
             }
             Err(RuntimeError::new(
@@ -410,6 +419,34 @@ fn builtin_receiverless_trait_selector(
         .find(|(_, name)| *name == decl.path)
         .map(|(module, name)| format!("{module}::{name}"))
         .unwrap_or_else(|| decl.path.to_owned());
+    Some(Value::from_callable(Rc::new(TraitMethodSelector {
+        target: Some(target.clone()),
+        trait_name: Type::named(trait_path),
+        method_name: member.into(),
+        environment: environment.clone(),
+    })))
+}
+
+fn native_trait_default_selector(
+    target: &Type,
+    member: &str,
+    environment: &EnvironmentRef,
+) -> Option<Value> {
+    let candidates: Vec<_> =
+        rils_frontend::standard_library::native_trait_method_candidates(member, |owner| {
+            super::super::type_check::type_implements_trait(target, owner, environment)
+        })
+        .into_iter()
+        .filter(|(_, decl)| !decl.required && decl.native_bridge)
+        .collect();
+    let [(owner, _)] = candidates.as_slice() else {
+        return None;
+    };
+    let trait_path = rils_builtins::native_definitions::TRAIT_EXPORTS
+        .iter()
+        .find(|(_, name)| name == owner)
+        .map(|(module, name)| format!("{module}::{name}"))
+        .unwrap_or_else(|| owner.clone());
     Some(Value::from_callable(Rc::new(TraitMethodSelector {
         target: Some(target.clone()),
         trait_name: Type::named(trait_path),

@@ -1,0 +1,36 @@
+use core::hash::{DefaultHasher, Hasher};
+
+fn feed_generic<H: Hasher>(state: &mut H, owned: &string) {
+    state.write_u32(77u32);
+    H::write_i16(state, -321i16);
+    Hasher::write_length_prefix(state, 9usize);
+    <H as Hasher>::write_str(state, owned);
+}
+
+fn run() -> u64 {
+    let owned = string::from("rils");
+    let mut h = DefaultHasher::new();
+    h.write_u8(127u8);
+    h.write_u16(4660u16);
+    h.write_u32(3735928559u32);
+    h.write_u64(81985529216486895u64);
+    h.write_u128(340282366920938463463374607431768211455u128);
+    h.write_usize(42usize);
+    h.write_i8(-128i8);
+    h.write_i16(-12345i16);
+    h.write_i32(-2147483648i32);
+    h.write_i64(-9223372036854775808i64);
+    h.write_i128(-170141183460469231731687303715884105728i128);
+    h.write_isize(-99isize);
+    h.write_length_prefix(3usize);
+    h.write_str("");
+    h.write_str("hello 世界");
+    h.write_str(&owned);
+    DefaultHasher::write_u64(&mut h, 999u64);
+    Hasher::write_i32(&mut h, -555i32);
+    <DefaultHasher as Hasher>::write_str(&mut h, "tail");
+    feed_generic(&mut h, &owned);
+    h.finish()
+}
+
+run()

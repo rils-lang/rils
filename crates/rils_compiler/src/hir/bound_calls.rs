@@ -322,6 +322,12 @@ impl<'a> FunctionLowerer<'a> {
                 resolved_trait_name,
                 member,
             )
+            .or_else(|| {
+                let trait_name =
+                    rils_frontend::standard_library::builtin_trait_name(resolved_trait_name)?;
+                rils_builtins::builtin_member(trait_name, member)
+                    .filter(|method| !method.required && method.native_bridge)
+            })
             .and_then(|method| method.native_symbol)
         {
             return Ok(Some(HirExpression::CallNative {
@@ -447,6 +453,12 @@ impl<'a> FunctionLowerer<'a> {
                 resolved_trait_name,
                 member,
             )
+            .or_else(|| {
+                let trait_name =
+                    rils_frontend::standard_library::builtin_trait_name(resolved_trait_name)?;
+                rils_builtins::builtin_member(trait_name, member)
+                    .filter(|method| !method.required && method.native_bridge)
+            })
             .and_then(|method| method.native_symbol)
         {
             return Ok(Some(HirExpression::CallNative {
@@ -694,6 +706,11 @@ impl<'a> FunctionLowerer<'a> {
         if let Some(symbol) = rils_frontend::standard_library::builtin_trait_member_for_type(
             &target, trait_name, member,
         )
+        .or_else(|| {
+            let trait_name = rils_frontend::standard_library::builtin_trait_name(trait_name)?;
+            rils_builtins::builtin_member(trait_name, member)
+                .filter(|method| !method.required && method.native_bridge)
+        })
         .and_then(|method| method.native_symbol)
         {
             return Ok(Some(HirExpression::CallNative {

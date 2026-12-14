@@ -334,6 +334,21 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                 });
             }
+            if let Some(rils_frontend::semantic::ResolvedCall::Native {
+                symbol,
+                receiver: None,
+            }) = self.typeck_results.resolved_call(expression_id)
+            {
+                return Ok(HirExpression::CallNative {
+                    symbol: (*symbol).to_owned(),
+                    return_type: Type::Unknown,
+                    arguments: arguments
+                        .iter()
+                        .map(|argument| self.expression(argument))
+                        .collect::<Result<_, _>>()?,
+                    span: *span,
+                });
+            }
             let (type_id, variant) = self.enum_variant_path(&segments, *span)?;
             return Ok(HirExpression::ConstructTupleVariant {
                 type_id,

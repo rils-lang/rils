@@ -763,23 +763,31 @@ impl DeclarationTypeResolver {
                 candidates.push((required, result));
             }
         }
-        if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))
-            && crate::standard_library::builtin_member_for_type(target, member).is_none()
-        {
-            for (owner, _) in
+        let is_declared = matches!(target, Type::Named { name, .. } if self.is_declared_type(name));
+        if crate::standard_library::builtin_member_for_type(target, member).is_none() {
+            for (owner, decl) in
                 crate::standard_library::native_trait_method_candidates(member, |owner| {
                     self.implements_trait(target, owner)
-                        || rils_builtins::structural_trait_requirements(target, &Type::named(owner))
-                            .is_some()
-                        || crate::standard_library::builtin_trait_name(owner).is_some_and(|name| {
-                            crate::standard_library::builtin_implements_with(
+                        || (!is_declared
+                            && (rils_builtins::structural_trait_requirements(
                                 target,
-                                name,
-                                |_, _| true,
+                                &Type::named(owner),
                             )
-                        })
+                            .is_some()
+                                || crate::standard_library::builtin_trait_name(owner).is_some_and(
+                                    |name| {
+                                        crate::standard_library::builtin_implements_with(
+                                            target,
+                                            name,
+                                            |_, _| true,
+                                        )
+                                    },
+                                )))
                 })
             {
+                if is_declared && (decl.required || !decl.native_bridge) {
+                    continue;
+                }
                 let already_present = candidates.iter().any(|(required, _)| {
                     matches!(required, Type::Named { name, .. }
                         if crate::standard_library::builtin_trait_name(name)

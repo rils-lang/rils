@@ -432,10 +432,15 @@ struct 和 enum 可使用 `#[derive(PartialEq, Eq, Hash)]` 作为 `HashMap` 的�
 字段约束；浮点数和引用不能满足 `Eq` / `Hash`。`Hash` 和 `Eq` 必须同时存在才能用作哈希键；
 哈希集合使用用户定义的 `Hash` 与 `PartialEq`；相等的键必须产生相同的哈希。
 `Hash::hash<H: Hasher>(&self, state: &mut H)` 可向哈希状态写入数据；
-`core::hash::Hasher` 目前提供 `write(&mut self, bytes: &[u8])` 和 `finish(&self) -> u64`，
-`core::hash::DefaultHasher::new()` 创建标准哈希状态，用户也可自行实现 `Hasher`。
-派生 Hash 会按字段调用对应实现，枚举还会写入变体标识。组合类型中的用户 `Hash::hash` 也会按具体
-`Hasher` 类型调用对应实现；解释器、VM 和加载后的字节码采用相同语义。不应依赖哈希结果跨版本保持不变。
+`core::hash::Hasher` 以 `write(&mut self, bytes: &[u8])` 和 `finish(&self) -> u64` 为必需方法，并提供
+14 个与 Rust 标准库对齐的默认方法：`write_u8` / `write_u16` / `write_u32` / `write_u64` / `write_u128` / `write_usize`、
+`write_i8` / `write_i16` / `write_i32` / `write_i64` / `write_i128` / `write_isize`、`write_length_prefix(&mut self, len: usize)`
+与 `write_str(&mut self, s: &str)`（`&string` 可自动强制为 `&str`）。
+`core::hash::DefaultHasher::new()` 创建标准哈希状态，用户也可自行实现 `Hasher`（只需实现 `finish` 与 `write`，其余默认方法均可继承或按需重写：
+`write_u*` 默认按本机字节序调用 `write`，`write_i*` 按二进制补码位模式委托给对应 `write_u*`，
+`write_length_prefix` 委托给 `write_usize`，`write_str` 依次调用 `write(s.as_bytes())` 与 `write_u8(0xff)`）。
+派生 `Hash` 与内建类型的 `Hash::hash` 会按字段及具体 `Hasher` 类型分派到对应 `write_*` 实现，枚举还会写入变体标识；
+支持 `h.write_*`、`Hasher::write_*`、`<T as Hasher>::write_*`、`T::write_*` 与泛型约束 `H::write_*` 调用，解释器、VM 和加载后的字节码采用相同语义。不应依赖哈希结果跨版本保持不变。
 `BitFlags` 只由宿主 manifest 中标记为 flags 的 enum 自动实现；脚本 enum 当前没有位值语义，不能派生或手写实现该 trait。
 整数类型实现 `Clone`、`Copy`、`Default`、`Eq`、`Hash`；浮点类型实现 `Clone`、`Copy`、`Default`，
 但不实现 `Eq`、`Hash`；`string` 实现 `Clone`、`Default`、`Eq`、`Hash`，不实现 `Copy`。

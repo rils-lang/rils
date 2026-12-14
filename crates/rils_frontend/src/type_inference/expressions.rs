@@ -266,7 +266,32 @@ impl Inferencer<'_> {
                     let candidates = self
                         .declaration_types
                         .bound_member_candidates(&bounds, &target, member);
-                    if let [(_, signature)] = candidates.as_slice() {
+                    if let [(owner, signature)] = candidates.as_slice() {
+                        if let Type::Named { name, .. } = owner
+                            && !self.declaration_types.is_declared_type(name)
+                            && let Some(trait_name) =
+                                crate::standard_library::builtin_trait_name(name)
+                            && let Type::Function {
+                                parameters: Some(mut parameters),
+                                return_type,
+                            } = signature.clone()
+                            && let Some(receiver) =
+                                rils_builtins::builtin_member(trait_name, member)
+                                    .and_then(|member| member.receiver)
+                        {
+                            parameters.insert(
+                                0,
+                                match receiver {
+                                    rils_builtins::ReceiverMode::Owned => target,
+                                    rils_builtins::ReceiverMode::Shared
+                                    | rils_builtins::ReceiverMode::Mutable => Type::Reference {
+                                        mutable: receiver == rils_builtins::ReceiverMode::Mutable,
+                                        inner: Box::new(target),
+                                    },
+                                },
+                            );
+                            return Type::function(parameters, *return_type);
+                        }
                         return signature.clone();
                     }
                 }

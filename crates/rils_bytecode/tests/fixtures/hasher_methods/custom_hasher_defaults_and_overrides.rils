@@ -1,0 +1,219 @@
+use core::hash::{Hash, Hasher};
+
+struct RecordingHasher {
+    bytes: Vec<u8>,
+}
+
+impl RecordingHasher {
+    fn new() -> RecordingHasher {
+        RecordingHasher { bytes: Vec::new() }
+    }
+}
+
+impl Hasher for RecordingHasher {
+    fn finish(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes.iter() {
+            self.bytes.push(*b);
+        }
+    }
+}
+
+struct InterceptHasher {
+    events: Vec<string>,
+}
+
+impl InterceptHasher {
+    fn new() -> InterceptHasher {
+        InterceptHasher { events: Vec::new() }
+    }
+}
+
+impl Hasher for InterceptHasher {
+    fn finish(&self) -> u64 {
+        self.events.len() as u64
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.events.push(format!("write:{}", bytes.len()));
+    }
+
+    fn write_u8(&mut self, i: u8) {
+        self.events.push(format!("u8:{}", i));
+    }
+
+    fn write_u32(&mut self, i: u32) {
+        self.events.push(format!("u32:{}", i));
+    }
+
+    fn write_usize(&mut self, i: usize) {
+        self.events.push(format!("usize:{}", i));
+    }
+
+    fn write_str(&mut self, s: &str) {
+        self.events.push(format!("str:{}", s));
+    }
+}
+
+struct WriteU8OnlyHasher {
+    raw_len: usize,
+    u8_tags: Vec<u8>,
+}
+
+impl Hasher for WriteU8OnlyHasher {
+    fn finish(&self) -> u64 {
+        self.raw_len as u64
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.raw_len = self.raw_len + bytes.len();
+    }
+
+    fn write_u8(&mut self, i: u8) {
+        self.u8_tags.push(i);
+    }
+}
+
+struct GenericHasher<T> {
+    marker: T,
+    total: u64,
+}
+
+impl<T> Hasher for GenericHasher<T> {
+    fn finish(&self) -> u64 {
+        self.total
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.total = self.total + bytes.len() as u64;
+    }
+
+    fn write_u64(&mut self, i: u64) {
+        self.total = self.total + i;
+    }
+}
+
+#[derive(Hash)]
+struct Record {
+    id: i32,
+    tag: string,
+}
+
+fn feed_generic<H: Hasher>(state: &mut H) {
+    state.write_u8(5u8);
+    H::write_i8(state, -1i8);
+    Hasher::write_length_prefix(state, 4usize);
+}
+
+fn run() -> bool {
+    let mut ok = true;
+
+    // 1. Non-overriding custom Hasher inherits all 14 defaults cleanly.
+    let mut rec = RecordingHasher::new();
+    rec.write_u8(171u8);
+    rec.write_i8(-1i8);
+    rec.write_i32(-1i32);
+    rec.write_u64(0u64);
+    rec.write_u128(0u128);
+    rec.write_i128(-1i128);
+    rec.write_str("");
+    rec.write_str("ab");
+    let owned_c = string::from("c");
+    rec.write_str(&owned_c);
+    RecordingHasher::write_u16(&mut rec, 0u16);
+    Hasher::write_i16(&mut rec, -1i16);
+    <RecordingHasher as Hasher>::write_length_prefix(&mut rec, 5usize);
+    // Expected byte layout:
+    // u8(1) + i8(1) + i32(4) + u64(8) + u128(16) + i128(16)
+    // + str("")(1) + str("ab")(3) + str("c")(2) + u16(2) + i16(2) = 56 + sizeof(usize)
+    ok = ok && rec.bytes[0] == 171u8;
+    ok = ok && rec.bytes[1] == 255u8;
+    ok = ok
+        && rec.bytes[2] == 255u8
+        && rec.bytes[3] == 255u8
+        && rec.bytes[4] == 255u8
+        && rec.bytes[5] == 255u8;
+    // After 1+1+4+8+16 = 30, i128(-1) occupies bytes 30..46 (all 0xff).
+    ok = ok && rec.bytes[30] == 255u8 && rec.bytes[45] == 255u8;
+    // Empty write_str("") wrote 0xff at index 46; "ab" wrote 97, 98, 255 at 47..50; "c" at 50..52.
+    ok = ok
+        && rec.bytes[46] == 255u8
+        && rec.bytes[47] == 97u8
+        && rec.bytes[48] == 98u8
+        && rec.bytes[49] == 255u8
+        && rec.bytes[50] == 99u8
+        && rec.bytes[51] == 255u8;
+    // u16(0) at 52..54, i16(-1) at 54..56.
+    ok = ok
+        && rec.bytes[52] == 0u8
+        && rec.bytes[53] == 0u8
+        && rec.bytes[54] == 255u8
+        && rec.bytes[55] == 255u8;
+    ok = ok && (rec.bytes.len() == 60usize || rec.bytes.len() == 64usize);
+
+    // 2. Overriding custom Hasher follows Rust's exact default delegation chain
+    //    both for direct calls and for Hash::hash / #[derive(Hash)].
+    let mut inter = InterceptHasher::new();
+    inter.write_i8(-1i8);
+    inter.write_i32(-1i32);
+    inter.write_length_prefix(7usize);
+    inter.write_str("hi");
+    let neg_one = -1i32;
+    neg_one.hash(&mut inter);
+    "abc".hash(&mut inter);
+    let owned = string::from("xyz");
+    owned.hash(&mut inter);
+    let items = vec![10u8, 20u8];
+    items.hash(&mut inter);
+    let record = Record {
+        id: -2i32,
+        tag: string::from("rec"),
+    };
+    record.hash(&mut inter);
+    feed_generic(&mut inter);
+
+    let expected = vec![
+        string::from("u8:255"),
+        string::from("u32:4294967295"),
+        string::from("usize:7"),
+        string::from("str:hi"),
+        string::from("u32:4294967295"),
+        string::from("str:abc"),
+        string::from("str:xyz"),
+        string::from("usize:2"),
+        string::from("u8:10"),
+        string::from("u8:20"),
+        string::from("u32:4294967294"),
+        string::from("str:rec"),
+        string::from("u8:5"),
+        string::from("u8:255"),
+        string::from("usize:4"),
+    ];
+    ok = ok && inter.events == expected;
+
+    // 3. write_str default invokes write(bytes) followed by overridden write_u8(0xff).
+    let mut u8_only = WriteU8OnlyHasher {
+        raw_len: 0usize,
+        u8_tags: Vec::new(),
+    };
+    u8_only.write_str("ab");
+    u8_only.write_str("");
+    ok = ok && u8_only.raw_len == 2usize && u8_only.u8_tags == vec![255u8, 255u8];
+
+    // 4. Generic custom Hasher inherits defaults and executes overrides cleanly.
+    let mut gh: GenericHasher<i32> = GenericHasher {
+        marker: 1,
+        total: 0u64,
+    };
+    gh.write_u64(100u64);
+    gh.write_i64(50i64); // delegates through write_u64 override!
+    gh.write_u32(1u32); // falls back to write(&[..]) -> +4 bytes
+    ok = ok && gh.finish() == 154u64;
+
+    ok
+}
+
+run()
