@@ -30,7 +30,7 @@ capabilities = ["game::time"]
 
 | 操作 | 入口选择 |
 | --- | --- |
-| 在项目目录运行 `rils run` | 运行源码根下的 `main.rils`。缺少该文件会报错；多个根提供同一模块路径时，诊断列出冲突文件。 |
+| 在项目目录运行 `rils run` | 运行源码根下的 `main.rils`。缺少该文件会报错；多个根提供同一模块路径时，诊断列出冲突文件。可通过 `rils run [PATH] -- <args...>` 向 `std::env::args()` 透传命令行参数。 |
 | `rils run src/tools/seed.rils` | 运行指定文件。script 从上到下执行，尾表达式为结果；lib 调用该文件自己声明的零参数、无泛型 `fn main()`。 |
 | `rils compile` / `rils compile .` | 编译项目源码根下的 `main.rils`，默认在项目目录输出 `<project_name>.rilsbc`（无 `rils.toml` 时输出 `main.rilsbc`）；也可传入具体 `.rils` 文件或 `rils.toml`。 |
 | 导入文件模块 | 只能导入 lib。带 `main` 的 lib 也可以导入，导入不会调用 `main`。 |

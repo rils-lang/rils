@@ -80,8 +80,9 @@ println!("{}", point.length_squared());
 - `&self` 和 `&mut self` 由方法调用自动借用，`&mut self` 要求实例绑定可变。
 - 方法不能和 struct 字段或 enum variant 同名。
 - 可以存在多个 `impl Type { ... }`，但不能重复定义方法。
+- 固有 `impl` 中的方法与关联函数支持 Rust 风格可见性修饰符（`pub`、`pub(crate)`、`pub(super)`、`pub(self)`、`pub(in 路径)`）；未写修饰符时默认仅在声明所在模块及其子模块可见。trait 声明与 trait `impl` 内的项禁止添加可见性修饰符，始终继承对应 trait 与目标类型的可见性。
 
-暂不支持关联常量和可见性修饰符。
+暂不支持关联常量。
 
 ## 泛型
 

@@ -7,6 +7,8 @@
 
 ### Breaking Changes
 
+- **固有 `impl` 方法默认私有，支持 Rust 风格可见性修饰符。**
+  - 固有 `impl` 内的方法与关联函数现支持 `pub`、`pub(crate)`、`pub(super)`、`pub(self)` 与 `pub(in 路径)`；未标注可见性的裸 `fn` 现仅在声明所在模块及其子模块内可见，跨模块调用、关联路径访问或提取函数值须显式标注公开或受限可见性（trait 声明与 trait `impl` 中的项仍禁止书写可见性修饰符，并始终继承对应 trait 与目标类型的可见性）。
 - **CLI 移除隐式 `rils <path>` 与裸 `rils` 执行入口，要求显式指定子命令。**
   - `rils` 后的首个位置参数现严格作为子命令（`run`、`compile`、`verify`、`repl`、`library`、`host-manifest`）解析；执行脚本、项目或字节码须使用 `rils run`，输入未知子命令（如 `rils new`）现直接报 `unrecognized subcommand` 错误，不再被当作字节码路径读取。`--print-result` 亦收拢为 `rils run` 的专用选项。
 - **`Iterator::any`、`Iterator::all`、`Iterator::find` 与 `Iterator::position` 接收者改为 `&mut self`。**
@@ -42,6 +44,7 @@
 
 ### Migration
 
+- **固有 `impl` 方法可见性迁移：** 为需要跨模块调用或提取函数值的固有 `impl` 方法与关联函数补充 `pub fn`（或 `pub(crate)` / `pub(super)` / `pub(in ...)`）；同模块与子模块内的私有辅助方法无需修改。
 - **CLI 显式子命令迁移：** 将 `rils <path>` 改为 `rils run <path>`，将项目目录下的裸 `rils` 改为 `rils run`，将 `rils --print-result ...` 改为 `rils run --print-result ...`（全局 `--max-steps` 仍支持置于子命令前后）。
 - **`Iterator::{any, all, find, position}` 接收者迁移：** 若在具名局部迭代器上调用这些方法，请将绑定改为 `let mut it = ...;`；若使用 UFCS 路径调用，请将 `Iterator::any(it, f)`（及 `all`/`find`/`position`）改为传递可变引用 `Iterator::any(&mut it, f)`。临时迭代器链式调用（如 `v.iter().any(f)`）无需修改。
 - **`Option::expect` / `Result::expect` / `Result::expect_err` 参数迁移：** 将调用处的 `.expect("msg".to_string())` / `.expect_err("msg".to_string())` 直接简化为 `.expect("msg")` / `.expect_err("msg")`；若消息来自已有的拥有型 `string` 变量，请改为传递共享借用 `&msg`。
@@ -59,6 +62,14 @@
 
 ### Added
 
+- 新增 `std::env` 标准库模块、`"std::env"` 宿主能力与 CLI 参数透传（不改变 `.rilsbc` v9 磁盘格式）：
+  - 提供只读查询函数 `std::env::args() -> Vec<string>`、`std::env::var(&str) -> Result<string, std::env::VarError>`、`std::env::vars() -> Vec<(string, string)>`、`std::env::current_dir() -> Result<string, std::io::Error>` 与 `std::env::temp_dir() -> string`，以及 `Copy + Clone + PartialEq + Eq + Hash + Debug + Display` 枚举 `std::env::VarError`（`NotPresent` / `NotUnicode`，不注入 prelude）。
+  - 所有 `std::env` 查询受独立 `"std::env"` capability 门控：默认 `BytecodeHost::standard()` 拒绝预编译 `.rilsbc` 访问宿主环境，可通过 `BytecodeHost::enable_standard_env()` 显式授权；`Engine` 与 `BytecodeHost` 同步新增作用域隔离的 `set_args` / `clear_args` / `set_env_vars` / `clear_env_vars`（不修改进程全局环境），支持解释器、字节码 VM 与重载 `.rilsbc` 一致执行及测试隔离。
+  - CLI `rils run [PATH] -- <args...>` 新增 `--` 尾随参数透传（默认入口或显式脚本/项目目录均将 `[entry_path, args...]` 注入 `std::env::args()`），同步补齐 `rils-analyzer` 的 `std::env::` / `VarError::` 补全与模块悬停。
+- 扩展数值与字符/字符串字面量支持八进制/十六进制/二进制整数、下划线分隔符与八进制转义（不改变 `.rilsbc` v9 磁盘格式）：
+  - 整数字面量新增二进制 `0b`/`0B`、八进制 `0o`/`0O` 与十六进制 `0x`/`0X` 前缀，并支持在整数与浮点字面量中使用 `_` 数字分隔符、全部 12 种整数后缀及有符号最小值负字面量（如 `-0o200i8`、`-0x80i8`、`-0b1000_0000i8`）；静态拒绝空进制数字、非法进制位与非十进制浮点字面量。
+  - 普通字符串与字符字面量新增 1～3 位八进制 ASCII 转义 `\0`～`\177`（例如 `\033` 表示 ANSI ESC `0x1B`，保留 `\0` 为 NUL，超过 `\177` 报精确区间的词法错误）；同步更新 VS Code TextMate 语法高亮与测试。
+- 固有 `impl` 方法支持 `pub` / `pub(crate)` / `pub(super)` / `pub(self)` / `pub(in ...)` 可见性修饰符，并同步接入共享前端可见性检查、解释器/字节码双端校验与 `rils-analyzer` 点号/路径补全过滤及悬停签名展示。
 - `rils compile` 支持直接传入项目目录（如 `rils compile .`、`rils compile path/to/project` 或省略路径默认 `.`）及 `rils.toml`，自动定位项目 `main.rils` 入口并在未指定 `-o` 时于项目目录输出 `<project_name>.rilsbc`（无 `rils.toml` 时输出 `main.rilsbc`）。
 - 为分层原生扩展包预留项目与契约边界（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
   - `rils.toml` 的 `[host]` 段新增可选声明字段 `capabilities = [...]`（校验非空、长度上限、禁止空白/控制字符与同文件重复），作为项目或依赖包所需宿主能力的声明性元数据（不自动授予运行期权限）；`Project::required_capabilities()` 汇总并去重排序主项目与全部依赖的能力需求。
@@ -162,6 +173,7 @@
 
 ### Fixed
 
+- 修复 `rils-analyzer` 在 `impl` 块内使用 `Self { ... }`、`Self::Variant { ... }` 构造实例与 `Self::` 关联路径时无法解析目标类型，导致字段补全、字段悬停、字段跳转定义与 `Self::` 关联项补全缺失的问题。
 - 修复 `rils-analyzer` 与编辑器解析恢复的若干体验问题：
   - 补齐内建、宿主与项目模块悬停（悬停 `std::fs::read_to_string` 中的 `std`/`fs`、`use std::fs;` 或别名 `fs::` 均显示 `mod ...` 与 `rils_builtins` 模块文档）；
   - 将 `use` 别名解析改为基于词法 token 的作用域感知提取，修复输入 `use std::fs;` 后键入未完成 `fs::` 时无法弹出模块成员补全的问题（同时支持 `as` 重命名、分组 `use` 与局部 `use`）；

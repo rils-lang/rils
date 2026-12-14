@@ -247,7 +247,7 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 可变性约束。
 
 确定性的 core/prelude 函数和 Vec 基础操作通过导入表调用。默认 `BytecodeHost` 提供 core；
-`std::io` 与 `std::fs` 的实现可分别启用，并受同名 capability 控制。编译期 `HostContract` 可声明
+`std::io`、`std::fs` 与 `std::env` 的实现可分别启用，并受同名 capability 控制。编译期 `HostContract` 可声明
 自定义宿主函数的稳定 ID、完整名称、固定签名和 capability；`compile_with_host` /
 `compile_file_with_host` 会让这些声明参与静态分析并生成普通 import，运行前由
 `BytecodeModule::validate_host` 或正常执行路径链接到 `BytecodeHost`。自定义
@@ -273,7 +273,7 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 | Trait 与方法 | 已支持 | 关联函数、四种 self、任意 receiver、trait impl、UFCS/UFCS 函数值、模块内 impl |
 | 模块 | 已支持 | 内联模块、use/as、多段路径及 `compile_file` 外部模块链接 |
 | 迭代器 | 部分支持 | Range、数组、Vec、借用集合迭代器和自定义 Iterator/IntoIterator；适配器目前会预先收集结果 |
-| 标准库/宿主 | 部分支持 | core/Vec、内置宏、显式授权的 std::io/std::fs，以及编译期自定义 HostContract 已链接；解释器 Engine 与同一契约的整合待完成 |
+| 标准库/宿主 | 部分支持 | core/Vec、内置宏、显式授权的 std::io/std::fs/std::env，以及编译期自定义 HostContract 已链接；解释器 Engine 与同一契约的整合待完成 |
 | 磁盘预编译 | 实验可用 | `.rilsbc` v9（`0.5.0`）、bytes/file API、CLI compile/verify/run 及 `--cache-dir` 增量缓存；尚未承诺跨版本稳定 |
 
 Rust 宿主入口如下：

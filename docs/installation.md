@@ -91,6 +91,16 @@ rils run --print-result path/to/project
 rils run --print-result scripts/main.rilsbc
 ```
 
+### 向脚本传递命令行参数
+
+使用 `--` 可将尾随参数透传给脚本的 `std::env::args()`（`args[0]` 为入口文件路径，后续元素为 `--` 后的参数）：
+
+```console
+rils run app.rils -- --pattern foo src/
+rils run path/to/project -- hello world
+rils run -- --flag 1
+```
+
 ### 命令行执行步数
 
 CLI 默认将步数预算设为平台的 `usize::MAX`，不再使用原来的 100 万步上限。64 位程序的默认值

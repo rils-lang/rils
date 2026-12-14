@@ -139,7 +139,7 @@ fn score(event: Event) -> i32 {
 score(Value(42))
 ```
 
-模块、函数、结构体、枚举、trait、类型别名、`const`、`static`、`use` 和命名结构体字段支持以下可见性。
+模块、函数、固有 `impl` 方法、结构体、枚举、trait、类型别名、`const`、`static`、`use` 和命名结构体字段支持以下可见性。
 
 | 写法 | 可以访问的范围 |
 | --- | --- |
@@ -298,7 +298,7 @@ use crate::model::{User, Role as UserRole, nested::{Config, Error}};
 
 ```text
 core::{boxed, cell, clone, cmp, collections, convert, default, fmt, hash, iter, num, ops, option, rc, ref_cell, result, str, weak}
-std::{collections, convert, fs, io, iter, num, str}
+std::{collections, convert, env, fs, io, iter, num, str}
 prelude
 ```
 
@@ -376,6 +376,20 @@ fn load(path: &str) -> Result<string, Error> {
 `std::io` 另外提供 `read_line()`、`write(value)`、`write_line(value)` 和 `flush()`，这些接口也
 返回 `Result`。`read_line()` 与 Rust 一样保留读取到的换行符。相对文件路径以宿主进程当前目录
 为基准。类型标注可以直接使用 `std::io::Error` 等完整限定类型路径，也可以先通过 `use` 导入。
+
+### 进程环境与命令行参数（`std::env`）
+
+`std::env` 提供只读的命令行参数、环境变量与工作目录查询，并受独立 `"std::env"` 宿主能力门控（预编译 `.rilsbc` 默认不授予该权限，Rust 宿主需调用 `BytecodeHost::enable_standard_env()`；`Engine` 与 `BytecodeHost` 另支持作用域隔离的 `set_args` / `set_env_vars` 注入）：
+
+| 函数 | 返回类型 | 说明 |
+| --- | --- | --- |
+| `args()` | `Vec<string>` | 当前执行的命令行参数列表（通过 CLI `rils run [PATH] -- <args...>` 运行时为 `[entry_path, args...]`） |
+| `var(key: &str)` | `Result<string, std::env::VarError>` | 读取指定环境变量（接受 `&str` 与 `&string`） |
+| `vars()` | `Vec<(string, string)>` | 按键名排序的当前 UTF-8 环境变量列表 |
+| `current_dir()` | `Result<string, std::io::Error>` | 当前工作目录路径 |
+| `temp_dir()` | `string` | 系统临时目录路径 |
+
+`std::env::VarError` 为 `Copy + Clone + PartialEq + Eq + Hash + Debug + Display` 枚举（不注入 prelude），包含 `NotPresent` 与 `NotUnicode` 两个变体。
 
 Rust 宿主可通过 `register_module`、`register_module_function` 注册多层模块和捕获状态的闭包。
 `register_native_type` 返回类型句柄；句柄能创建封装 Rust payload 的值并注册实例方法。Rils
