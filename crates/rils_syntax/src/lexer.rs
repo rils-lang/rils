@@ -158,7 +158,7 @@ impl<'a> Lexer<'a> {
                     self.identifier();
                 }
             }
-            ch if ch.is_ascii_digit() => self.number()?,
+            ch if ch.is_ascii_digit() => self.number(ch)?,
             ch if is_identifier_start(ch) => self.identifier(),
             _ => {
                 return Err(self.error(format!("unexpected character `{ch}`")));
@@ -167,17 +167,72 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    fn number(&mut self) -> Result<(), LexError> {
-        while self.peek().is_some_and(|ch| ch.is_ascii_digit()) {
-            self.advance();
+    fn number(&mut self, first: char) -> Result<(), LexError> {
+        let (radix, radix_name) = if first == '0' {
+            match self.peek() {
+                Some('b' | 'B') => {
+                    self.advance();
+                    (2u32, "binary")
+                }
+                Some('o' | 'O') => {
+                    self.advance();
+                    (8u32, "octal")
+                }
+                Some('x' | 'X') => {
+                    self.advance();
+                    (16u32, "hexadecimal")
+                }
+                _ => (10u32, "decimal"),
+            }
+        } else {
+            (10u32, "decimal")
+        };
+
+        let mut digits = String::new();
+        if radix == 10 {
+            digits.push(first);
+        }
+        while let Some(ch) = self.peek() {
+            if ch == '_' {
+                self.advance();
+            } else if ch.is_digit(radix) {
+                digits.push(ch);
+                self.advance();
+            } else {
+                break;
+            }
+        }
+
+        if radix < 10
+            && let Some(bad) = self.peek().filter(|ch| ch.is_ascii_digit())
+        {
+            while self.peek().is_some_and(is_identifier_continue) {
+                self.advance();
+            }
+            return Err(self.error(format!("invalid digit `{bad}` in {radix_name} literal")));
         }
 
         let is_float =
             self.peek() == Some('.') && self.peek_next().is_some_and(|next| next.is_ascii_digit());
         if is_float {
-            self.advance();
-            while self.peek().is_some_and(|ch| ch.is_ascii_digit()) {
+            if radix != 10 {
                 self.advance();
+                while self.peek().is_some_and(is_identifier_continue) {
+                    self.advance();
+                }
+                return Err(self.error(format!("{radix_name} float literals are not supported")));
+            }
+            digits.push('.');
+            self.advance();
+            while let Some(ch) = self.peek() {
+                if ch == '_' {
+                    self.advance();
+                } else if ch.is_ascii_digit() {
+                    digits.push(ch);
+                    self.advance();
+                } else {
+                    break;
+                }
             }
         }
 
@@ -185,8 +240,10 @@ impl<'a> Lexer<'a> {
         while self.peek().is_some_and(is_identifier_continue) {
             self.advance();
         }
-        let text = &self.source[self.start..number_end];
         let raw_suffix = &self.source[number_end..self.current];
+        if radix != 10 && digits.is_empty() {
+            return Err(self.error(format!("no valid digits found for {radix_name} literal")));
+        }
         let suffix = match raw_suffix.strip_prefix('_') {
             Some("") | None => raw_suffix,
             Some(suffix) => suffix,
@@ -194,74 +251,113 @@ impl<'a> Lexer<'a> {
         let invalid = || self.error(format!("invalid numeric literal suffix `{raw_suffix}`"));
         let kind = match (is_float, suffix) {
             (true, "") => TokenKind::Float(
-                text.parse()
+                digits
+                    .parse()
                     .map_err(|_| self.error("invalid f64 literal".into()))?,
             ),
             (true, "f64") => TokenKind::F64(
-                text.parse()
+                digits
+                    .parse()
                     .map_err(|_| self.error("invalid f64 literal".into()))?,
             ),
             (true, "f32") => TokenKind::F32(
-                text.parse()
+                digits
+                    .parse()
                     .map_err(|_| self.error("invalid f32 literal".into()))?,
             ),
-            (false, "f64") => TokenKind::F64(
-                text.parse()
-                    .map_err(|_| self.error("invalid f64 literal".into()))?,
-            ),
-            (false, "f32") => TokenKind::F32(
-                text.parse()
-                    .map_err(|_| self.error("invalid f32 literal".into()))?,
-            ),
-            (false, "") => match text.parse::<i128>() {
-                Ok(value) => TokenKind::Integer(value),
-                Err(_) if text.parse::<u128>().ok() == Some(i128::MIN.unsigned_abs()) => {
-                    TokenKind::SignedMinMagnitude(None)
+            (false, "f64") => {
+                if radix != 10 {
+                    return Err(
+                        self.error(format!("{radix_name} float literals are not supported"))
+                    );
                 }
-                Err(_) => return Err(self.error("integer literal is out of range".into())),
-            },
+                TokenKind::F64(
+                    digits
+                        .parse()
+                        .map_err(|_| self.error("invalid f64 literal".into()))?,
+                )
+            }
+            (false, "f32") => {
+                if radix != 10 {
+                    return Err(
+                        self.error(format!("{radix_name} float literals are not supported"))
+                    );
+                }
+                TokenKind::F32(
+                    digits
+                        .parse()
+                        .map_err(|_| self.error("invalid f32 literal".into()))?,
+                )
+            }
+            (false, "") => {
+                let magnitude = u128::from_str_radix(&digits, radix)
+                    .map_err(|_| self.error("integer literal is out of range".into()))?;
+                if let Ok(value) = i128::try_from(magnitude) {
+                    TokenKind::Integer(value)
+                } else if magnitude == i128::MIN.unsigned_abs() {
+                    TokenKind::SignedMinMagnitude(None)
+                } else {
+                    return Err(self.error("integer literal is out of range".into()));
+                }
+            }
             (false, "i8") => self.signed_integer_token(
-                text,
+                &digits,
+                radix,
                 crate::types::IntegerType::I8,
                 i8::MIN.unsigned_abs() as u128,
                 TokenKind::I8,
             )?,
             (false, "i16") => self.signed_integer_token(
-                text,
+                &digits,
+                radix,
                 crate::types::IntegerType::I16,
                 i16::MIN.unsigned_abs() as u128,
                 TokenKind::I16,
             )?,
             (false, "i32") => self.signed_integer_token(
-                text,
+                &digits,
+                radix,
                 crate::types::IntegerType::I32,
                 i32::MIN.unsigned_abs() as u128,
                 TokenKind::I32,
             )?,
             (false, "i64") => self.signed_integer_token(
-                text,
+                &digits,
+                radix,
                 crate::types::IntegerType::I64,
                 i64::MIN.unsigned_abs() as u128,
                 TokenKind::I64,
             )?,
             (false, "i128") => self.signed_integer_token(
-                text,
+                &digits,
+                radix,
                 crate::types::IntegerType::I128,
                 i128::MIN.unsigned_abs(),
                 TokenKind::I128,
             )?,
             (false, "isize") => self.signed_integer_token(
-                text,
+                &digits,
+                radix,
                 crate::types::IntegerType::Isize,
                 isize::MIN.unsigned_abs() as u128,
                 TokenKind::Isize,
             )?,
-            (false, "u8") => TokenKind::U8(text.parse().map_err(|_| invalid())?),
-            (false, "u16") => TokenKind::U16(text.parse().map_err(|_| invalid())?),
-            (false, "u32") => TokenKind::U32(text.parse().map_err(|_| invalid())?),
-            (false, "u64") => TokenKind::U64(text.parse().map_err(|_| invalid())?),
-            (false, "u128") => TokenKind::U128(text.parse().map_err(|_| invalid())?),
-            (false, "usize") => TokenKind::Usize(text.parse().map_err(|_| invalid())?),
+            (false, "u8") => self.unsigned_integer_token(&digits, radix, TokenKind::U8, invalid)?,
+            (false, "u16") => {
+                self.unsigned_integer_token(&digits, radix, TokenKind::U16, invalid)?
+            }
+            (false, "u32") => {
+                self.unsigned_integer_token(&digits, radix, TokenKind::U32, invalid)?
+            }
+            (false, "u64") => {
+                self.unsigned_integer_token(&digits, radix, TokenKind::U64, invalid)?
+            }
+            (false, "u128") => {
+                self.unsigned_integer_token(&digits, radix, TokenKind::U128, invalid)?
+            }
+            (false, "usize") => {
+                self.unsigned_integer_token(&digits, radix, TokenKind::Usize, invalid)?
+            }
             _ => return Err(invalid()),
         };
         self.add(kind);
@@ -270,21 +366,38 @@ impl<'a> Lexer<'a> {
 
     fn signed_integer_token<T>(
         &self,
-        text: &str,
+        digits: &str,
+        radix: u32,
         ty: crate::types::IntegerType,
         min_magnitude: u128,
         wrap: fn(T) -> TokenKind,
     ) -> Result<TokenKind, LexError>
     where
-        T: std::str::FromStr,
+        T: TryFrom<u128>,
     {
-        match text.parse::<T>() {
-            Ok(value) => Ok(wrap(value)),
-            Err(_) if text.parse::<u128>().ok() == Some(min_magnitude) => {
-                Ok(TokenKind::SignedMinMagnitude(Some(ty)))
-            }
-            Err(_) => Err(self.error(format!("{ty} literal is out of range"))),
+        let magnitude = u128::from_str_radix(digits, radix)
+            .map_err(|_| self.error(format!("{ty} literal is out of range")))?;
+        if let Ok(value) = T::try_from(magnitude) {
+            Ok(wrap(value))
+        } else if magnitude == min_magnitude {
+            Ok(TokenKind::SignedMinMagnitude(Some(ty)))
+        } else {
+            Err(self.error(format!("{ty} literal is out of range")))
         }
+    }
+
+    fn unsigned_integer_token<T>(
+        &self,
+        digits: &str,
+        radix: u32,
+        wrap: fn(T) -> TokenKind,
+        invalid: impl Fn() -> LexError,
+    ) -> Result<TokenKind, LexError>
+    where
+        T: TryFrom<u128>,
+    {
+        let magnitude = u128::from_str_radix(digits, radix).map_err(|_| invalid())?;
+        T::try_from(magnitude).map(wrap).map_err(|_| invalid())
     }
 
     fn identifier(&mut self) {

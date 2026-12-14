@@ -91,7 +91,7 @@ impl Lexer<'_> {
             Some('n') => Ok(Some('\n')),
             Some('r') => Ok(Some('\r')),
             Some('t') => Ok(Some('\t')),
-            Some('0') => Ok(Some('\0')),
+            Some(first @ '0'..='7') => self.scan_octal_escape(escape_start, first).map(Some),
             Some('\'') => Ok(Some('\'')),
             Some('"') => Ok(Some('"')),
             Some('\\') => Ok(Some('\\')),
@@ -126,6 +126,28 @@ impl Lexer<'_> {
                 "unterminated character literal".into()
             })),
         }
+    }
+
+    fn scan_octal_escape(&mut self, escape_start: usize, first: char) -> Result<char, LexError> {
+        let mut value: u32 = first.to_digit(8).expect("octal digit");
+        for _ in 0..2 {
+            let Some(next @ '0'..='7') = self.peek() else {
+                break;
+            };
+            self.advance();
+            value = (value << 3) | next.to_digit(8).expect("octal digit");
+        }
+        if value > 0x7F {
+            let raw = &self.source[escape_start..self.current];
+            return Err(self.error_at(
+                escape_start,
+                self.current,
+                format!(
+                    "out of range octal escape `{raw}`: must be at most `\\177` (use `\\u{{...}}` for Unicode scalar values)"
+                ),
+            ));
+        }
+        Ok((value as u8) as char)
     }
 
     fn scan_ascii_hex_escape(&mut self, escape_start: usize) -> Result<char, LexError> {
