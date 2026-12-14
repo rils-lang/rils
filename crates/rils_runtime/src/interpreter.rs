@@ -83,6 +83,7 @@ pub struct Interpreter {
     pending_loop_flow: Option<Flow>,
     output_handler: Rc<crate::OutputHandler>,
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
+    env: rils_execution::EnvConfig,
     semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
     semantic_pattern_ids: Option<rils_frontend::semantic::PatternIdentityMap>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
@@ -116,6 +117,7 @@ impl Interpreter {
             pending_loop_flow: None,
             output_handler: crate::output::default_output_handler(),
             host_value_formatter: None,
+            env: rils_execution::EnvConfig::default(),
             semantic_expression_ids: None,
             semantic_pattern_ids: None,
             typeck_results: None,
@@ -139,6 +141,22 @@ impl Interpreter {
 
     pub fn set_execution_limits(&mut self, limits: crate::ExecutionLimits) {
         self.limits = limits;
+    }
+
+    pub fn set_args(&mut self, args: Vec<String>) {
+        self.env.args = Some(Rc::from(args));
+    }
+
+    pub fn clear_args(&mut self) {
+        self.env.args = None;
+    }
+
+    pub fn set_env_vars(&mut self, vars: std::collections::BTreeMap<String, String>) {
+        self.env.vars = Some(Rc::new(vars));
+    }
+
+    pub fn clear_env_vars(&mut self) {
+        self.env.vars = None;
     }
 
     pub(crate) fn set_output_handler(&mut self, handler: Rc<crate::OutputHandler>) {
@@ -335,7 +353,10 @@ impl Interpreter {
             crate::SourceId::UNKNOWN,
         ));
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
-        let result = self.execute_inner(program, &analysis.module_imports);
+        let env = self.env.clone();
+        let result = rils_execution::with_env_config(&env, || {
+            self.execute_inner(program, &analysis.module_imports)
+        });
         self.semantic_expression_ids = None;
         self.semantic_pattern_ids = None;
         self.typeck_results = None;
@@ -410,7 +431,8 @@ impl Interpreter {
             analysis.def_map.impls().collect(),
         );
 
-        let result = (|| {
+        let env = self.env.clone();
+        let result = rils_execution::with_env_config(&env, || {
             self.steps = 0;
             self.pending_return = None;
             self.pending_loop_flow = None;
@@ -432,7 +454,7 @@ impl Interpreter {
                 RuntimeError::new("project entry function is not initialized", definition.span)
             })?;
             self.call(main, &[], definition.span)
-        })();
+        });
 
         self.semantic_expression_ids = None;
         self.semantic_pattern_ids = None;

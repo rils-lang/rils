@@ -493,9 +493,14 @@ impl DeclarationTypeResolver {
                             methods: methods
                                 .iter()
                                 .map(|method| {
+                                    let scope = self.packages.binding(
+                                        &method.visibility,
+                                        module,
+                                        method.name_span.source,
+                                    );
                                     (
                                         method.name.clone(),
-                                        method_signature::InherentMethod::from(method),
+                                        method_signature::InherentMethod::new(method, scope),
                                     )
                                 })
                                 .collect(),

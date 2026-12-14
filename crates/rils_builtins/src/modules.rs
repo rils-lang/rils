@@ -588,7 +588,21 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
     },
     BuiltinModule {
         path: "std",
-        members: &["collections", "convert", "fs", "io", "iter", "num", "str"],
+        members: &[
+            "collections",
+            "convert",
+            "env",
+            "fs",
+            "io",
+            "iter",
+            "num",
+            "str",
+        ],
+        imports: &[],
+    },
+    BuiltinModule {
+        path: "std::env",
+        members: &["VarError"],
         imports: &[],
     },
     BuiltinModule {
@@ -712,6 +726,9 @@ pub fn builtin_module_documentation(path: &str) -> Option<&'static str> {
             "Standard collection types (`Vec`, `VecDeque`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `BinaryHeap`).",
         ),
         "std::convert" => Some("Re-exports of `core::convert` conversion traits."),
+        "std::env" => Some(
+            "Process environment and command-line arguments (requires the `std::env` host capability).",
+        ),
         "std::fs" => Some("File system operations (requires the `std::fs` host capability)."),
         "std::io" => Some(
             "Standard input/output macros and IO error types (requires the `std::io` host capability).",

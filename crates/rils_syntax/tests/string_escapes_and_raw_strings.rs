@@ -51,6 +51,15 @@ fn parses_fixture_with_escapes_continuations_and_raw_strings() {
 fn lexes_string_and_char_escape_matrix() {
     let string_cases = [
         (r#""\0""#, "\0"),
+        (r#""\00""#, "\0"),
+        (r#""\000""#, "\0"),
+        (r#""\07""#, "\x07"),
+        (r#""\33""#, "\x1b"),
+        (r#""\033""#, "\x1b"),
+        (r#""\033[91mred\033[0m""#, "\x1b[91mred\x1b[0m"),
+        (r#""\0330""#, "\x1b0"),
+        (r#""\08""#, "\08"),
+        (r#""\101\177""#, "A\x7f"),
         (r#""\'""#, "'"),
         (r#""'""#, "'"),
         (r#""\"""#, "\""),
@@ -77,6 +86,13 @@ fn lexes_string_and_char_escape_matrix() {
 
     let char_cases = [
         (r#"'\0'"#, '\0'),
+        (r#"'\00'"#, '\0'),
+        (r#"'\000'"#, '\0'),
+        (r#"'\07'"#, '\x07'),
+        (r#"'\33'"#, '\x1b'),
+        (r#"'\033'"#, '\x1b'),
+        (r#"'\101'"#, 'A'),
+        (r#"'\177'"#, '\x7f'),
         (r#"'"'"#, '"'),
         (r#"'\"'"#, '"'),
         (r#"'\''"#, '\''),
@@ -280,6 +296,36 @@ fn rejects_invalid_escapes_chars_and_raw_strings_with_precise_spans() {
             r#""\u{4g}""#,
             "invalid character in unicode escape",
             r"\u{4g",
+        ),
+        (
+            "octal escape > 0o177 in string",
+            r#""a\200b""#,
+            "out of range octal escape",
+            r"\200",
+        ),
+        (
+            "octal escape 0o377 in string",
+            r#""\377""#,
+            "out of range octal escape",
+            r"\377",
+        ),
+        (
+            "octal escape > 0o177 in char",
+            r#"'\200'"#,
+            "out of range octal escape",
+            r"\200",
+        ),
+        (
+            "non-octal digit 8 after backslash in string",
+            r#""\8""#,
+            "unsupported escape sequence",
+            r"\8",
+        ),
+        (
+            "non-octal digit 9 after backslash in char",
+            r#"'\9'"#,
+            "unsupported escape sequence",
+            r"\9",
         ),
         (
             "unsupported escape in string",

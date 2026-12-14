@@ -12,6 +12,7 @@ mod declared_ranges;
 mod external_function_exports;
 mod generic_type_defaults;
 mod hasher_methods;
+mod impl_visibility_self_and_env;
 mod iterator_adapters_and_consumers;
 mod macro_delimiters_and_builtins;
 mod map_set_borrowed_lookup_and_index;
@@ -3127,17 +3128,17 @@ fn completes_user_type_inherent_associated_items_after_double_colon() {
         "mod models {\n",
         "    pub struct Counter { pub value: i32 }\n",
         "    impl Counter {\n",
-        "        fn new(value: i32) -> Counter { Counter { value: value } }\n",
-        "        fn score(&self) -> i32 { self.value }\n",
+        "        pub fn new(value: i32) -> Counter { Counter { value: value } }\n",
+        "        pub fn score(&self) -> i32 { self.value }\n",
         "    }\n",
         "    pub struct Boxed<T> { pub inner: T }\n",
         "    impl<T> Boxed<T> {\n",
-        "        fn wrap(inner: T) -> Boxed<T> { Boxed { inner: inner } }\n",
+        "        pub fn wrap(inner: T) -> Boxed<T> { Boxed { inner: inner } }\n",
         "    }\n",
         "    pub enum Color { Red, Blue }\n",
         "    impl Color {\n",
-        "        fn default_color() -> Color { Color::Red }\n",
-        "        fn code(&self) -> i32 { 1 }\n",
+        "        pub fn default_color() -> Color { Color::Red }\n",
+        "        pub fn code(&self) -> i32 { 1 }\n",
         "    }\n",
         "}\n",
         "use models::Counter;\n",

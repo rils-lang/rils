@@ -15,6 +15,7 @@ pub(super) fn matches(layout: &DynamicLayout) -> bool {
         Type::Named { .. } => {
             !crate::stdlib::num::handles_format(layout.rils_type())
                 && !crate::stdlib::str_slice::parse::handles_format(layout.rils_type())
+                && !crate::stdlib::env::handles_format(layout.rils_type())
                 && (layout.is_variant() || layout.record_fields().is_some())
         }
         Type::Tuple(_) | Type::Array { .. } => layout.field_count().is_some(),

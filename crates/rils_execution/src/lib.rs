@@ -46,4 +46,6 @@ pub use host_value::{RilsHostType, RilsValue};
 pub use limits::ExecutionLimits;
 pub use output::{HostFormatKind, HostFormatSpec, HostValueFormatter, OutputHandler};
 pub use rils_frontend::{FloatType, FunctionSignature, IntegerType, RuntimeValue, Type};
+#[doc(hidden)]
+pub use rils_stdlib::stdlib::env::{EnvConfig, with_env_config};
 pub use value::Value;

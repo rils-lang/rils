@@ -6,6 +6,7 @@ pub mod collections;
 pub mod comparison;
 pub mod convert;
 pub mod entries;
+pub mod env;
 pub mod float;
 pub mod fmt;
 pub mod fs;

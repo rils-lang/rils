@@ -136,6 +136,7 @@ impl EnumVariant {
 pub struct ImplMethod {
     /// Lexical module of a copied source trait default, relative to the program root.
     pub definition_module: Option<Vec<String>>,
+    pub visibility: Visibility,
     pub attributes: Vec<Attribute>,
     pub name: String,
     pub name_span: Span,

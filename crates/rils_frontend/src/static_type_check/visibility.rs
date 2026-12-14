@@ -8,14 +8,47 @@ impl Checker<'_> {
             self.declaration_types
                 .field_access(owner, name, &self.module_path, span.source)
         {
-            let reason = match &visibility {
-                crate::ast::Visibility::Private => "private".to_string(),
-                crate::ast::Visibility::Restricted(crate::ast::VisibilityScope::Crate) => {
-                    "restricted to its declaring package".into()
-                }
-                _ => format!("restricted by `{visibility}`"),
-            };
+            let reason = visibility_reason(&visibility);
             self.visibility_error(format!("field `{name}` of `{owner}` is {reason}"), span);
+        }
+    }
+
+    pub(super) fn check_inherent_method_access(&mut self, owner: &Type, name: &str, span: Span) {
+        if let Some((visibility, false)) = self.declaration_types.inherent_method_access(
+            owner,
+            name,
+            &self.module_path,
+            span.source,
+        ) {
+            let reason = visibility_reason(&visibility);
+            self.visibility_error(format!("method `{name}` of `{owner}` is {reason}"), span);
+        }
+    }
+
+    pub(super) fn check_inherent_associated_method_access(
+        &mut self,
+        segments: &[String],
+        owner_arguments: &[Type],
+        span: Span,
+    ) {
+        let Some((member, owner_segments)) = segments.split_last() else {
+            return;
+        };
+        if owner_segments.is_empty() {
+            return;
+        }
+        let owner = self.syntax_type(&Type::Named {
+            name: owner_segments.join("::"),
+            arguments: owner_arguments.to_vec(),
+        });
+        if let Some((visibility, false)) = self.declaration_types.inherent_associated_method_access(
+            &owner,
+            member,
+            &self.module_path,
+            span.source,
+        ) {
+            let reason = visibility_reason(&visibility);
+            self.visibility_error(format!("method `{member}` of `{owner}` is {reason}"), span);
         }
     }
 
@@ -119,6 +152,16 @@ impl Checker<'_> {
         if let Stmt::Struct { fields, .. } = statement {
             for field in fields {
                 check_scope(&field.visibility, field.span);
+            }
+        }
+        if let Stmt::Impl {
+            trait_name: None,
+            methods,
+            ..
+        } = statement
+        {
+            for method in methods {
+                check_scope(&method.visibility, method.span);
             }
         }
         let mut types = Vec::new();
@@ -241,5 +284,15 @@ impl Checker<'_> {
         for (ty, span) in types {
             self.check_type_visibility(ty, span);
         }
+    }
+}
+
+fn visibility_reason(visibility: &crate::ast::Visibility) -> String {
+    match visibility {
+        crate::ast::Visibility::Private => "private".to_string(),
+        crate::ast::Visibility::Restricted(crate::ast::VisibilityScope::Crate) => {
+            "restricted to its declaring package".into()
+        }
+        _ => format!("restricted by `{visibility}`"),
     }
 }

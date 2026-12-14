@@ -8,11 +8,11 @@ mod sub {
     }
 
     impl<T: Default> Holder<T> {
-        fn make<U: Default>() -> (T, U) {
+        pub fn make<U: Default>() -> (T, U) {
             (T::default(), U::default())
         }
 
-        fn pair<U>(&self, extra: U) -> (T, U) {
+        pub fn pair<U>(&self, extra: U) -> (T, U) {
             (T::default(), extra)
         }
     }

@@ -73,6 +73,13 @@ test("TextMate string and char rules highlight raw strings, hex/unicode escapes,
     "\\r",
     "\\t",
     "\\0",
+    "\\00",
+    "\\000",
+    "\\07",
+    "\\33",
+    "\\033",
+    "\\101",
+    "\\177",
     "\\'",
     '\\"',
     "\\\\",
@@ -91,6 +98,10 @@ test("TextMate string and char rules highlight raw strings, hex/unicode escapes,
   }
 
   for (const invalid of [
+    "\\200",
+    "\\377",
+    "\\8",
+    "\\9",
     "\\x80",
     "\\xFF",
     "\\x4",
@@ -139,5 +150,49 @@ test("TextMate rules highlight conversion/collection traits and method turbofish
     const match = sample.match(memberPattern);
     assert.ok(match, `expected member rule to match \`${sample}\``);
     assert.equal(match[0], expected);
+  }
+});
+
+test("TextMate number rules highlight hex, octal, binary, and underscore-separated literals", () => {
+  const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
+  const byName = name =>
+    new RegExp(
+      `^(?:${grammar.repository.numbers.patterns.find(rule => rule.name === name).match})$`,
+      "u"
+    );
+
+  const hex = byName("constant.numeric.hex.rils");
+  const octal = byName("constant.numeric.octal.rils");
+  const binary = byName("constant.numeric.binary.rils");
+  const float = byName("constant.numeric.f64.rils");
+  const integer = byName("constant.numeric.integer.rils");
+
+  for (const sample of ["0x0", "0x1b", "0XFF_u8", "0xdead_beef_u32", "0x_10i32"]) {
+    assert.ok(hex.test(sample), `hex rule should accept \`${sample}\``);
+  }
+  for (const sample of ["0x", "0x_", "0x1g"]) {
+    assert.equal(hex.test(sample), false, `hex rule should reject \`${sample}\``);
+  }
+
+  for (const sample of ["0o0", "0o33", "0O755", "0o755_u32", "0o_200i16"]) {
+    assert.ok(octal.test(sample), `octal rule should accept \`${sample}\``);
+  }
+  for (const sample of ["0o", "0o_", "0o8", "0o78"]) {
+    assert.equal(octal.test(sample), false, `octal rule should reject \`${sample}\``);
+  }
+
+  for (const sample of ["0b0", "0b1010_0101", "0B1111_0000_u8", "0b_1isize"]) {
+    assert.ok(binary.test(sample), `binary rule should accept \`${sample}\``);
+  }
+  for (const sample of ["0b", "0b_", "0b2", "0b102"]) {
+    assert.equal(binary.test(sample), false, `binary rule should reject \`${sample}\``);
+  }
+
+  for (const sample of ["1_000_000", "42_u64", "1_2_3i32"]) {
+    assert.ok(integer.test(sample), `integer rule should accept \`${sample}\``);
+  }
+  for (const sample of ["1_000.25_5", "1_000.5_f32", "3.14_15f64"]) {
+    assert.ok(float.test(sample), `float rule should accept \`${sample}\``);
   }
 });

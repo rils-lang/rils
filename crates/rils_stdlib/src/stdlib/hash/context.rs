@@ -186,6 +186,24 @@ fn hash_value<C: NativeCallContext>(
                         children: vec![DynamicPathStep::Variant(index)],
                     });
                 }
+                if layout.is_variant()
+                    && crate::native::registry().hashes_variant(layout.rils_type())
+                {
+                    let index = view.variant_index()?;
+                    let is_unit = layout.variant_alternatives().is_some_and(|items| {
+                        items
+                            .get(index)
+                            .is_some_and(|item| matches!(item.rils_type(), Type::Unit))
+                    });
+                    return Ok(HashPlan::Children {
+                        prefix: Some(PrefixKind::Tag(index)),
+                        children: if is_unit {
+                            Vec::new()
+                        } else {
+                            vec![DynamicPathStep::Variant(index)]
+                        },
+                    });
+                }
                 if matches!(layout.rils_type(), Type::Array { .. } | Type::Tuple(_))
                     && let Some(count) = layout.field_count()
                 {

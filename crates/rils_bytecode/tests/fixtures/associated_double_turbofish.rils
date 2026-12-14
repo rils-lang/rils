@@ -9,20 +9,20 @@ mod sub {
     }
 
     impl<T: Copy + Default> Holder<T> {
-        fn make<U: Default>() -> (T, U) {
+        pub fn make<U: Default>() -> (T, U) {
             (T::default(), U::default())
         }
 
-        fn pair<U: Copy>(&self, extra: U) -> (T, U) {
+        pub fn pair<U: Copy>(&self, extra: U) -> (T, U) {
             (self.value, extra)
         }
 
-        fn replace_and_tag<U: Copy>(&mut self, next: T, tag: U) -> (T, U) {
+        pub fn replace_and_tag<U: Copy>(&mut self, next: T, tag: U) -> (T, U) {
             self.value = next;
             (self.value, tag)
         }
 
-        fn via_self<U: Default>() -> (T, U) {
+        pub fn via_self<U: Default>() -> (T, U) {
             Self::make::<U>()
         }
     }

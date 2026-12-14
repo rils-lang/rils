@@ -58,6 +58,7 @@ pub(super) fn expand(statement: &Stmt) -> Result<Option<QuotedStatement>, ParseE
     );
     let method = ImplMethod {
         definition_module: None,
+        visibility: rils_syntax::ast::Visibility::Private,
         attributes: Vec::new(),
         name: "fmt".into(),
         name_span: span,
