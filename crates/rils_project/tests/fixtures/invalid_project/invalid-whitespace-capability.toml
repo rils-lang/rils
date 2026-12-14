@@ -1,0 +1,6 @@
+[project]
+name = "invalid_whitespace_cap"
+src = "."
+
+[host]
+capabilities = ["std process"]

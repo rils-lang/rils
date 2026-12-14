@@ -28,6 +28,7 @@ mod derived_debug_matrix;
 mod enum_pattern_identities;
 mod exclusive_mut_borrow;
 mod exported_callback_functions;
+mod extension_package;
 mod external_function_exports;
 mod function_value_references;
 mod generic_bindings;

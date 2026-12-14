@@ -9,9 +9,12 @@ use serde::Deserialize;
 use crate::{
     PROJECT_FILE_NAME, ProjectDependency, ProjectKind,
     error::{ProjectError, project_error},
+    files,
     paths::{absolutize, is_identifier, normalize_under_root},
     project::ProjectBuild,
 };
+
+const MAX_CAPABILITY_BYTES: usize = 1_024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +70,8 @@ struct HostSection {
     manifests: Vec<PathBuf>,
     #[serde(default)]
     manifest_dirs: Vec<PathBuf>,
+    #[serde(default)]
+    capabilities: Vec<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,20 +110,12 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         .into_iter()
         .map(|path| normalize_under_root(&root, &path, "script path"))
         .collect::<Result<Vec<_>, _>>()?;
-    let host = config.host.unwrap_or_default();
-    let mut manifests = host.manifests;
-    if let Some(manifest) = host.manifest {
-        manifests.push(manifest);
-    }
-    let configured_manifests = manifests
-        .into_iter()
-        .map(|path| normalize_under_root(&root, &path, "host manifest"))
-        .collect::<Result<Vec<_>, _>>()?;
-    let configured_manifest_dirs = host
-        .manifest_dirs
-        .into_iter()
-        .map(|path| normalize_under_root(&root, &path, "host manifest directory"))
-        .collect::<Result<Vec<_>, _>>()?;
+    let host = resolve_host_config(
+        &root,
+        config.host.unwrap_or_default(),
+        "host manifest",
+        "host manifest directory",
+    )?;
     let kind = if config.lib.is_some()
         || !source_roots
             .iter()
@@ -145,8 +142,9 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         kind,
         prelude,
         source_roots,
-        configured_manifests,
-        configured_manifest_dirs,
+        configured_manifests: host.manifests,
+        configured_manifest_dirs: host.manifest_dirs,
+        required_capabilities: host.capabilities,
         unity_binding_assemblies,
         dependencies: load_dependencies(&root, config.dependencies)?,
     })
@@ -197,16 +195,55 @@ fn load_dependencies(
                 root: dependency_root,
                 source_roots: metadata.source_roots,
                 prelude,
+                host_manifests: metadata.host_manifests,
+                required_capabilities: metadata.required_capabilities,
             },
         );
     }
     Ok(dependencies)
 }
 
+struct ResolvedHostConfig {
+    manifests: Vec<PathBuf>,
+    manifest_dirs: Vec<PathBuf>,
+    capabilities: Vec<String>,
+}
+
+fn resolve_host_config(
+    root: &Path,
+    host: HostSection,
+    manifest_label: &str,
+    dir_label: &str,
+) -> Result<ResolvedHostConfig, ProjectError> {
+    let mut manifests = host.manifests;
+    if let Some(manifest) = host.manifest {
+        manifests.push(manifest);
+    }
+    let manifests = manifests
+        .into_iter()
+        .map(|path| normalize_under_root(root, &path, manifest_label))
+        .collect::<Result<Vec<_>, _>>()?;
+    let manifest_dirs = host
+        .manifest_dirs
+        .into_iter()
+        .map(|path| normalize_under_root(root, &path, dir_label))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_capabilities(&host.capabilities)?;
+    let mut capabilities = host.capabilities;
+    capabilities.sort();
+    Ok(ResolvedHostConfig {
+        manifests,
+        manifest_dirs,
+        capabilities,
+    })
+}
+
 struct DependencyMetadata {
     source_roots: Vec<PathBuf>,
     package_name: Option<String>,
     prelude: Option<PathBuf>,
+    host_manifests: Vec<PathBuf>,
+    required_capabilities: Vec<String>,
 }
 fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectError> {
     let path = root.join(PROJECT_FILE_NAME);
@@ -215,6 +252,8 @@ fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectEr
             source_roots: vec![root.to_path_buf()],
             package_name: None,
             prelude: None,
+            host_manifests: Vec::new(),
+            required_capabilities: Vec::new(),
         });
     }
     let config = read_config(&path)?;
@@ -223,6 +262,8 @@ fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectEr
             source_roots: vec![root.to_path_buf()],
             package_name: None,
             prelude: None,
+            host_manifests: Vec::new(),
+            required_capabilities: Vec::new(),
         });
     };
     validate_project_name(&project.name)?;
@@ -230,10 +271,20 @@ fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectEr
         .into_iter()
         .map(|path| normalize_under_root(root, &path, "dependency script path"))
         .collect::<Result<Vec<_>, _>>()?;
+    let host = resolve_host_config(
+        root,
+        config.host.unwrap_or_default(),
+        "dependency host manifest",
+        "dependency host manifest directory",
+    )?;
+    let host_manifests =
+        files::resolve_host_manifests(root, &source_roots, host.manifests, &host.manifest_dirs)?;
     Ok(DependencyMetadata {
         source_roots,
         package_name: Some(project.name),
         prelude: config.lib.and_then(|library| library.prelude),
+        host_manifests,
+        required_capabilities: host.capabilities,
     })
 }
 fn source_paths(paths: SourcePaths) -> Vec<PathBuf> {
@@ -260,6 +311,34 @@ pub(crate) fn validate_project_name(name: &str) -> Result<(), ProjectError> {
         )))
     }
 }
+fn validate_capabilities(capabilities: &[String]) -> Result<(), ProjectError> {
+    let mut seen = HashSet::new();
+    for capability in capabilities {
+        if capability.is_empty() {
+            return Err(project_error("host capability cannot be empty"));
+        }
+        if capability.len() > MAX_CAPABILITY_BYTES {
+            return Err(project_error(format!(
+                "host capability `{capability}` exceeds {MAX_CAPABILITY_BYTES} bytes"
+            )));
+        }
+        if capability
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return Err(project_error(format!(
+                "host capability `{capability}` cannot contain whitespace or control characters"
+            )));
+        }
+        if !seen.insert(capability) {
+            return Err(project_error(format!(
+                "host capability `{capability}` is configured more than once"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_unity_binding_assemblies(assemblies: &[String]) -> Result<(), ProjectError> {
     let mut seen = HashSet::new();
     for assembly in assemblies {

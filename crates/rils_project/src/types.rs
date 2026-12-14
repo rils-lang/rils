@@ -9,6 +9,7 @@ pub struct Project {
     pub(crate) prelude: Option<PathBuf>,
     pub(crate) source_roots: Vec<PathBuf>,
     pub(crate) host_manifests: Vec<PathBuf>,
+    pub(crate) required_capabilities: Vec<String>,
     pub(crate) unity_binding_assemblies: Vec<String>,
     pub(crate) dependencies: BTreeMap<String, ProjectDependency>,
     pub(crate) modules: BTreeMap<String, ProjectFile>,
@@ -49,4 +50,9 @@ pub struct ProjectDependency {
     pub root: PathBuf,
     pub source_roots: Vec<PathBuf>,
     pub prelude: Option<PathBuf>,
+    /// Binary `.rilshm` host manifests contributed by this dependency package.
+    pub host_manifests: Vec<PathBuf>,
+    /// Declarative host capabilities required by this dependency package.
+    /// Declaring a capability does not grant runtime authorization.
+    pub required_capabilities: Vec<String>,
 }

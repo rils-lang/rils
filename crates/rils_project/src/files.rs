@@ -50,6 +50,19 @@ pub(crate) fn collect_modules(
     Ok(())
 }
 
+pub(crate) fn resolve_host_manifests(
+    root: &Path,
+    source_roots: &[PathBuf],
+    configured_manifests: Vec<PathBuf>,
+    configured_manifest_dirs: &[PathBuf],
+) -> Result<Vec<PathBuf>, ProjectError> {
+    if configured_manifests.is_empty() && configured_manifest_dirs.is_empty() {
+        discover_default_host_manifests(root, source_roots)
+    } else {
+        discover_configured_host_manifests(configured_manifests, configured_manifest_dirs)
+    }
+}
+
 pub(crate) fn discover_default_host_manifests(
     root: &Path,
     source_roots: &[PathBuf],

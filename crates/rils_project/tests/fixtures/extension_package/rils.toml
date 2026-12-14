@@ -1,0 +1,13 @@
+[project]
+name = "app_with_extensions"
+src = "src"
+
+[host]
+capabilities = ["app::core"]
+
+[dependencies.ext_process]
+path = "packages/ext_process"
+prelude = true
+
+[dependencies.ext_default]
+path = "packages/ext_default"

@@ -56,6 +56,9 @@
 
 ### Added
 
+- 为分层原生扩展包预留项目与契约边界（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
+  - `rils.toml` 的 `[host]` 段新增可选声明字段 `capabilities = [...]`（校验非空、长度上限、禁止空白/控制字符与同文件重复），作为项目或依赖包所需宿主能力的声明性元数据（不自动授予运行期权限）；`Project::required_capabilities()` 汇总并去重排序主项目与全部依赖的能力需求。
+  - 依赖库包支持通过自身 `rils.toml` 的 `[host]`（或依赖根下的默认 `.rils/manifest/`）贡献 `.rilshm` Host Manifest（带逃逸边界校验）；`ProjectDependency` 新增 `host_manifests` 与 `required_capabilities`，主项目加载时自动合并依赖贡献的 `.rilshm` 至 `Project::host_manifests()`，使字节码编译、增量构建指纹（同步追踪依赖 `rils.toml`）、`rils host-manifest link` 与 `rils-analyzer` 自动识别扩展包宿主契约。
 - 补齐 `core::hash::Hasher` 的 14 个 Rust 风格默认方法与类型化哈希分派（不改变 `.rilsbc` v9 磁盘格式）：
   - **14 个默认写入方法**：在保持 `finish(&self) -> u64` 与 `write(&mut self, bytes: &[u8])` 为唯二必需方法（对现有用户 `impl Hasher` 100% 向后兼容）的基础上，为 `core::hash::Hasher` 新增 `write_u8`、`write_u16`、`write_u32`、`write_u64`、`write_u128`、`write_usize`、`write_i8`、`write_i16`、`write_i32`、`write_i64`、`write_i128`、`write_isize`、`write_length_prefix(usize)` 与 `write_str(&str)`（支持 `&string -> &str` 自动强制）。
   - **精确对齐 Rust 默认委托链与类型化 `Hash::hash` 回放**：`DefaultHasher` 直接在 Rust `std::collections::hash_map::DefaultHasher` 上执行并与 Rust 标准库逐位一致；用户自定义 `impl Hasher` 自动继承全部默认实现（`write_u*` 按本机字节序调用 `write`，`write_i*` 按二进制补码位模式委托给对应 `write_u*`，`write_length_prefix` 委托给 `write_usize`，`write_str` 依次调用 `write(s.as_bytes())` 与 `write_u8(0xff)`），支持按需重写并在直接调用、泛型 `H: Hasher` 调用、`Hash::hash` 与 `#[derive(Hash)]` 中正确拦截。

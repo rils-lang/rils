@@ -130,3 +130,98 @@ fn opening_base64_entry_loads_its_project_and_preserves_buffer_contents() {
             .any(|d| d.message.contains("i32") && d.message.contains("Base64"))
     );
 }
+
+#[test]
+fn workspace_loads_dependency_contributed_host_manifests() {
+    fn copy_dir(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let ty = entry.file_type().unwrap();
+            let target = dst.join(entry.file_name());
+            if ty.is_dir() {
+                copy_dir(&entry.path(), &target);
+            } else if ty.is_file() {
+                fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    let temp_root =
+        std::env::temp_dir().join(format!("rils_analyzer_ext_pkg_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp_root);
+    copy_dir(&fixture("extension_package"), &temp_root);
+
+    let manifest_dir = temp_root.join("packages/ext_calc/manifest");
+    fs::create_dir_all(&manifest_dir).unwrap();
+    let mut contract = HostContract::new();
+    contract
+        .register_function(
+            1,
+            "ext_calc_native::add_raw",
+            rils_frontend::FunctionSignature::fixed(
+                vec![
+                    rils_frontend::types::Type::I32,
+                    rils_frontend::types::Type::I32,
+                ],
+                rils_frontend::types::Type::I32,
+            ),
+            "ext::calc",
+        )
+        .unwrap();
+    fs::write(
+        manifest_dir.join("ext_calc.rilshm"),
+        contract.to_manifest_bytes().unwrap(),
+    )
+    .unwrap();
+
+    let root_uri = path_to_file_uri(&temp_root);
+    let main_path = temp_root.join("src/main.rils");
+    let wrapper_path = temp_root.join("packages/ext_calc/src/wrapper.rils");
+    let main_uri = path_to_file_uri(&main_path);
+    let wrapper_uri = path_to_file_uri(&wrapper_path);
+    let (connection, _client) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: HashMap::new(),
+        workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+    let initialization = json!({ "rootUri": root_uri });
+    server.load_projects(&initialization).unwrap();
+    server.load_host_manifests(&initialization).unwrap();
+    server.load_workspace().unwrap();
+
+    let main_analysis = server.documents[&main_uri].analysis.as_ref().unwrap();
+    assert!(
+        main_analysis.diagnostics.is_empty(),
+        "main diagnostics: {:?}",
+        main_analysis.diagnostics
+    );
+    let wrapper_analysis = server.documents[&wrapper_uri].analysis.as_ref().unwrap();
+    assert!(
+        wrapper_analysis.diagnostics.is_empty(),
+        "wrapper diagnostics: {:?}",
+        wrapper_analysis.diagnostics
+    );
+
+    let wrapper_text = fs::read_to_string(&wrapper_path).unwrap();
+    let [line, character] = position(&wrapper_text, wrapper_text.find("add_raw").unwrap() + 1);
+    let hover = server
+        .hover(&json!({
+            "textDocument": { "uri": wrapper_uri },
+            "position": { "line": line, "character": character }
+        }))
+        .unwrap();
+    let hover_text = hover["contents"]["value"].as_str().unwrap_or_default();
+    assert!(
+        hover_text.contains("add_raw") && hover_text.contains("i32"),
+        "expected host function hover from dependency manifest, got {hover}"
+    );
+
+    let _ = fs::remove_dir_all(&temp_root);
+}
