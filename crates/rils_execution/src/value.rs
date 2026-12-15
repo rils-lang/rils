@@ -82,10 +82,10 @@ pub struct UserFunction {
     pub generic_parameters: Vec<GenericParameter>,
     pub parameters: Vec<Parameter>,
     pub return_type: Option<Type>,
-    pub body: Block,
+    pub body: Rc<Block>,
     pub closure: EnvironmentRef,
-    pub semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
-    pub semantic_pattern_ids: Option<rils_frontend::semantic::PatternIdentityMap>,
+    pub semantic_expression_ids: Option<Rc<rils_frontend::semantic::ExpressionIdentityMap>>,
+    pub semantic_pattern_ids: Option<Rc<rils_frontend::semantic::PatternIdentityMap>>,
     pub typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
 }
 

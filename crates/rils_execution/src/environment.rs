@@ -293,6 +293,14 @@ impl Environment {
         self.declarations.definitions()
     }
 
+    pub fn cached_native_context(&self) -> crate::runtime_builtins::NativeOwnedContext {
+        self.declarations.cached_native_context()
+    }
+
+    pub fn invalidate_layout_cache(&self) {
+        self.declarations.invalidate_layout_cache();
+    }
+
     pub fn global() -> EnvironmentRef {
         Rc::new(RefCell::new(Self {
             values: HashMap::new(),
@@ -418,7 +426,9 @@ impl Environment {
         self.declarations.copy_policy()
     }
 
-    pub fn declaration_types(&self) -> rils_frontend::semantic::DeclarationTypeResolver {
+    pub fn declaration_types(
+        &self,
+    ) -> std::sync::Arc<rils_frontend::semantic::DeclarationTypeResolver> {
         self.declarations.resolver()
     }
 

@@ -84,8 +84,8 @@ pub struct Interpreter {
     output_handler: Rc<crate::OutputHandler>,
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     env: rils_execution::EnvConfig,
-    semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
-    semantic_pattern_ids: Option<rils_frontend::semantic::PatternIdentityMap>,
+    semantic_expression_ids: Option<Rc<rils_frontend::semantic::ExpressionIdentityMap>>,
+    semantic_pattern_ids: Option<Rc<rils_frontend::semantic::PatternIdentityMap>>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
     field_lookups: RefCell<HashMap<rils_frontend::ExprId, rils_value::FieldLookup>>,
     builtin_default_functions: RefCell<HashMap<call::BuiltinDefaultKey, Rc<UserFunction>>>,
@@ -343,14 +343,17 @@ impl Interpreter {
             rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
         );
         self.field_lookups.get_mut().clear();
-        self.semantic_expression_ids =
-            Some(rils_frontend::semantic::ExpressionIdentityMap::allocate(
+        self.semantic_expression_ids = Some(Rc::new(
+            rils_frontend::semantic::ExpressionIdentityMap::allocate(
                 program,
                 crate::SourceId::UNKNOWN,
-            ));
-        self.semantic_pattern_ids = Some(rils_frontend::semantic::PatternIdentityMap::allocate(
-            program,
-            crate::SourceId::UNKNOWN,
+            ),
+        ));
+        self.semantic_pattern_ids = Some(Rc::new(
+            rils_frontend::semantic::PatternIdentityMap::allocate(
+                program,
+                crate::SourceId::UNKNOWN,
+            ),
         ));
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
         let env = self.env.clone();
@@ -417,8 +420,8 @@ impl Interpreter {
             ));
         }
         self.field_lookups.get_mut().clear();
-        self.semantic_expression_ids = Some(expression_ids);
-        self.semantic_pattern_ids = Some(pattern_ids);
+        self.semantic_expression_ids = Some(Rc::new(expression_ids));
+        self.semantic_pattern_ids = Some(Rc::new(pattern_ids));
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
         let previous_semantics_verified =
             std::mem::replace(&mut self.frontend_semantics_verified, true);

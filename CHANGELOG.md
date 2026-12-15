@@ -156,6 +156,10 @@
 
 ### Changed
 
+- **大幅优化多文件项目前端语义分析、AST 解释器与 `rils-analyzer` 响应性能：**
+  - **前端声明索引与查询缓存**：为 `DeclarationTypeResolver` 与内建表引入按 trait、方法名、关联类型与固有目标类型的 O(1) 索引和跨查询 obligation/deref 缓存；内建 impl 成员补全与签名查询改为仅特化方法签名而不深拷贝整个标准库方法体 AST；项目级双阶段分析跳过已完整标注模块的冗余推导、去重单模块/项目级重复遍历，并通过 `Arc` 在模块间共享导出表与函数签名表。
+  - **解释器热路径去深拷贝**：缓存 `Arc<DeclarationTypeResolver>` 与 `RecordLayoutResolver` 布局快照，将 `UserFunction` 的函数体与表达式/模式身份表改为 `Rc` 共享且仅裁剪当前块范围，消除函数调用与字面量构造期间对整项目声明表与身份表的重复深拷贝。
+  - **`rils-analyzer` 增量缓存与编辑器按需计算**：成员补全与方法悬停改为按光标/目标文档按需计算，不再在项目分析或编辑恢复期为无关表达式预先展开全部成员表；改进 `ModuleCache` 跨模块失效粒度，编辑消费端文件（含行号偏移、函数改动及本地目标 `impl`）不再触发上游依赖与无关模块的整库重算，并新增 `O(log L)` 行列索引优化诊断、语义高亮与行内提示的位置换算。
 - CLI `rils run` 对齐 Rust `fn main() -> Result<T, E>` 约定：当源码文件、项目目录或 `.rilsbc` 字节码入口返回 `Result::Err(err)` 时，按 `Debug`（优先调用脚本 `core::fmt::Debug` 实现，未实现时回退结构化调试格式）向标准错误输出 `Error: <err>` 并以非零退出码退出；同时新增公共 Rust API `RilsValue::{is_result_err, result_err, into_result}`、`Engine::format_debug`、`BytecodeModule::is_executable` 与 `VmInstance::format_debug`。
 - **字节码 VM 切换为统一零-`Value` 线性栈帧执行引擎并接入三层静态原生标准库 ABI：**
   - 所有纯语言标量、字符串、结构体、元组、固定数组、`Option`/`Result`/用户枚举、8 B 函数/闭包句柄、8 B 线性布局集合、内联 `<= 64 B` 游标与 16 B 词法引用直接存放于 64 KiB 稳定地址 slab 栈帧，借助 8 B `BorrowHeader`、`VmRefKind::Container` 借用租约与静态 `DropFlagWords` 位图完成借用追踪、部分 move 与异常展开；彻底退役旧版 `ScalarPlan` 双轨旁路与 `Value` 寄存器 VM。

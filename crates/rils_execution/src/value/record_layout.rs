@@ -56,6 +56,7 @@ impl RecordLayoutResolver {
         provider: Option<&dyn NativeLayoutProvider>,
         bound: HashMap<Type, Rc<DynamicLayout>>,
     ) -> Self {
+        let mut shared_resolvers = Vec::new();
         let source = Declarations {
             bound,
             errors: DeclarationErrors::collect(
@@ -65,11 +66,11 @@ impl RecordLayoutResolver {
             ),
             definitions: definitions
                 .iter()
-                .map(|definition| StructDeclaration::new(definition))
+                .map(|definition| StructDeclaration::new(definition, &mut shared_resolvers))
                 .collect(),
             enums: enums
                 .iter()
-                .map(|definition| EnumDeclaration::new(definition))
+                .map(|definition| EnumDeclaration::new(definition, &mut shared_resolvers))
                 .collect(),
             native: provider
                 .map(NativeLayoutProvider::snapshot)
