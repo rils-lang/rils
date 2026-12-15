@@ -2,6 +2,23 @@ use super::*;
 use rils_frontend::format::FormatSpec;
 
 impl Interpreter {
+    pub(crate) fn format_debug(&mut self, value: &Value) -> Result<String, RuntimeError> {
+        let env = self.env.clone();
+        rils_execution::with_env_config(&env, || {
+            self.steps = 0;
+            self.pending_return = None;
+            self.pending_loop_flow = None;
+            self.format_value(
+                value,
+                &FormatSpec {
+                    kind: rils_frontend::format::FormatKind::Debug,
+                    ..Default::default()
+                },
+                Span::default(),
+            )
+        })
+    }
+
     pub(super) fn format_value(
         &mut self,
         value: &Value,

@@ -271,6 +271,24 @@ impl VmInstance {
         self.execute_value().map(rils_execution::RilsValue::new)
     }
 
+    /// Formats `value` using `core::fmt::Debug`, invoking any script `Debug`
+    /// implementation in this module and falling back to native structural
+    /// debug formatting.
+    pub fn format_debug(
+        &mut self,
+        value: &rils_execution::RilsValue,
+    ) -> Result<String, BytecodeError> {
+        let mut vm = VirtualMachine::from_linked(&self.linked, &mut self.state);
+        vm.state.steps = 0;
+        vm.state.root_is_module_entry = false;
+        vm.unwind_to(0);
+        let spec = rils_frontend::format::FormatSpec {
+            kind: rils_frontend::format::FormatKind::Debug,
+            ..Default::default()
+        };
+        vm.format_value(value.as_inner_value(), &spec, Span::default())
+    }
+
     #[doc(hidden)]
     pub fn execute_value(&mut self) -> Result<Value, BytecodeError> {
         VirtualMachine::from_linked(&self.linked, &mut self.state).run_entry()

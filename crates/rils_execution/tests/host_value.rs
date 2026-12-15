@@ -75,3 +75,62 @@ fn composed_scalar_borrows_and_owned_conversion_use_the_actual_leaf_type() {
     check(Type::Bool, true);
     check(Type::Char, '字');
 }
+
+#[test]
+fn result_helpers_inspect_and_unwrap_owned_results() {
+    use rils_execution::{
+        Type,
+        value::{record_codec, record_layout::RecordLayoutResolver},
+    };
+    use rils_value::{DynamicLayout, DynamicObject, DynamicType, DynamicValue};
+    use std::rc::Rc;
+
+    let resolver = || RecordLayoutResolver::new(&[]);
+    let unit_layout = resolver().resolve(&Type::Unit).unwrap();
+    let string_layout = resolver().resolve(&Type::String).unwrap();
+    let result_layout = DynamicLayout::variant(
+        Type::Result(Box::new(Type::Unit), Box::new(Type::String)),
+        vec![unit_layout.clone(), string_layout.clone()],
+    )
+    .unwrap();
+
+    let ok_payload = DynamicValue::variant(
+        result_layout.clone(),
+        0,
+        DynamicValue::from_rust(unit_layout, ()).unwrap(),
+    )
+    .unwrap();
+    let ok_val = RilsValue::new(Value::Dynamic(
+        DynamicObject::new(Rc::new(DynamicType::new(result_layout.clone())), ok_payload).unwrap(),
+    ));
+    assert!(!ok_val.is_result_err());
+    assert!(ok_val.result_err().is_none());
+    let inner_ok = ok_val.into_result().ok().unwrap().ok().unwrap();
+    assert!(inner_ok.is_unit());
+
+    let err_payload = DynamicValue::variant(
+        result_layout.clone(),
+        1,
+        record_codec::into_native(
+            Value::from(rils_execution::value::native_string("bad input")),
+            string_layout,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let err_val = RilsValue::new(Value::Dynamic(
+        DynamicObject::new(Rc::new(DynamicType::new(result_layout)), err_payload).unwrap(),
+    ));
+    assert!(err_val.is_result_err());
+    let borrowed = err_val.result_err().unwrap();
+    assert_eq!(borrowed.get_cloned::<String>().unwrap(), "bad input");
+    drop(borrowed);
+    let inner_err = err_val.into_result().ok().unwrap().err().unwrap();
+    assert_eq!(inner_err.into_owned::<String>().unwrap(), "bad input");
+
+    let non_result = RilsValue::new(Value::from(rils_execution::value::native_i32(7)));
+    assert!(!non_result.is_result_err());
+    assert!(non_result.result_err().is_none());
+    let restored = *non_result.into_result().err().unwrap();
+    assert_eq!(restored.get_cloned::<i32>().unwrap(), 7);
+}

@@ -52,6 +52,24 @@ pub(super) fn project_entry(directory: &Path) -> Result<(PathBuf, Option<String>
     }
 }
 
+fn report_entry_result(
+    value: RilsValue,
+    format_debug: impl FnOnce(&RilsValue) -> Result<String, String>,
+) -> Result<RilsValue, String> {
+    if !value.is_result_err() {
+        return Ok(value);
+    }
+    let error_payload = match value.into_result() {
+        Ok(Err(err)) => err,
+        Err(other) => other
+            .result_err()
+            .expect("checked Result::Err must expose its payload"),
+        Ok(Ok(_)) => unreachable!("checked Result::Err cannot unwrap to Ok"),
+    };
+    let rendered = format_debug(&error_payload)?;
+    Err(format!("Error: {rendered}"))
+}
+
 fn run_source(path: &Path, args: &[String], limits: ExecutionLimits) -> Result<RilsValue, String> {
     let source = fs::read_to_string(path)
         .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
@@ -59,9 +77,22 @@ fn run_source(path: &Path, args: &[String], limits: ExecutionLimits) -> Result<R
     engine.set_execution_limits(limits);
     engine
         .set_args(std::iter::once(path.to_string_lossy().into_owned()).chain(args.iter().cloned()));
-    engine
+    let value = engine
         .eval_file(path)
-        .map_err(|error| error.render(&path.to_string_lossy(), &source))
+        .map_err(|error| error.render(&path.to_string_lossy(), &source))?;
+    report_entry_result(value, |err| {
+        engine
+            .format_debug(err)
+            .map_err(|error| error.render(&path.to_string_lossy(), &source))
+    })
+}
+
+fn format_bytecode_error(module: &BytecodeModule, error: &rils::BytecodeError) -> String {
+    if let Some(name) = module.source_name(error.span.source) {
+        format!("{error} at {name}:{}..{}", error.span.start, error.span.end)
+    } else {
+        error.to_string()
+    }
 }
 
 fn run_bytecode(
@@ -70,16 +101,27 @@ fn run_bytecode(
     limits: ExecutionLimits,
 ) -> Result<RilsValue, String> {
     let module = BytecodeModule::read_file(path).map_err(|error| error.to_string())?;
+    if !module.is_executable() {
+        return Err(
+            "bytecode error: a library without an execution entry cannot run; select a script or a library with `fn main()`"
+                .into(),
+        );
+    }
     let mut host = BytecodeHost::standard();
     host.enable_standard_io()?;
     host.set_args(std::iter::once(path.to_string_lossy().into_owned()).chain(args.iter().cloned()));
-    module
-        .execute_with_host_and_limits(&host, limits)
-        .map_err(|error| {
-            if let Some(name) = module.source_name(error.span.source) {
-                format!("{error} at {name}:{}..{}", error.span.start, error.span.end)
-            } else {
-                error.to_string()
-            }
-        })
+    let linked = module
+        .link(&host)
+        .map_err(|error| format_bytecode_error(&module, &error))?;
+    let mut instance = linked
+        .instantiate_with_limits(limits)
+        .map_err(|error| format_bytecode_error(&module, &error))?;
+    let value = instance
+        .execute()
+        .map_err(|error| format_bytecode_error(&module, &error))?;
+    report_entry_result(value, |err| {
+        instance
+            .format_debug(err)
+            .map_err(|error| format_bytecode_error(&module, &error))
+    })
 }

@@ -194,3 +194,214 @@ fn main() {
 
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn run_reports_result_err_to_stderr_with_nonzero_exit_across_backends() {
+    let directory = temporary_directory();
+
+    let single_file_cases: &[(&str, &str, &str, &str)] = &[
+        (
+            "propagated_string_err",
+            r#"
+fn parse_cfg() -> Result<i32, string> {
+    Err("Invalid argument count".to_string())
+}
+fn main() -> Result<(), string> {
+    let _ = parse_cfg()?;
+    Ok(())
+}
+"#,
+            "",
+            "Error: \"Invalid argument count\"\n",
+        ),
+        (
+            "stdout_before_err",
+            r#"
+fn main() -> Result<(), string> {
+    println!("before error");
+    Err("boom".to_string())
+}
+"#,
+            "before error\n",
+            "Error: \"boom\"\n",
+        ),
+        (
+            "var_error",
+            r#"
+fn main() -> Result<(), std::env::VarError> {
+    Err(std::env::VarError::NotPresent)
+}
+"#,
+            "",
+            "Error: NotPresent\n",
+        ),
+        (
+            "plain_struct_without_debug_impl",
+            r#"
+struct PlainError { code: i32 }
+fn main() -> Result<(), PlainError> {
+    Err(PlainError { code: 7 })
+}
+"#,
+            "",
+            "Error: PlainError { code: 7 }\n",
+        ),
+    ];
+
+    for (name, source, expected_stdout, expected_stderr) in single_file_cases {
+        let script = directory.join(format!("{name}.rils"));
+        let full = directory.join(format!("{name}.rilsbc"));
+        let stripped = directory.join(format!("{name}_stripped.rilsbc"));
+        fs::write(&script, source).unwrap();
+        let module = rils::compile_file(&script).unwrap();
+        module.write_file(&full).unwrap();
+        module.write_stripped_file(&stripped).unwrap();
+
+        let print_flags: &[bool] = if *name == "propagated_string_err" {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        for input in [&script, &full, &stripped] {
+            for &print_result in print_flags {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_rils"));
+                command.arg("run").arg(input);
+                if print_result {
+                    command.arg("--print-result");
+                }
+                let output = command.output().unwrap();
+                assert!(
+                    !output.status.success(),
+                    "{name} ({input:?}, print_result={print_result}) must fail on Result::Err"
+                );
+                assert_eq!(
+                    std::str::from_utf8(&output.stdout).unwrap(),
+                    *expected_stdout,
+                    "{name} ({input:?}, print_result={print_result}) stdout"
+                );
+                assert_eq!(
+                    std::str::from_utf8(&output.stderr).unwrap(),
+                    *expected_stderr,
+                    "{name} ({input:?}, print_result={print_result}) stderr"
+                );
+            }
+        }
+    }
+
+    // Multi-file project with custom `impl core::fmt::Debug` across modules.
+    let project_dir = directory.join("custom_debug_err_app");
+    fs::create_dir_all(project_dir.join("src")).unwrap();
+    fs::write(
+        project_dir.join("rils.toml"),
+        "[project]\nname = \"custom_debug_err_app\"\nsrc = \"src\"\n",
+    )
+    .unwrap();
+    fs::write(
+        project_dir.join("src/errors.rils"),
+        r#"
+pub struct AppError {
+    pub code: i32,
+    pub message: string,
+}
+
+impl core::fmt::Debug for AppError {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> Result<(), core::fmt::FormatError> {
+        f.write_str(&format!("AppError#{}: {}", self.code, self.message))
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        project_dir.join("src/main.rils"),
+        r#"
+use crate::errors::AppError;
+
+fn run_task() -> Result<(), AppError> {
+    Err(AppError {
+        code: 42,
+        message: "bad input".to_string(),
+    })
+}
+
+fn main() -> Result<(), AppError> {
+    run_task()?;
+    Ok(())
+}
+"#,
+    )
+    .unwrap();
+    let project_full = directory.join("custom_debug_err_app.rilsbc");
+    let project_stripped = directory.join("custom_debug_err_app_stripped.rilsbc");
+    let project_module = rils::compile_file(project_dir.join("src/main.rils")).unwrap();
+    project_module.write_file(&project_full).unwrap();
+    project_module
+        .write_stripped_file(&project_stripped)
+        .unwrap();
+
+    for input in [&project_dir, &project_full, &project_stripped] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+            .args(["run", input.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{input:?} must fail");
+        assert!(output.stdout.is_empty(), "{input:?} stdout must be empty");
+        assert_eq!(
+            std::str::from_utf8(&output.stderr).unwrap(),
+            "Error: AppError#42: bad input\n",
+            "{input:?} must invoke custom Debug::fmt"
+        );
+    }
+
+    // Ok(...) exits 0 silently by default, and prints Ok(...) with --print-result.
+    // A user-defined enum with an `Err` variant is NOT mistaken for `core::result::Result::Err`.
+    let success_cases: &[(&str, &str, &str)] = &[
+        (
+            "ok_unit",
+            "fn main() -> Result<(), string> { Ok(()) }\n",
+            "Ok(())\n",
+        ),
+        (
+            "ok_int",
+            "fn main() -> Result<i32, string> { Ok(42) }\n",
+            "Ok(42)\n",
+        ),
+        (
+            "user_enum_named_err",
+            "enum Outcome { Ok(i32), Err(string) }\nfn main() -> Outcome { Outcome::Err(\"custom\".to_string()) }\n",
+            "Outcome::Err(custom)\n",
+        ),
+    ];
+    for (name, source, printed) in success_cases {
+        let script = directory.join(format!("{name}.rils"));
+        let full = directory.join(format!("{name}.rilsbc"));
+        fs::write(&script, source).unwrap();
+        rils::compile_file(&script)
+            .unwrap()
+            .write_file(&full)
+            .unwrap();
+        for input in [&script, &full] {
+            for (flag, expected_stdout) in [(false, ""), (true, *printed)] {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_rils"));
+                command.arg("run").arg(input);
+                if flag {
+                    command.arg("--print-result");
+                }
+                let output = command.output().unwrap();
+                assert!(
+                    output.status.success(),
+                    "{name} ({input:?}, flag={flag}) should succeed: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(output.stderr.is_empty(), "{name} ({input:?}, flag={flag})");
+                assert_eq!(
+                    std::str::from_utf8(&output.stdout).unwrap(),
+                    expected_stdout,
+                    "{name} ({input:?}, flag={flag})"
+                );
+            }
+        }
+    }
+
+    fs::remove_dir_all(directory).unwrap();
+}
