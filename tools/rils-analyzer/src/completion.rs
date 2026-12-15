@@ -63,8 +63,8 @@ impl Server {
         if let Some((dot_offset, member_prefix)) = method_completion_target(&document.text, offset)
         {
             let recovered;
-            let current_analysis = if let Some(analysis) = editor_analysis {
-                Some(analysis)
+            let (current_analysis, active_declarations) = if let Some(analysis) = editor_analysis {
+                (Some(analysis), declarations())
             } else {
                 let mut source = document.text.clone();
                 source.insert_str(offset, "__rils_completion");
@@ -80,20 +80,50 @@ impl Server {
                             document.source_id,
                         )
                     });
-                recovered.as_ref()
+                (
+                    recovered.as_ref().map(|(analysis, _)| analysis),
+                    recovered
+                        .as_ref()
+                        .map(|(_, decls)| decls)
+                        .or_else(declarations),
+                )
             };
             if let Some(receiver_type) = current_analysis.and_then(|analysis| {
                 receiver_at_dot(analysis, document.source_id, &document.text, dot_offset)
             }) {
                 let mut inherent_items = Vec::new();
+                let lazy_completions = if current_analysis
+                    .is_none_or(|analysis| !analysis.has_member_completions_for(receiver_type))
+                {
+                    active_declarations.map(|decls| {
+                        rils_frontend::analysis::member_completions_for(decls, receiver_type)
+                    })
+                } else {
+                    None
+                };
                 if let Some(analysis) = current_analysis {
+                    let inherent_slice = lazy_completions.as_ref().map_or_else(
+                        || analysis.inherent_completions(receiver_type),
+                        |c| c.inherent.as_slice(),
+                    );
+                    let fields = lazy_completions.as_ref().map_or_else(
+                        || analysis.declared_fields(receiver_type),
+                        |c| c.fields.as_slice(),
+                    );
+                    let declared_traits = lazy_completions.as_ref().map_or_else(
+                        || analysis.declared_trait_members(receiver_type),
+                        |c| c.declared_traits.as_slice(),
+                    );
+                    let native_traits = lazy_completions.as_ref().map_or_else(
+                        || analysis.native_trait_members(receiver_type),
+                        |c| c.native_traits.as_slice(),
+                    );
                     inherent_items.extend(
-                        analysis
-                            .inherent_completions(receiver_type)
+                        inherent_slice
                             .iter()
                             .filter(|(name, _)| {
                                 name.starts_with(&member_prefix)
-                                    && declarations().is_none_or(|decls| {
+                                    && active_declarations.is_none_or(|decls| {
                                         decls
                                             .inherent_method_access(
                                                 receiver_type,
@@ -108,7 +138,6 @@ impl Server {
                                 json!({"label": detail, "filterText": name, "insertText": name, "kind": 2, "detail": detail})
                             }),
                     );
-                    let fields = analysis.declared_fields(receiver_type);
                     inherent_items.extend(
                         fields
                             .iter()
@@ -118,7 +147,7 @@ impl Server {
                                 let detail = if index.is_some() {
                                     rils_frontend::analysis::field_detail(name, ty)
                                 } else {
-                                    declarations()?.visible_field_detail(
+                                    active_declarations?.visible_field_detail(
                                         receiver_type,
                                         name,
                                         ty,
@@ -137,19 +166,17 @@ impl Server {
                     // The shared signature has already substituted Self and
                     // associated types; prefer it to generated source symbols.
                     inherent_items.retain(|item| {
-                        !analysis
-                            .declared_trait_members(receiver_type)
+                        !declared_traits
                             .iter()
                             .any(|(_, name, _)| item["filterText"].as_str() == Some(name.as_str()))
                     });
                     inherent_items.extend(
-                        analysis
-                            .declared_trait_members(receiver_type)
+                        declared_traits
                             .iter()
                             .chain(analysis.bound_trait_members_at(document.source_id, dot_offset))
                             .filter(|(_, name, _)| name.starts_with(&member_prefix))
                             .map(|(owner, name, signature)| {
-                                let label = declarations()
+                                let label = active_declarations
                                     .and_then(|decls| {
                                         decls.trait_completion_detail(owner, name, signature)
                                     })
@@ -158,20 +185,14 @@ impl Server {
                                 "kind": 2, "detail": format!("{owner}::{name}")})
                             }),
                     );
-                    inherent_items.extend(
-                        analysis
-                            .native_trait_members(receiver_type)
-                            .iter()
-                            .filter_map(|(owner, name)| {
-                                if !name.starts_with(&member_prefix) {
-                                    return None;
-                                }
-                                let owner =
-                                    rils_frontend::standard_library::builtin_trait_name(owner)?;
-                                let member = rils_builtins::builtin_member(owner, name)?;
-                                builtin_trait_member_completion(receiver_type, owner, member)
-                            }),
-                    );
+                    inherent_items.extend(native_traits.iter().filter_map(|(owner, name)| {
+                        if !name.starts_with(&member_prefix) {
+                            return None;
+                        }
+                        let owner = rils_frontend::standard_library::builtin_trait_name(owner)?;
+                        let member = rils_builtins::builtin_member(owner, name)?;
+                        builtin_trait_member_completion(receiver_type, owner, member)
+                    }));
                 }
                 let mut candidate_types = Vec::new();
                 let mut current = receiver_type.clone();
@@ -188,7 +209,7 @@ impl Server {
                         other => other,
                     };
                     if let Some(next) =
-                        declarations().and_then(|decls| decls.deref_target(unwrapped))
+                        active_declarations.and_then(|decls| decls.deref_target(unwrapped))
                     {
                         current = next;
                     } else if let Type::Named { name, arguments } = unwrapped
@@ -288,12 +309,22 @@ impl Server {
                                             member.name,
                                         )
                                         .is_some()
-                                        && current_analysis.is_none_or(|analysis| {
-                                            analysis.builtin_member_available(
-                                                peeled_candidate,
-                                                member.name,
-                                            )
-                                        })
+                                        && lazy_completions.as_ref().map_or_else(
+                                            || {
+                                                current_analysis.is_none_or(|analysis| {
+                                                    analysis.builtin_member_available(
+                                                        peeled_candidate,
+                                                        member.name,
+                                                    )
+                                                })
+                                            },
+                                            |completions| {
+                                                completions.builtin_member_available(
+                                                    peeled_candidate,
+                                                    member.name,
+                                                )
+                                            },
+                                        )
                                 })
                                 .filter_map(|member| builtin_member_completion(candidate, member)),
                         );
@@ -319,7 +350,11 @@ impl Server {
                 )
             });
             let items = unqualified_completions(
-                editor_analysis.or_else(|| recovered.as_ref().and_then(Option::as_ref)),
+                editor_analysis.or_else(|| {
+                    recovered
+                        .as_ref()
+                        .and_then(|opt| opt.as_ref().map(|(analysis, _)| analysis))
+                }),
                 document.source_id,
                 &document.text,
                 offset,
@@ -375,7 +410,7 @@ impl Server {
             None
         };
         let resolved = resolved.or_else(|| {
-            recovered.as_ref().and_then(|analysis| {
+            recovered.as_ref().and_then(|(analysis, _)| {
                 analysis.builtin_associated_owner_at(document.source_id, owner_end)
             })
         });
@@ -397,7 +432,11 @@ impl Server {
                     })
                     .filter_map(|member| builtin_member_completion(owner, member)),
             );
-            if let Some(decls) = declarations() {
+            if let Some(decls) = recovered
+                .as_ref()
+                .map(|(_, decls)| decls)
+                .or_else(declarations)
+            {
                 declared_items.extend(
                     decls
                         .builtin_inherent_path_completions(owner)
@@ -756,7 +795,7 @@ fn recover_member_completion_analysis(
     source: &str,
     dot_offset: usize,
     source_id: SourceId,
-) -> Option<DocumentAnalysis> {
+) -> Option<(DocumentAnalysis, DeclarationTypeResolver)> {
     source[..dot_offset]
         .match_indices(';')
         .map(|(index, _)| index + 1)

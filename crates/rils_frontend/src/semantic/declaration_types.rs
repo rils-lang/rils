@@ -12,6 +12,7 @@ mod associated_owner;
 mod bound_identity;
 mod bound_projections;
 mod builtin_impls;
+mod cache;
 mod completion;
 mod defaults;
 mod deref;
@@ -115,6 +116,7 @@ pub struct DeclarationTypeResolver {
     host_flags: HashSet<String>,
     symbols: HashMap<String, (crate::Span, crate::analysis::SymbolKind)>,
     external_symbols: HashMap<String, crate::analysis::SymbolKind>,
+    caches: cache::SharedCaches,
 }
 
 impl DeclarationTypeResolver {
@@ -135,27 +137,31 @@ impl DeclarationTypeResolver {
 
     /// Runtime host declarations carry the same identity-token Copy contract.
     pub fn extend_host_type(&mut self, name: &str, copy: bool) {
-        self.types.insert(name.to_owned());
+        let mut changed = self.types.insert(name.to_owned());
         if copy {
-            self.host_types.insert(name.to_owned());
+            changed |= self.host_types.insert(name.to_owned());
+        }
+        if changed {
+            self.invalidate_caches();
         }
     }
     /// Host nominal types use the same canonical identities as source types.
     pub fn extend_host_contract(&mut self, host: &rils_host::HostContract) {
-        self.host_types
-            .extend(host.types().map(|declaration| declaration.name.clone()));
-        self.host_flags.extend(
-            host.types()
-                .filter(|declaration| {
-                    declaration
-                        .enum_definition
-                        .as_ref()
-                        .is_some_and(|definition| definition.flags)
-                })
-                .map(|declaration| declaration.name.clone()),
-        );
-        self.types
-            .extend(host.types().map(|declaration| declaration.name.clone()));
+        let mut changed = false;
+        for declaration in host.types() {
+            changed |= self.host_types.insert(declaration.name.clone());
+            changed |= self.types.insert(declaration.name.clone());
+            if declaration
+                .enum_definition
+                .as_ref()
+                .is_some_and(|definition| definition.flags)
+            {
+                changed |= self.host_flags.insert(declaration.name.clone());
+            }
+        }
+        if changed {
+            self.invalidate_caches();
+        }
     }
 
     /// Whether a canonical path denotes a source type declaration.
@@ -191,18 +197,35 @@ impl DeclarationTypeResolver {
         let bindings = std::sync::Arc::make_mut(&mut self.exports);
         for (module, entries) in exports {
             let destination = bindings.entry(module.clone()).or_default();
+            if destination.is_empty() {
+                destination.extend(entries.iter().cloned());
+                continue;
+            }
+            let mut by_key =
+                HashMap::<(String, String), Vec<usize>>::with_capacity(destination.len());
+            for (index, existing) in destination.iter().enumerate() {
+                by_key
+                    .entry((existing.name.clone(), existing.canonical_path.clone()))
+                    .or_default()
+                    .push(index);
+            }
             for entry in entries {
-                if let Some(existing) = destination.iter_mut().find(|existing| {
-                    existing.name == entry.name
-                        && existing.canonical_path == entry.canonical_path
-                        && existing.visibility == entry.visibility
+                let key = (entry.name.clone(), entry.canonical_path.clone());
+                if let Some(slot) = by_key.get(&key).and_then(|indices| {
+                    indices
+                        .iter()
+                        .copied()
+                        .find(|&i| destination[i].visibility == entry.visibility)
                 }) {
-                    *existing = entry.clone();
+                    destination[slot] = entry.clone();
                 } else {
+                    let next = destination.len();
                     destination.push(entry.clone());
+                    by_key.entry(key).or_default().push(next);
                 }
             }
         }
+        let mut types_changed = false;
         for (module, declarations) in exports {
             for export in declarations {
                 if let Some(identity) = &export.external_function {
@@ -229,7 +252,7 @@ impl DeclarationTypeResolver {
                         || (crate::standard_library::builtin_type_name(&canonical).is_none()
                             && crate::standard_library::builtin_trait_name(&canonical).is_none())
                     {
-                        self.types.insert(canonical);
+                        types_changed |= self.types.insert(canonical);
                     }
                 }
             }
@@ -254,11 +277,17 @@ impl DeclarationTypeResolver {
             for (name, canonical) in exposed {
                 let path = crate::exports::join_path(module, name);
                 if let Some(canonical) = canonical {
-                    self.exposed_types.insert(path, canonical.into());
-                } else {
-                    self.exposed_types.remove(&path);
+                    if self.exposed_types.get(&path).map(String::as_str) != Some(canonical) {
+                        self.exposed_types.insert(path, canonical.into());
+                        types_changed = true;
+                    }
+                } else if self.exposed_types.remove(&path).is_some() {
+                    types_changed = true;
                 }
             }
+        }
+        if types_changed {
+            self.invalidate_caches();
         }
     }
 

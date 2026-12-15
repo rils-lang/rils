@@ -483,22 +483,27 @@ pub(super) fn diagnostics<T: std::borrow::Borrow<DocumentAnalysis>>(
     result: &Result<T, FrontendError>,
 ) -> Vec<Value> {
     match result {
-        Ok(analysis) => analysis
-            .borrow()
-            .diagnostics
-            .iter()
-            .map(|diagnostic| {
-                json!({
-                    "range": range(text, diagnostic.span),
-                    "severity": match diagnostic.severity {
-                        DiagnosticSeverity::Error => 1,
-                        DiagnosticSeverity::Warning => 2,
-                    },
-                    "source": "rils",
-                    "message": diagnostic.message
+        Ok(analysis) => {
+            let diagnostics = &analysis.borrow().diagnostics;
+            if diagnostics.is_empty() {
+                return Vec::new();
+            }
+            let lines = LineIndex::new(text);
+            diagnostics
+                .iter()
+                .map(|diagnostic| {
+                    json!({
+                        "range": lines.range(text, diagnostic.span),
+                        "severity": match diagnostic.severity {
+                            DiagnosticSeverity::Error => 1,
+                            DiagnosticSeverity::Warning => 2,
+                        },
+                        "source": "rils",
+                        "message": diagnostic.message
+                    })
                 })
-            })
-            .collect(),
+                .collect()
+        }
         Err(error) => vec![json!({
             "range": range(text, error.span()),
             "severity": 1,
@@ -538,15 +543,78 @@ pub(super) fn invalid_data(message: impl Into<String>) -> AnyError {
     Box::new(io::Error::new(io::ErrorKind::InvalidData, message.into()))
 }
 
+pub(super) struct LineIndex {
+    line_starts: Vec<usize>,
+}
+
+impl LineIndex {
+    pub(super) fn new(text: &str) -> Self {
+        let mut line_starts = vec![0];
+        for (index, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                line_starts.push(index + 1);
+            }
+        }
+        Self { line_starts }
+    }
+
+    pub(super) fn position(&self, text: &str, byte_offset: usize) -> [u32; 2] {
+        let safe_offset = floor_char_boundary(text, byte_offset.min(text.len()));
+        let line_index = self
+            .line_starts
+            .partition_point(|&start| start <= safe_offset)
+            .saturating_sub(1);
+        let line_start = self.line_starts[line_index];
+        let character = text[line_start..safe_offset].encode_utf16().count() as u32;
+        [line_index as u32, character]
+    }
+
+    pub(super) fn range(&self, text: &str, span: Span) -> Value {
+        let start = self.position(text, span.start);
+        let end = self.position(text, span.end);
+        json!({
+            "start": {
+                "line": start[0],
+                "character": start[1]
+            },
+            "end": {
+                "line": end[0],
+                "character": end[1]
+            }
+        })
+    }
+
+    pub(super) fn offset(&self, text: &str, target_line: u32, target_character: u32) -> usize {
+        let Some(&line_start) = self.line_starts.get(target_line as usize) else {
+            return text.len();
+        };
+        let line_end = self
+            .line_starts
+            .get(target_line as usize + 1)
+            .copied()
+            .unwrap_or(text.len());
+        let mut character = 0_u32;
+        for (relative, value) in text[line_start..line_end].char_indices() {
+            if character >= target_character || value == '\n' {
+                return line_start + relative;
+            }
+            character += value.len_utf16() as u32;
+        }
+        line_end
+    }
+}
+
 pub(super) fn range(text: &str, span: Span) -> Value {
+    let start = position(text, span.start);
+    let end = position(text, span.end);
     json!({
         "start": {
-            "line": position(text, span.start)[0],
-            "character": position(text, span.start)[1]
+            "line": start[0],
+            "character": start[1]
         },
         "end": {
-            "line": position(text, span.end)[0],
-            "character": position(text, span.end)[1]
+            "line": end[0],
+            "character": end[1]
         }
     })
 }

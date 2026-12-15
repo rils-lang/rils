@@ -4,12 +4,47 @@ use super::*;
 impl DeclarationTypeResolver {
     /// Instantiated source trait signatures for editor discovery.
     pub fn source_member_signatures(&self, receiver: &Type) -> Vec<(Type, String, Type)> {
-        let names = self
-            .implementations
-            .iter()
-            .filter(|declaration| declaration.builtin_id.is_none())
-            .flat_map(|declaration| declaration.methods.iter())
-            .collect::<HashSet<_>>();
+        let mut names = HashSet::new();
+        if let Some(index) = self.impl_index() {
+            let canonical_receiver = self.resolve_canonical(receiver);
+            let mut receiver_keys = HashSet::new();
+            let mut wildcard_receiver = false;
+            let mut current = &canonical_receiver;
+            loop {
+                if let Some(key) = self.target_head_key(current) {
+                    receiver_keys.insert(key);
+                } else {
+                    wildcard_receiver = true;
+                    break;
+                }
+                if let Type::Reference { inner, .. } = current {
+                    current = inner;
+                } else {
+                    break;
+                }
+            }
+            for &idx in &index.source_impls {
+                if !wildcard_receiver {
+                    let impl_key = self.target_head_key(&index.headers[idx].target);
+                    if let Some(ref key) = impl_key
+                        && !receiver_keys.contains(key)
+                    {
+                        continue;
+                    }
+                }
+                for name in &self.implementations[idx].methods {
+                    names.insert(name);
+                }
+            }
+        } else {
+            for declaration in &self.implementations {
+                if declaration.builtin_id.is_none() {
+                    for name in &declaration.methods {
+                        names.insert(name);
+                    }
+                }
+            }
+        }
         let mut members = Vec::new();
         for name in names {
             let target = self.member_target(receiver, name);
@@ -51,6 +86,7 @@ impl DeclarationTypeResolver {
     /// Try an explicitly implemented reference Self before automatic dereference.
     /// Impl matching remains exact; coercion belongs to the call's receiver.
     pub fn member_target<'a>(&self, mut target: &'a Type, member: &str) -> &'a Type {
+        let index = self.impl_index();
         while let Type::Reference { mutable, inner } = target {
             if !*mutable
                 && member == "clone"
@@ -58,12 +94,27 @@ impl DeclarationTypeResolver {
             {
                 break;
             }
-            if self.implementations.iter().any(|declaration| {
-                declaration.methods.iter().any(|name| name == member)
-                    && self
-                        .match_implementation(declaration, target, None)
+            let has_explicit_ref_impl = if let Some(index) = &index {
+                index.by_method.get(member).is_some_and(|indices| {
+                    indices.iter().any(|&idx| {
+                        self.match_implementation_with_header(
+                            &self.implementations[idx],
+                            &index.headers[idx],
+                            target,
+                            None,
+                        )
                         .is_some()
-            }) {
+                    })
+                })
+            } else {
+                self.implementations.iter().any(|declaration| {
+                    declaration.methods.iter().any(|name| name == member)
+                        && self
+                            .match_implementation(declaration, target, None)
+                            .is_some()
+                })
+            };
+            if has_explicit_ref_impl {
                 break;
             }
             target = inner;
@@ -94,126 +145,147 @@ impl DeclarationTypeResolver {
             return Vec::new();
         }
         let mut candidates = Vec::new();
-        for declaration in &self.implementations {
-            if !declaration.methods.iter().any(|name| name == member) {
-                continue;
-            }
-            let Some(mut bindings) = self.match_implementation(declaration, target, None) else {
-                continue;
-            };
-            // Give unbound impl parameters a separate namespace before inserting
-            // caller types; a caller's T must never become an inference variable.
-            let mut pending = Vec::new();
-            let mut matcher_params = Vec::new();
-            for parameter in &declaration.parameters {
-                if !bindings.contains_key(&parameter.name) {
-                    let fresh = format!("#member-impl:{}", parameter.name);
-                    bindings.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
-                    pending.push(fresh.clone());
+        let index = self.impl_index();
+        let mut visit_impl =
+            |declaration: &obligations::ImplementationDeclaration,
+             header: Option<&cache::ResolvedImplHeader>| {
+                let Some(mut bindings) = (match header {
+                    Some(header) => {
+                        self.match_implementation_with_header(declaration, header, target, None)
+                    }
+                    None => self.match_implementation(declaration, target, None),
+                }) else {
+                    return;
+                };
+                // Give unbound impl parameters a separate namespace before inserting
+                // caller types; a caller's T must never become an inference variable.
+                let mut pending = Vec::new();
+                let mut matcher_params = Vec::new();
+                for parameter in &declaration.parameters {
+                    if !bindings.contains_key(&parameter.name) {
+                        let fresh = format!("#member-impl:{}", parameter.name);
+                        bindings.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
+                        pending.push(fresh.clone());
+                        let mut renamed = parameter.clone();
+                        renamed.name = fresh;
+                        matcher_params.push(renamed);
+                    }
+                }
+                let required = match header {
+                    Some(header) => header.trait_type.substitute(&bindings),
+                    None => self
+                        .resolve(&declaration.trait_type, &declaration.module)
+                        .substitute(&bindings),
+                };
+                let required = self.trait_instance(target, &required).unwrap_or(required);
+                let method_params = declaration
+                    .method_parameters
+                    .get(member)
+                    .cloned()
+                    .or_else(|| self.trait_method_parameters(&required, member))
+                    .unwrap_or_default();
+                let mut method_renames = HashMap::new();
+                for parameter in &method_params {
+                    let fresh = format!("#member-method:{}", parameter.name);
+                    method_renames.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
                     let mut renamed = parameter.clone();
                     renamed.name = fresh;
                     matcher_params.push(renamed);
                 }
-            }
-            let required = self
-                .resolve(&declaration.trait_type, &declaration.module)
-                .substitute(&bindings);
-            let required = self.trait_instance(target, &required).unwrap_or(required);
-            let method_params = declaration
-                .method_parameters
-                .get(member)
-                .cloned()
-                .or_else(|| self.trait_method_parameters(&required, member))
-                .unwrap_or_default();
-            let mut method_renames = HashMap::new();
-            for parameter in &method_params {
-                let fresh = format!("#member-method:{}", parameter.name);
-                method_renames.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
-                let mut renamed = parameter.clone();
-                renamed.name = fresh;
-                matcher_params.push(renamed);
-            }
-            let Some(Type::Function {
-                mut parameters,
-                return_type,
-            }) = self.instantiated_trait_member(&required, target, member, &method_renames)
-            else {
-                continue;
-            };
-            let Some(parameters) = parameters.as_mut() else {
-                continue;
-            };
-            let Type::Named { name, .. } = &required else {
-                continue;
-            };
-            if !self.is_declared_type(name) {
-                let Some(mode) = crate::standard_library::builtin_trait_name(name)
-                    .and_then(|owner| rils_builtins::builtin_member(owner, member))
-                    .and_then(|method| method.receiver)
+                let Some(Type::Function {
+                    mut parameters,
+                    return_type,
+                }) = self.instantiated_trait_member(&required, target, member, &method_renames)
                 else {
-                    continue;
+                    return;
                 };
-                parameters.insert(
-                    0,
-                    match mode {
-                        rils_builtins::ReceiverMode::Owned => target.clone(),
-                        rils_builtins::ReceiverMode::Shared
-                        | rils_builtins::ReceiverMode::Mutable => Type::Reference {
-                            mutable: mode == rils_builtins::ReceiverMode::Mutable,
-                            inner: Box::new(target.clone()),
+                let Some(parameters) = parameters.as_mut() else {
+                    return;
+                };
+                let Type::Named { name, .. } = &required else {
+                    return;
+                };
+                if !self.is_declared_type(name) {
+                    let Some(mode) = crate::standard_library::builtin_trait_name(name)
+                        .and_then(|owner| rils_builtins::builtin_member(owner, member))
+                        .and_then(|method| method.receiver)
+                    else {
+                        return;
+                    };
+                    parameters.insert(
+                        0,
+                        match mode {
+                            rils_builtins::ReceiverMode::Owned => target.clone(),
+                            rils_builtins::ReceiverMode::Shared
+                            | rils_builtins::ReceiverMode::Mutable => Type::Reference {
+                                mutable: mode == rils_builtins::ReceiverMode::Mutable,
+                                inner: Box::new(target.clone()),
+                            },
                         },
-                    },
+                    );
+                }
+                if parameters.len() != arguments.len() + 1 {
+                    return;
+                }
+                let mut matcher = super::impl_matching::ImplMatcher::new(&matcher_params);
+                if !parameters
+                    .iter()
+                    .skip(1)
+                    .zip(arguments)
+                    .all(|(expected, actual)| matcher.argument_matches(expected, actual))
+                {
+                    return;
+                }
+                if let Some(expected_result) = result
+                    && !match_return_type(&mut matcher, &return_type, expected_result)
+                {
+                    return;
+                }
+                if !self.constrain_method_bounds(
+                    &method_params,
+                    &declaration.module,
+                    &bindings,
+                    &method_renames,
+                    &mut matcher,
+                ) {
+                    return;
+                }
+                if pending
+                    .iter()
+                    .any(|name| !matcher.bindings.contains_key(name))
+                {
+                    return;
+                }
+                let required = self.resolve_canonical(&required.substitute(&matcher.bindings));
+                if self.trait_obligation(target, &required) != TraitObligation::Satisfied {
+                    return;
+                }
+                if !self.check_method_bounds(
+                    &method_params,
+                    &declaration.module,
+                    &bindings,
+                    &method_renames,
+                    &matcher.bindings,
+                ) {
+                    return;
+                }
+                let signature = self.resolve_canonical(
+                    &Type::function(parameters.clone(), *return_type).substitute(&matcher.bindings),
                 );
+                candidates.push((required, signature));
+            };
+        if let Some(index) = &index {
+            if let Some(indices) = index.by_method.get(member) {
+                for &idx in indices {
+                    visit_impl(&self.implementations[idx], Some(&index.headers[idx]));
+                }
             }
-            if parameters.len() != arguments.len() + 1 {
-                continue;
+        } else {
+            for declaration in &self.implementations {
+                if declaration.methods.iter().any(|name| name == member) {
+                    visit_impl(declaration, None);
+                }
             }
-            let mut matcher = super::impl_matching::ImplMatcher::new(&matcher_params);
-            if !parameters
-                .iter()
-                .skip(1)
-                .zip(arguments)
-                .all(|(expected, actual)| matcher.argument_matches(expected, actual))
-            {
-                continue;
-            }
-            if let Some(expected_result) = result
-                && !match_return_type(&mut matcher, &return_type, expected_result)
-            {
-                continue;
-            }
-            if !self.constrain_method_bounds(
-                &method_params,
-                &declaration.module,
-                &bindings,
-                &method_renames,
-                &mut matcher,
-            ) {
-                continue;
-            }
-            if pending
-                .iter()
-                .any(|name| !matcher.bindings.contains_key(name))
-            {
-                continue;
-            }
-            let required = self.resolve_canonical(&required.substitute(&matcher.bindings));
-            if self.trait_obligation(target, &required) != TraitObligation::Satisfied {
-                continue;
-            }
-            if !self.check_method_bounds(
-                &method_params,
-                &declaration.module,
-                &bindings,
-                &method_renames,
-                &matcher.bindings,
-            ) {
-                continue;
-            }
-            let signature = self.resolve_canonical(
-                &Type::function(parameters.clone(), *return_type).substitute(&matcher.bindings),
-            );
-            candidates.push((required, signature));
         }
         for (required, result_status) in self.member_candidates(target, member).unwrap_or_default()
         {
@@ -374,157 +446,184 @@ impl DeclarationTypeResolver {
                 }
             }
         }
-        for declaration in &self.implementations {
-            if !declaration.methods.iter().any(|name| name == member) {
-                continue;
-            }
-            let declared_trait_raw = self.resolve(&declaration.trait_type, &declaration.module);
-            if self
-                .trait_receiver_mode(&declared_trait_raw, member)
-                .is_some()
-            {
-                continue;
-            }
-            let mut impl_renames = HashMap::new();
-            let mut impl_param_names = Vec::new();
-            let mut matcher_params = Vec::new();
-            for parameter in &declaration.parameters {
-                let fresh = format!("#assoc-impl:{}", parameter.name);
-                impl_renames.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
-                impl_param_names.push(fresh.clone());
-                let mut renamed = parameter.clone();
-                renamed.name = fresh;
-                matcher_params.push(renamed);
-            }
-            for placeholder in &owner_placeholders {
-                matcher_params.push(crate::ast::GenericParameter {
-                    is_const: false,
-                    name: placeholder.clone(),
-                    bounds: Vec::new(),
-                    default: None,
-                    span: crate::Span::default(),
-                });
-            }
-            let pattern_target = self
-                .resolve(&declaration.target, &declaration.module)
-                .substitute(&impl_renames);
-            let mut target_bindings = HashMap::new();
-            if !unify_owner_and_pattern(
-                &pattern_target,
-                target,
-                &impl_param_names,
-                &owner_placeholders,
-                &mut target_bindings,
-            ) {
-                continue;
-            }
-            let matched_target = target.substitute(&target_bindings);
-            let substituted_impl_renames: HashMap<String, Type> = impl_renames
-                .iter()
-                .map(|(k, v)| (k.clone(), v.substitute(&target_bindings)))
-                .collect();
-            let required = self
-                .resolve(&declaration.trait_type, &declaration.module)
-                .substitute(&substituted_impl_renames);
-            let required = self
-                .trait_instance(&matched_target, &required)
-                .unwrap_or(required);
-            let method_params = declaration
-                .method_parameters
-                .get(member)
-                .cloned()
-                .or_else(|| self.trait_method_parameters(&required, member))
-                .unwrap_or_default();
-            let mut method_renames = HashMap::new();
-            for parameter in &method_params {
-                let fresh = format!("#assoc-method:{}", parameter.name);
-                method_renames.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
-                let mut renamed = parameter.clone();
-                renamed.name = fresh;
-                matcher_params.push(renamed);
-            }
-            let Some(Type::Function {
-                parameters: Some(parameters),
-                return_type,
-            }) =
-                self.instantiated_trait_member(&required, &matched_target, member, &method_renames)
-            else {
-                continue;
-            };
-            if parameters.len() != arguments.len() {
-                continue;
-            }
-            let mut matcher = super::impl_matching::ImplMatcher::new(&matcher_params);
-            if let Some(expected_result) = result
-                && !match_return_type(&mut matcher, &return_type, expected_result)
-            {
-                continue;
-            }
-            if !parameters.iter().zip(arguments).all(|(expected, actual)| {
-                let expected = expected.substitute(&matcher.bindings);
-                if let (
-                    Type::ArrayParameter { element, length },
-                    Type::Array {
-                        element: actual_elem,
-                        length: 0,
-                    },
-                ) = (&expected, actual)
-                    && matches!(actual_elem.as_ref(), Type::Unknown)
-                    && element.is_concrete_type()
+        let index = self.impl_index();
+        let mut visit_assoc =
+            |declaration: &obligations::ImplementationDeclaration,
+             header: Option<&cache::ResolvedImplHeader>| {
+                let declared_trait_buf;
+                let declared_trait_raw = match header {
+                    Some(header) => &header.trait_type,
+                    None => {
+                        declared_trait_buf =
+                            self.resolve(&declaration.trait_type, &declaration.module);
+                        &declared_trait_buf
+                    }
+                };
+                if self
+                    .trait_receiver_mode(declared_trait_raw, member)
+                    .is_some()
                 {
-                    return matcher.matches(
-                        &Type::ArrayParameter {
-                            element: element.clone(),
-                            length: length.clone(),
-                        },
-                        &Type::Array {
-                            element: element.clone(),
+                    return;
+                }
+                let mut impl_renames = HashMap::new();
+                let mut impl_param_names = Vec::new();
+                let mut matcher_params = Vec::new();
+                for parameter in &declaration.parameters {
+                    let fresh = format!("#assoc-impl:{}", parameter.name);
+                    impl_renames.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
+                    impl_param_names.push(fresh.clone());
+                    let mut renamed = parameter.clone();
+                    renamed.name = fresh;
+                    matcher_params.push(renamed);
+                }
+                for placeholder in &owner_placeholders {
+                    matcher_params.push(crate::ast::GenericParameter {
+                        is_const: false,
+                        name: placeholder.clone(),
+                        bounds: Vec::new(),
+                        default: None,
+                        span: crate::Span::default(),
+                    });
+                }
+                let pattern_target = match header {
+                    Some(header) => header.target.substitute(&impl_renames),
+                    None => self
+                        .resolve(&declaration.target, &declaration.module)
+                        .substitute(&impl_renames),
+                };
+                let mut target_bindings = HashMap::new();
+                if !unify_owner_and_pattern(
+                    &pattern_target,
+                    target,
+                    &impl_param_names,
+                    &owner_placeholders,
+                    &mut target_bindings,
+                ) {
+                    return;
+                }
+                let matched_target = target.substitute(&target_bindings);
+                let substituted_impl_renames: HashMap<String, Type> = impl_renames
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.substitute(&target_bindings)))
+                    .collect();
+                let required = declared_trait_raw.substitute(&substituted_impl_renames);
+                let required = self
+                    .trait_instance(&matched_target, &required)
+                    .unwrap_or(required);
+                let method_params = declaration
+                    .method_parameters
+                    .get(member)
+                    .cloned()
+                    .or_else(|| self.trait_method_parameters(&required, member))
+                    .unwrap_or_default();
+                let mut method_renames = HashMap::new();
+                for parameter in &method_params {
+                    let fresh = format!("#assoc-method:{}", parameter.name);
+                    method_renames.insert(parameter.name.clone(), Type::Variable(fresh.clone()));
+                    let mut renamed = parameter.clone();
+                    renamed.name = fresh;
+                    matcher_params.push(renamed);
+                }
+                let Some(Type::Function {
+                    parameters: Some(parameters),
+                    return_type,
+                }) = self.instantiated_trait_member(
+                    &required,
+                    &matched_target,
+                    member,
+                    &method_renames,
+                )
+                else {
+                    return;
+                };
+                if parameters.len() != arguments.len() {
+                    return;
+                }
+                let mut matcher = super::impl_matching::ImplMatcher::new(&matcher_params);
+                if let Some(expected_result) = result
+                    && !match_return_type(&mut matcher, &return_type, expected_result)
+                {
+                    return;
+                }
+                if !parameters.iter().zip(arguments).all(|(expected, actual)| {
+                    let expected = expected.substitute(&matcher.bindings);
+                    if let (
+                        Type::ArrayParameter { element, length },
+                        Type::Array {
+                            element: actual_elem,
                             length: 0,
                         },
-                    );
+                    ) = (&expected, actual)
+                        && matches!(actual_elem.as_ref(), Type::Unknown)
+                        && element.is_concrete_type()
+                    {
+                        return matcher.matches(
+                            &Type::ArrayParameter {
+                                element: element.clone(),
+                                length: length.clone(),
+                            },
+                            &Type::Array {
+                                element: element.clone(),
+                                length: 0,
+                            },
+                        );
+                    }
+                    matcher.argument_matches(&expected, actual)
+                }) {
+                    return;
                 }
-                matcher.argument_matches(&expected, actual)
-            }) {
-                continue;
+                if !self.constrain_method_bounds(
+                    &method_params,
+                    &declaration.module,
+                    &substituted_impl_renames,
+                    &method_renames,
+                    &mut matcher,
+                ) {
+                    return;
+                }
+                let resolved_target =
+                    self.resolve_canonical(&matched_target.substitute(&matcher.bindings));
+                let resolved_trait =
+                    self.resolve_canonical(&required.substitute(&matcher.bindings));
+                if has_internal_placeholder(&resolved_target)
+                    || has_internal_placeholder(&resolved_trait)
+                {
+                    return;
+                }
+                if self.trait_obligation(&resolved_target, &resolved_trait)
+                    != TraitObligation::Satisfied
+                {
+                    return;
+                }
+                if !self.check_method_bounds(
+                    &method_params,
+                    &declaration.module,
+                    &substituted_impl_renames,
+                    &method_renames,
+                    &matcher.bindings,
+                ) {
+                    return;
+                }
+                let signature = self.resolve_canonical(
+                    &Type::function(parameters, *return_type).substitute(&matcher.bindings),
+                );
+                if has_internal_placeholder(&signature) {
+                    return;
+                }
+                candidates.push((resolved_target, resolved_trait, signature));
+            };
+        if let Some(index) = &index {
+            if let Some(indices) = index.by_method.get(member) {
+                for &idx in indices {
+                    visit_assoc(&self.implementations[idx], Some(&index.headers[idx]));
+                }
             }
-            if !self.constrain_method_bounds(
-                &method_params,
-                &declaration.module,
-                &substituted_impl_renames,
-                &method_renames,
-                &mut matcher,
-            ) {
-                continue;
+        } else {
+            for declaration in &self.implementations {
+                if declaration.methods.iter().any(|name| name == member) {
+                    visit_assoc(declaration, None);
+                }
             }
-            let resolved_target =
-                self.resolve_canonical(&matched_target.substitute(&matcher.bindings));
-            let resolved_trait = self.resolve_canonical(&required.substitute(&matcher.bindings));
-            if has_internal_placeholder(&resolved_target)
-                || has_internal_placeholder(&resolved_trait)
-            {
-                continue;
-            }
-            if self.trait_obligation(&resolved_target, &resolved_trait)
-                != TraitObligation::Satisfied
-            {
-                continue;
-            }
-            if !self.check_method_bounds(
-                &method_params,
-                &declaration.module,
-                &substituted_impl_renames,
-                &method_renames,
-                &matcher.bindings,
-            ) {
-                continue;
-            }
-            let signature = self.resolve_canonical(
-                &Type::function(parameters, *return_type).substitute(&matcher.bindings),
-            );
-            if has_internal_placeholder(&signature) {
-                continue;
-            }
-            candidates.push((resolved_target, resolved_trait, signature));
         }
         candidates.sort_by_key(|(target, required, _)| format!("{target}:{required}"));
         candidates.dedup();
@@ -687,6 +786,20 @@ impl DeclarationTypeResolver {
 
     /// Inherent methods take precedence over trait methods with the same name.
     pub fn has_inherent_method(&self, target: &Type, member: &str) -> bool {
+        if let Some(index) = self.impl_index() {
+            return index.inherent_by_method.get(member).is_some_and(|indices| {
+                indices.iter().any(|&idx| {
+                    self.inherent_methods[idx]
+                        .matching_method_with_resolved(
+                            self,
+                            &index.inherent_targets[idx],
+                            target,
+                            member,
+                        )
+                        .is_some()
+                })
+            });
+        }
         self.inherent_methods.iter().any(|implementation| {
             implementation
                 .matching_method(self, target, member)
@@ -715,22 +828,37 @@ impl DeclarationTypeResolver {
         {
             return None;
         }
-        let candidates = self.implementations.iter().filter_map(|declaration| {
-            if !declaration.methods.iter().any(|name| name == member) {
-                return None;
+        let mut candidates = Vec::new();
+        if let Some(index) = self.impl_index() {
+            if let Some(indices) = index.by_method.get(member) {
+                for &idx in indices {
+                    let declaration = &self.implementations[idx];
+                    let header = &index.headers[idx];
+                    let Some(bindings) =
+                        self.match_implementation_with_header(declaration, header, target, None)
+                    else {
+                        continue;
+                    };
+                    let required = header.trait_type.substitute(&bindings);
+                    let result = self.trait_obligation(target, &required);
+                    candidates.push((required, result));
+                }
             }
-            let bindings = self.match_implementation(declaration, target, None)?;
-            Some(
-                self.resolve(&declaration.trait_type, &declaration.module)
-                    .substitute(&bindings),
-            )
-        });
-        let mut candidates = candidates
-            .map(|required| {
+        } else {
+            for declaration in &self.implementations {
+                if !declaration.methods.iter().any(|name| name == member) {
+                    continue;
+                }
+                let Some(bindings) = self.match_implementation(declaration, target, None) else {
+                    continue;
+                };
+                let required = self
+                    .resolve(&declaration.trait_type, &declaration.module)
+                    .substitute(&bindings);
                 let result = self.trait_obligation(target, &required);
-                (required, result)
-            })
-            .collect::<Vec<_>>();
+                candidates.push((required, result));
+            }
+        }
         // A source impl with a different trait argument can coexist with the
         // native implementation (for example i32: Add<Local> and Add<i32>).
         if !matches!(target, Type::Named { name, .. } if self.is_declared_type(name))

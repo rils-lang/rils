@@ -16,26 +16,45 @@ impl DeclarationTypeResolver {
         }
         if matches!(
             ty,
-            Type::Reference { .. } | Type::Unknown | Type::Variable(_)
+            Type::Reference { .. }
+                | Type::Unknown
+                | Type::Variable(_)
+                | Type::Unit
+                | Type::Bool
+                | Type::Char
+                | Type::Str
+                | Type::Integer(_)
+                | Type::Float(_)
+                | Type::IntegerVariable(_)
+                | Type::FloatVariable(_)
         ) {
             return None;
         }
-        self.projection(
-            ty,
-            Some(&Type::named("Deref")),
-            "Target",
-            &[],
-            &mut HashSet::new(),
-        )
-        .or_else(|| {
-            self.projection(
+        if let Some(cached) = self.cached_deref_target(ty) {
+            return cached;
+        }
+        let result = self
+            .projection(
                 ty,
-                Some(&Type::named("core::ops::Deref")),
+                Some(&Type::named("Deref")),
                 "Target",
                 &[],
                 &mut HashSet::new(),
             )
-        })
+            .or_else(|| {
+                if !self.is_declared_type("Deref") {
+                    return None;
+                }
+                self.projection(
+                    ty,
+                    Some(&Type::named("core::ops::Deref")),
+                    "Target",
+                    &[],
+                    &mut HashSet::new(),
+                )
+            });
+        self.store_deref_target(ty.clone(), result.clone());
+        result
     }
 
     /// Returns `true` when non-reference type `ty` implements `core::ops::DerefMut`.
@@ -152,7 +171,21 @@ impl DeclarationTypeResolver {
         if self.builtin_impl_method(ty, None, member).is_some() {
             return true;
         }
-        if self.implementations.iter().any(|declaration| {
+        if let Some(index) = self.impl_index() {
+            if let Some(indices) = index.by_method.get(member)
+                && indices.iter().any(|&idx| {
+                    self.match_implementation_with_header(
+                        &self.implementations[idx],
+                        &index.headers[idx],
+                        ty,
+                        None,
+                    )
+                    .is_some()
+                })
+            {
+                return true;
+            }
+        } else if self.implementations.iter().any(|declaration| {
             declaration.methods.iter().any(|name| name == member)
                 && self.match_implementation(declaration, ty, None).is_some()
         }) {
@@ -209,12 +242,27 @@ impl DeclarationTypeResolver {
                 {
                     break;
                 }
-                if self.implementations.iter().any(|declaration| {
-                    declaration.methods.iter().any(|name| name == member)
-                        && self
-                            .match_implementation(declaration, &current, None)
+                let has_ref_impl = if let Some(index) = self.impl_index() {
+                    index.by_method.get(member).is_some_and(|indices| {
+                        indices.iter().any(|&idx| {
+                            self.match_implementation_with_header(
+                                &self.implementations[idx],
+                                &index.headers[idx],
+                                &current,
+                                None,
+                            )
                             .is_some()
-                }) {
+                        })
+                    })
+                } else {
+                    self.implementations.iter().any(|declaration| {
+                        declaration.methods.iter().any(|name| name == member)
+                            && self
+                                .match_implementation(declaration, &current, None)
+                                .is_some()
+                    })
+                };
+                if has_ref_impl {
                     break;
                 }
                 current = (**inner).clone();

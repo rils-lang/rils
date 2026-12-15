@@ -227,6 +227,119 @@ pub(crate) fn receiver_mode(method: &ImplMethod) -> Option<rils_builtins::Receiv
     })
 }
 
+pub(crate) fn builtin_impl_by_id(id: &str) -> Option<&'static BuiltinImpl> {
+    static BY_ID: OnceLock<HashMap<&'static str, &'static BuiltinImpl>> = OnceLock::new();
+    let map = BY_ID.get_or_init(|| {
+        builtin_impls()
+            .iter()
+            .map(|implementation| (implementation.id, implementation))
+            .collect()
+    });
+    map.get(id).copied()
+}
+
+pub(crate) struct SpecializedMethodSignature {
+    pub name: String,
+    pub visibility: crate::ast::Visibility,
+    pub generic_parameters: Vec<crate::ast::GenericParameter>,
+    pub parameters: Vec<crate::ast::Parameter>,
+    pub return_type: Option<Type>,
+}
+
+impl SpecializedMethodSignature {
+    pub(crate) fn detail(&self) -> String {
+        let signature = crate::analysis::function_detail(
+            &self.name,
+            &self.generic_parameters,
+            &self.parameters,
+            self.return_type.as_ref(),
+        );
+        if self.visibility == crate::ast::Visibility::Private {
+            signature
+        } else {
+            format!("{} {signature}", self.visibility)
+        }
+    }
+
+    pub(crate) fn receiver_mode(&self) -> Option<rils_builtins::ReceiverMode> {
+        let receiver = self
+            .parameters
+            .first()
+            .filter(|parameter| parameter.name == "self")?;
+        Some(match receiver.type_annotation.as_ref() {
+            Some(Type::Reference { mutable: true, .. }) => rils_builtins::ReceiverMode::Mutable,
+            Some(Type::Reference { mutable: false, .. }) => rils_builtins::ReceiverMode::Shared,
+            _ => rils_builtins::ReceiverMode::Owned,
+        })
+    }
+}
+
+/// Substitute declaration parameters onto a builtin impl method's signature only,
+/// skipping AST method body cloning and substitution for type/completion queries.
+pub(crate) fn specialize_builtin_impl_signature(
+    id: &str,
+    target: &Type,
+    required: Option<&Type>,
+    name: &str,
+) -> Option<SpecializedMethodSignature> {
+    let implementation = builtin_impl_by_id(id)?;
+    let bindings = bindings(implementation, target, required)?;
+    specialize_method_signature(implementation, target, name, &bindings)
+}
+
+fn specialize_method_signature(
+    implementation: &BuiltinImpl,
+    target: &Type,
+    name: &str,
+    bindings: &HashMap<String, Type>,
+) -> Option<SpecializedMethodSignature> {
+    let method = implementation
+        .methods
+        .iter()
+        .find(|method| method.name == name)?;
+    let trait_name = match &implementation.trait_type {
+        Some(Type::Named { name, .. }) => name.as_str(),
+        Some(_) => return None,
+        None => "",
+    };
+    let resolve = |ty: Type| {
+        if trait_name.is_empty() {
+            crate::semantic::resolve_impl_self(&ty, target).substitute(bindings)
+        } else {
+            crate::trait_defaults::resolve_associated_type(
+                ty,
+                target,
+                trait_name,
+                &implementation.associated_types,
+            )
+            .substitute(bindings)
+        }
+    };
+    let mut parameters = method.parameters.clone();
+    for parameter in &mut parameters {
+        parameter.type_annotation = parameter.type_annotation.take().map(&resolve);
+        if parameter.name == "self" && parameter.type_annotation.is_none() {
+            parameter.type_annotation = Some(target.clone());
+        }
+    }
+    let return_type = method.return_type.clone().map(&resolve);
+    let mut generic_parameters = method.generic_parameters.clone();
+    for parameter in &mut generic_parameters {
+        parameter.bounds = std::mem::take(&mut parameter.bounds)
+            .into_iter()
+            .map(&resolve)
+            .collect();
+        parameter.default = parameter.default.take().map(&resolve);
+    }
+    Some(SpecializedMethodSignature {
+        name: method.name.clone(),
+        visibility: method.visibility.clone(),
+        generic_parameters,
+        parameters,
+        return_type,
+    })
+}
+
 /// Substitute only declaration parameters; applicability is checked by the caller.
 pub fn specialize_builtin_impl(
     id: &str,
@@ -234,9 +347,7 @@ pub fn specialize_builtin_impl(
     required: Option<&Type>,
     name: &str,
 ) -> Option<ImplMethod> {
-    let implementation = builtin_impls()
-        .iter()
-        .find(|implementation| implementation.id == id)?;
+    let implementation = builtin_impl_by_id(id)?;
     let bindings = bindings(implementation, target, required)?;
     specialize_method(implementation, target, name, &bindings)
 }

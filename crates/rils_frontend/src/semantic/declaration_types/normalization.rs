@@ -37,6 +37,19 @@ impl DeclarationTypeResolver {
         module: Option<&[String]>,
         visiting: &mut HashSet<String>,
     ) -> Type {
+        if matches!(
+            ty,
+            Type::Unit
+                | Type::Bool
+                | Type::Char
+                | Type::String
+                | Type::Str
+                | Type::Integer(_)
+                | Type::Float(_)
+                | Type::Unknown
+        ) {
+            return ty.clone();
+        }
         let child = |ty: &Type, visiting: &mut HashSet<String>| {
             Box::new(self.expand_type(ty, module, visiting))
         };

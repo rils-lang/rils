@@ -87,10 +87,22 @@ pub(crate) fn analyze_with_declarations(
     result
 }
 
+#[cfg(test)]
 pub(crate) fn analyze_project(
     programs: &[(&[String], &Program)],
     definitions: &crate::semantic::DefMap,
     host_types: &HashSet<String>,
+) -> TraitCheckResult {
+    let resolver =
+        crate::semantic::DeclarationTypeResolver::from_programs(programs.iter().copied());
+    analyze_project_with_resolver(programs, definitions, host_types, &resolver)
+}
+
+pub(crate) fn analyze_project_with_resolver(
+    programs: &[(&[String], &Program)],
+    definitions: &crate::semantic::DefMap,
+    host_types: &HashSet<String>,
+    resolver: &crate::semantic::DeclarationTypeResolver,
 ) -> TraitCheckResult {
     let mut traits = HashMap::new();
     let mut trait_ids = HashMap::new();
@@ -112,9 +124,7 @@ pub(crate) fn analyze_project(
         verified_impls: Vec::new(),
     };
     let declarations = ProjectDeclarations {
-        resolver: &crate::semantic::DeclarationTypeResolver::from_programs(
-            programs.iter().copied(),
-        ),
+        resolver,
         traits: &traits,
         trait_ids: &trait_ids,
         types: &types,
@@ -235,12 +245,21 @@ fn check_project_impls(
                 span,
                 ..
             } => {
-                let supported =
-                    check_impl_generic_bounds(generic_parameters, &mut result.diagnostics);
                 let trait_name = declarations
                     .resolver
                     .resolve(&Type::named(trait_name), module_path)
                     .to_string();
+                if !declarations.resolver.is_declared_type(&trait_name)
+                    && crate::standard_library::builtin_trait_name(&trait_name) == Some("BitFlags")
+                {
+                    result.diagnostics.push(AnalysisDiagnostic::error(
+                        "BitFlags is reserved for host enums marked as flags",
+                        *span,
+                    ));
+                    continue;
+                }
+                let supported =
+                    check_impl_generic_bounds(generic_parameters, &mut result.diagnostics);
                 let target = declarations.resolver.resolve(target, module_path);
                 let required = Type::Named {
                     name: trait_name.clone(),

@@ -101,7 +101,7 @@ impl PendingEdits {
         }
         for uri in self.loose.drain() {
             let source = server.documents[&uri].source_id;
-            let analysis = server.analyze_source(source, &HashMap::new());
+            let analysis = server.analyze_source(source, Some(&HashMap::new()));
             server.documents.get_mut(&uri).unwrap().analysis = analysis;
         }
         for uri in self.publish.drain() {

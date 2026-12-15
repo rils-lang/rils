@@ -2,13 +2,54 @@ use super::*;
 
 impl Analyzer {
     pub(super) fn type_references(&mut self, program: &Program) {
+        if program.type_references.is_empty() {
+            return;
+        }
+        let has_inline_modules = program.statements.iter().any(|statement| {
+            matches!(
+                statement,
+                Stmt::Module {
+                    statements: Some(_),
+                    ..
+                }
+            )
+        });
+        let mut defs_by_id = HashMap::new();
+        let mut defs_by_span = HashMap::new();
+        let mut type_def_ids = HashMap::new();
+        let mut any_def_ids = HashMap::new();
+        let mut def_containers = HashMap::new();
+        for (idx, symbol) in self.result.symbols.iter().enumerate() {
+            if !symbol.is_definition {
+                continue;
+            }
+            if let Some(id) = symbol.symbol_id {
+                defs_by_id.entry(id).or_insert(idx);
+                any_def_ids.entry(symbol.span).or_insert(id);
+                if matches!(symbol.kind, SymbolKind::Type | SymbolKind::Trait) {
+                    type_def_ids.entry(symbol.span).or_insert(id);
+                }
+            }
+            defs_by_span.entry(symbol.span).or_insert(idx);
+            if let Some(container) = &symbol.container {
+                def_containers
+                    .entry(symbol.span)
+                    .or_insert_with(|| container.clone());
+            }
+        }
+        let base_module = self.module_path.clone();
         for reference in &program.type_references {
-            let module = module_at(&program.statements, &self.module_path, reference.span)
-                .unwrap_or_else(|| self.module_path.clone());
+            let module_buf;
+            let module: &[String] = if has_inline_modules {
+                module_buf = module_at(&program.statements, &base_module, reference.span);
+                module_buf.as_deref().unwrap_or(&base_module)
+            } else {
+                &base_module
+            };
             if !reference.is_qualifier
                 && let Some(error) =
                     self.declaration_types
-                        .script_access(&module, &reference.path, reference.span)
+                        .script_access(module, &reference.path, reference.span)
             {
                 self.result.diagnostics.push(error);
             }
@@ -16,7 +57,7 @@ impl Analyzer {
                 && reference.definition_span.is_none()
                 && let Some((minimum, expected)) = self
                     .declaration_types
-                    .type_parameter_range(&reference.path.join("::"), &module)
+                    .type_parameter_range(&reference.path.join("::"), module)
                 && !(minimum..=expected).contains(&reference.arguments.len())
             {
                 let diagnostic = AnalysisDiagnostic::error(
@@ -38,7 +79,13 @@ impl Analyzer {
                 self.result.diagnostics.push(diagnostic);
             }
             if reference.is_qualifier || reference.path.len() > 1 {
-                self.qualified_type_reference(reference, program);
+                self.qualified_type_reference(
+                    reference,
+                    module,
+                    &defs_by_id,
+                    &defs_by_span,
+                    &any_def_ids,
+                );
                 continue;
             }
             let resolved_name = self
@@ -47,11 +94,15 @@ impl Analyzer {
                 .map_or(reference.name.as_str(), String::as_str);
             let imported = self
                 .result
-                .visible_names(reference.span.source, reference.span.start)
-                .into_iter()
-                .find(|definition| {
-                    definition.name == resolved_name
-                        && matches!(definition.kind, SymbolKind::Type | SymbolKind::Trait)
+                .lookup_visible_name(
+                    reference.span.source,
+                    reference.span.start,
+                    resolved_name,
+                    &defs_by_id,
+                    &defs_by_span,
+                )
+                .filter(|definition| {
+                    matches!(definition.kind, SymbolKind::Type | SymbolKind::Trait)
                 });
             let (resolved, kind) = if let Some(span) = reference.definition_span {
                 (Some(span), SymbolKind::Type)
@@ -59,7 +110,7 @@ impl Analyzer {
                 (binding.definition_span, binding.kind)
             } else {
                 self.declaration_types
-                    .type_path_symbol(resolved_name, &module)
+                    .type_path_symbol(resolved_name, module)
                     .filter(|(_, kind)| matches!(kind, SymbolKind::Type | SymbolKind::Trait))
                     .map_or((None, SymbolKind::Type), |(span, kind)| (Some(span), kind))
             };
@@ -67,17 +118,7 @@ impl Analyzer {
                 .as_ref()
                 .filter(|definition| definition.definition_span == resolved)
                 .and_then(|definition| definition.definition_id)
-                .or_else(|| {
-                    self.result
-                        .symbols
-                        .iter()
-                        .find(|symbol| {
-                            symbol.is_definition
-                                && Some(symbol.span) == resolved
-                                && matches!(symbol.kind, SymbolKind::Type | SymbolKind::Trait)
-                        })
-                        .and_then(|symbol| symbol.symbol_id)
-                });
+                .or_else(|| resolved.and_then(|span| type_def_ids.get(&span).copied()));
             if resolved.is_none()
                 && !reference.is_builtin
                 && imported.is_none()
@@ -90,6 +131,7 @@ impl Analyzer {
                 );
                 continue;
             }
+            let export = resolved.and_then(|span| self.export_lookup.get_by_span(span));
             self.result.symbols.push(SymbolOccurrence {
                 is_derive_generated: self.inside_derive,
                 external_function: None,
@@ -108,25 +150,11 @@ impl Analyzer {
                     .and_then(|binding| binding.inferred_type.clone()),
                 detail: self
                     .type_alias_detail(&reference.name, &reference.arguments, resolved)
+                    .or_else(|| export.and_then(|export| export.detail.clone())),
+                container: resolved
+                    .and_then(|span| def_containers.get(&span).cloned())
                     .or_else(|| {
-                        self.module_exports
-                            .values()
-                            .flatten()
-                            .find(|export| resolved.is_some() && export.span == resolved)
-                            .and_then(|export| export.detail.clone())
-                    }),
-                container: self
-                    .result
-                    .symbols
-                    .iter()
-                    .find(|symbol| symbol.is_definition && Some(symbol.span) == resolved)
-                    .and_then(|symbol| symbol.container.clone())
-                    .or_else(|| {
-                        self.module_exports
-                            .values()
-                            .flatten()
-                            .find(|export| resolved.is_some() && export.span == resolved)
-                            .map(|export| SymbolContainer::Module(export.module_path.clone()))
+                        export.map(|export| SymbolContainer::Module(export.module_path.clone()))
                     }),
             });
         }
@@ -210,16 +238,17 @@ impl Analyzer {
     fn qualified_type_reference(
         &mut self,
         reference: &crate::ast::TypeReference,
-        program: &Program,
+        module: &[String],
+        defs_by_id: &HashMap<SymbolId, usize>,
+        defs_by_span: &HashMap<Span, usize>,
+        any_def_ids: &HashMap<Span, SymbolId>,
     ) {
-        let module = module_at(&program.statements, &self.module_path, reference.span)
-            .unwrap_or_else(|| self.module_path.clone());
         let resolved_type = self.declaration_types.resolve(
             &Type::Named {
                 name: reference.path.join("::"),
                 arguments: reference.arguments.clone(),
             },
-            &module,
+            module,
         );
         let resolved_projection = match &resolved_type {
             Type::Named { name, .. } => self.declaration_types.is_declared_type(name),
@@ -227,10 +256,10 @@ impl Analyzer {
             ty => ty.is_concrete_type(),
         };
         let export =
-            imports::path_export(&self.module_exports, &module, &reference.path).or_else(|| {
+            imports::path_export(&self.module_exports, module, &reference.path).or_else(|| {
                 let path = self
                     .declaration_types
-                    .resolve(&Type::named(reference.path.join("::")), &module);
+                    .resolve(&Type::named(reference.path.join("::")), module);
                 let Type::Named { name, .. } = path else {
                     return None;
                 };
@@ -246,22 +275,25 @@ impl Analyzer {
         });
         let declared = self
             .declaration_types
-            .type_path_symbol(&reference.path.join("::"), &module)
+            .type_path_symbol(&reference.path.join("::"), module)
             .filter(|(_, kind)| {
                 matches!(kind, SymbolKind::Type | SymbolKind::Trait)
                     || reference.is_qualifier && *kind == SymbolKind::Module
             });
         let local = (reference.path.len() == 1)
             .then(|| {
-                self.result
-                    .visible_names(reference.span.source, reference.span.start)
+                self.result.lookup_visible_name(
+                    reference.span.source,
+                    reference.span.start,
+                    &reference.name,
+                    defs_by_id,
+                    defs_by_span,
+                )
             })
-            .into_iter()
             .flatten()
-            .find(|name| {
-                name.name == reference.name
-                    && (matches!(name.kind, SymbolKind::Type | SymbolKind::Trait)
-                        || reference.is_qualifier && name.kind == SymbolKind::Module)
+            .filter(|name| {
+                matches!(name.kind, SymbolKind::Type | SymbolKind::Trait)
+                    || reference.is_qualifier && name.kind == SymbolKind::Module
             });
         let anchor =
             reference.is_qualifier && matches!(reference.name.as_str(), "crate" | "self" | "super");
@@ -308,15 +340,7 @@ impl Analyzer {
             definition_id: export
                 .as_ref()
                 .and_then(|export| export.definition_id)
-                .or_else(|| {
-                    declared.and_then(|(span, _)| {
-                        self.result
-                            .symbols
-                            .iter()
-                            .find(|symbol| symbol.is_definition && symbol.span == span)
-                            .and_then(|symbol| symbol.symbol_id)
-                    })
-                })
+                .or_else(|| declared.and_then(|(span, _)| any_def_ids.get(&span).copied()))
                 .or_else(|| local.as_ref().and_then(|local| local.definition_id)),
             kind: export
                 .as_ref()

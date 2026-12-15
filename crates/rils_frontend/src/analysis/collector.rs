@@ -55,6 +55,28 @@ impl Analyzer {
         &mut self,
         expression_types: &HashMap<crate::ExprId, Type>,
     ) {
+        let mut method_def_ids = HashMap::new();
+        let mut field_def_ids = HashMap::new();
+        for candidate in &self.result.symbols {
+            if !candidate.is_definition {
+                continue;
+            }
+            let Some(symbol_id) = candidate.symbol_id else {
+                continue;
+            };
+            match candidate.kind {
+                SymbolKind::Method => {
+                    method_def_ids
+                        .entry((candidate.span, candidate.name.as_str()))
+                        .or_insert(symbol_id);
+                }
+                SymbolKind::Field => {
+                    field_def_ids.entry(candidate.span).or_insert(symbol_id);
+                }
+                _ => {}
+            }
+        }
+        let mut fields_cache: HashMap<&Type, Vec<(String, Type)>> = HashMap::new();
         let mut updates = Vec::new();
         for (index, symbol) in self.result.symbols.iter().enumerate() {
             if symbol.is_definition {
@@ -63,13 +85,12 @@ impl Analyzer {
             let Some(receiver) = self.member_receivers.get(&symbol.span) else {
                 continue;
             };
-            let Some(receiver_type) = expression_types.get(receiver) else {
+            let Some(raw_receiver_type) = expression_types.get(receiver) else {
                 continue;
             };
-            let fields = self.result.declared_fields(receiver_type);
             let (resolved_receiver, _) = self
                 .declaration_types
-                .resolve_member_target(receiver_type, &symbol.name);
+                .resolve_member_target(raw_receiver_type, &symbol.name);
             let receiver_type = &resolved_receiver;
             if let Some(span) = self
                 .declaration_types
@@ -80,17 +101,9 @@ impl Analyzer {
                     .and_then(|methods| methods.iter().find(|method| method.span == span))
                     .cloned()
             {
-                let definition_id = self
-                    .result
-                    .symbols
-                    .iter()
-                    .find(|candidate| {
-                        candidate.is_definition
-                            && candidate.kind == SymbolKind::Method
-                            && candidate.span == method.span
-                            && candidate.name == symbol.name
-                    })
-                    .and_then(|candidate| candidate.symbol_id);
+                let definition_id = method_def_ids
+                    .get(&(method.span, symbol.name.as_str()))
+                    .copied();
                 updates.push((
                     index,
                     Some(method.span),
@@ -128,6 +141,19 @@ impl Analyzer {
                 updates.push((index, None, None, Some(method.ty), Some(detail), None, None));
                 continue;
             }
+            let fields = if self.result.has_member_completions_for(raw_receiver_type) {
+                self.result.declared_fields(raw_receiver_type)
+            } else {
+                fields_cache
+                    .entry(raw_receiver_type)
+                    .or_insert_with(|| {
+                        member_completion::declared_fields_for(
+                            &self.declaration_types,
+                            raw_receiver_type,
+                        )
+                    })
+                    .as_slice()
+            };
             let field_type = fields
                 .iter()
                 .find(|(name, _)| name == &symbol.name)
@@ -165,16 +191,7 @@ impl Analyzer {
             let [field] = candidates.as_slice() else {
                 continue;
             };
-            let definition_id = self
-                .result
-                .symbols
-                .iter()
-                .find(|candidate| {
-                    candidate.is_definition
-                        && candidate.kind == SymbolKind::Field
-                        && candidate.span == field.span
-                })
-                .and_then(|candidate| candidate.symbol_id);
+            let definition_id = field_def_ids.get(&field.span).copied();
             let ty = field_type.unwrap_or(&field.ty);
             updates.push((
                 index,

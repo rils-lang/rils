@@ -34,7 +34,7 @@ pub(crate) fn expand(program: &mut Program, source_tokens: &[rils_syntax::token:
         &local_trait_spans,
         &resolver,
         &[],
-        source_tokens,
+        &|_| source_tokens,
         &mut program.generated_sources,
     );
 }
@@ -71,13 +71,13 @@ fn collect_local_defaults(
     }
 }
 
-fn expand_statements(
+fn expand_statements<'a>(
     statements: &mut [Stmt],
     defaults: &HashMap<String, Vec<TraitMethod>>,
     local_trait_spans: &HashMap<String, rils_syntax::Span>,
     resolver: &crate::semantic::DeclarationTypeResolver,
     module: &[String],
-    source_tokens: &[rils_syntax::token::Token],
+    tokens_for_source: &dyn Fn(rils_syntax::SourceId) -> &'a [rils_syntax::token::Token],
     generated_sources: &mut Vec<rils_syntax::SourceFile>,
 ) {
     for statement in statements {
@@ -120,7 +120,7 @@ fn expand_statements(
                                 name,
                                 *trait_span,
                                 span.source,
-                                source_tokens,
+                                tokens_for_source(trait_span.source),
                                 generated_sources,
                             )
                         })
@@ -227,7 +227,7 @@ fn expand_statements(
                     local_trait_spans,
                     resolver,
                     &module,
-                    source_tokens,
+                    tokens_for_source,
                     generated_sources,
                 );
             }

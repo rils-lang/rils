@@ -179,3 +179,92 @@ fn signature_and_new_declaration_edits_skip_unrelated_sibling_modules() {
     );
     assert!(broken.analysis().first_error().is_some());
 }
+
+#[test]
+fn consumer_edits_with_local_impls_preserve_dependency_cache() {
+    let mut session = CompilationSession::default();
+    let project = session.register_project("local_impl_cache");
+    let host = HostContract::new();
+    let color_src = "\
+pub struct Styled { pub text: string }
+impl Styled {
+    pub fn render(&self) -> string {
+        self.text.clone()
+    }
+}
+pub fn red(text: string) -> Styled {
+    Styled { text: text }
+}
+";
+    let app_src = "\
+use crate::color::red;
+struct Config { query: string }
+impl Config {
+    fn tag(&self) -> string {
+        self.query.clone()
+    }
+}
+impl core::fmt::Display for Config {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> Result<(), core::fmt::FormatError> {
+        f.write_str(&self.query)
+    }
+}
+trait Accent {
+    fn accent(&self) -> string;
+}
+impl Accent for &str {
+    fn accent(&self) -> string {
+        self.to_string()
+    }
+}
+pub fn run() -> string {
+    let cfg = Config { query: \"hi\".to_string() };
+    red(cfg.tag()).render()
+}
+";
+    let color = install(&mut session, project, "color", color_src);
+    let app = install(&mut session, project, "app", app_src);
+
+    ANALYZED_SOURCES.take();
+    let initial = session.analyze_project_cached(project, &host).unwrap();
+    assert_eq!(initial.analysis().first_error(), None);
+    ANALYZED_SOURCES.take();
+
+    // Shifting spans with leading newlines, adding a helper function, and editing a local `impl`
+    // in consumer `app` (even when `app` also contains an unchanged trait + foreign-target impl)
+    // must only re-analyze `app`, keeping dependency `color` 100% cached.
+    let app_v2 = format!(
+        "\n\nfn helper() -> i32 {{ 1 }}\n{}",
+        app_src.replace("self.query.clone()", "self.query.clone() + \"!\"")
+    );
+    edit(&mut session, project, app, &app_v2);
+    let updated = session.analyze_project_cached(project, &host).unwrap();
+    let reanalyzed = ANALYZED_SOURCES.take();
+    assert_eq!(reanalyzed, [app, app]);
+    assert_eq!(updated.analysis().first_error(), None);
+
+    // Adding a method to `impl Config` (still targeting local `Config`) also keeps `color` cached.
+    let app_v3 = app_v2.replace(
+        "fn tag(&self) -> string {",
+        "fn len(&self) -> usize { self.query.len() }\n    fn tag(&self) -> string {",
+    );
+    edit(&mut session, project, app, &app_v3);
+    let updated = session.analyze_project_cached(project, &host).unwrap();
+    let reanalyzed = ANALYZED_SOURCES.take();
+    assert_eq!(reanalyzed, [app, app]);
+    assert_eq!(updated.analysis().first_error(), None);
+
+    // Adding a new trait + foreign-target impl (`impl Marker for color::Styled`) has global impact
+    // and must trigger re-analysis of `color` too.
+    let app_v4 = format!(
+        "{app_v3}\ntrait Marker {{ fn mark(&self) -> i32; }}\nimpl Marker for crate::color::Styled {{ fn mark(&self) -> i32 {{ 1 }} }}\n"
+    );
+    edit(&mut session, project, app, &app_v4);
+    let updated = session.analyze_project_cached(project, &host).unwrap();
+    let reanalyzed = ANALYZED_SOURCES.take();
+    assert!(
+        reanalyzed.contains(&app) && reanalyzed.contains(&color),
+        "global trait/foreign-impl addition must re-analyze all modules: {reanalyzed:?}"
+    );
+    assert_eq!(updated.analysis().first_error(), None);
+}

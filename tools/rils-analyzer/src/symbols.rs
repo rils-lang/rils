@@ -6,16 +6,18 @@ impl Server {
         let Some(analysis) = analysis(document) else {
             return Ok(json!([]));
         };
+        let lines = LineIndex::new(&document.text);
         let symbols = analysis
             .symbols
             .iter()
             .filter(|symbol| symbol.is_definition)
             .map(|symbol| {
+                let symbol_range = lines.range(&document.text, symbol.span);
                 json!({
                     "name": symbol.name,
                     "kind": document_symbol_kind(symbol.kind),
-                    "range": range(&document.text, symbol.span),
-                    "selectionRange": range(&document.text, symbol.span)
+                    "range": symbol_range.clone(),
+                    "selectionRange": symbol_range
                 })
             })
             .collect::<Vec<_>>();
@@ -30,12 +32,13 @@ impl Server {
         let mut symbols = analysis.symbols.iter().collect::<Vec<_>>();
         symbols.sort_by_key(|symbol| symbol.span.start);
 
+        let lines = LineIndex::new(&document.text);
         let mut previous_line = 0_u32;
         let mut previous_character = 0_u32;
         let mut data = Vec::with_capacity(symbols.len() * 5);
         for symbol in symbols {
-            let start = position(&document.text, symbol.span.start);
-            let end = position(&document.text, symbol.span.end);
+            let start = lines.position(&document.text, symbol.span.start);
+            let end = lines.position(&document.text, symbol.span.end);
             if start[0] != end[0] {
                 continue;
             }

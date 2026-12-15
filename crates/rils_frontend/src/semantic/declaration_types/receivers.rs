@@ -23,15 +23,12 @@ pub(super) struct InherentImplementation {
 }
 
 impl InherentImplementation {
-    fn method_bindings(
+    pub(super) fn target_bindings_with_resolved(
         &self,
         declarations: &DeclarationTypeResolver,
+        resolved_target: &Type,
         target: &Type,
-        member: &str,
-    ) -> Option<(
-        &super::method_signature::InherentMethod,
-        HashMap<String, Type>,
-    )> {
+    ) -> Option<HashMap<String, Type>> {
         // An inference hole can unify with any type. It does not identify an impl owner.
         if matches!(
             target,
@@ -39,9 +36,8 @@ impl InherentImplementation {
         ) {
             return None;
         }
-        let method = self.methods.get(member)?;
         let mut matcher = super::impl_matching::ImplMatcher::new(&self.parameters);
-        if !matcher.matches(&declarations.resolve(&self.target, &self.module), target) {
+        if !matcher.matches(resolved_target, target) {
             return None;
         }
         let _ = crate::semantic::infer_callable_generics(
@@ -56,7 +52,61 @@ impl InherentImplementation {
         {
             return None;
         }
-        Some((method, matcher.bindings))
+        Some(matcher.bindings)
+    }
+
+    pub(super) fn matches_target_with_resolved(
+        &self,
+        declarations: &DeclarationTypeResolver,
+        resolved_target: &Type,
+        target: &Type,
+    ) -> bool {
+        let Some(bindings) =
+            self.target_bindings_with_resolved(declarations, resolved_target, target)
+        else {
+            return false;
+        };
+        self.requirements(declarations, &bindings)
+            .all(|(actual, bound)| {
+                declarations.trait_obligation(actual, &bound) == TraitObligation::Satisfied
+            })
+    }
+
+    fn method_bindings_with_resolved(
+        &self,
+        declarations: &DeclarationTypeResolver,
+        resolved_target: &Type,
+        target: &Type,
+        member: &str,
+    ) -> Option<(
+        &super::method_signature::InherentMethod,
+        HashMap<String, Type>,
+    )> {
+        let method = self.methods.get(member)?;
+        let bindings = self.target_bindings_with_resolved(declarations, resolved_target, target)?;
+        Some((method, bindings))
+    }
+
+    fn method_bindings(
+        &self,
+        declarations: &DeclarationTypeResolver,
+        target: &Type,
+        member: &str,
+    ) -> Option<(
+        &super::method_signature::InherentMethod,
+        HashMap<String, Type>,
+    )> {
+        if matches!(
+            target,
+            Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+        ) {
+            return None;
+        }
+        let method = self.methods.get(member)?;
+        let resolved_target = declarations.resolve(&self.target, &self.module);
+        let bindings =
+            self.target_bindings_with_resolved(declarations, &resolved_target, target)?;
+        Some((method, bindings))
     }
 
     fn requirements<'a>(
@@ -74,6 +124,26 @@ impl InherentImplementation {
                 )
             })
         })
+    }
+
+    pub(super) fn matching_method_with_resolved(
+        &self,
+        declarations: &DeclarationTypeResolver,
+        resolved_target: &Type,
+        target: &Type,
+        member: &str,
+    ) -> Option<(
+        &super::method_signature::InherentMethod,
+        HashMap<String, Type>,
+    )> {
+        let (method, bindings) =
+            self.method_bindings_with_resolved(declarations, resolved_target, target, member)?;
+        let eligible = self
+            .requirements(declarations, &bindings)
+            .all(|(actual, bound)| {
+                declarations.trait_obligation(actual, &bound) == TraitObligation::Satisfied
+            });
+        eligible.then_some((method, bindings))
     }
 
     pub(super) fn matching_method(
@@ -270,26 +340,66 @@ impl DeclarationTypeResolver {
         target: &Type,
         member: &str,
     ) -> Option<SourceMethodInstance> {
-        let mut candidates = self.inherent_methods.iter().filter_map(|decl| {
-            decl.methods.get(member)?;
-            let (method, bindings) = decl.method_bindings(self, target, member).or_else(|| {
-                // A bare owner can name a concrete specialization such as Wrap<i32>.
-                // Only the omitted arguments may be inferred in this direction.
-                let pattern = self.resolve(&decl.target, &decl.module);
-                let mut inferred = HashMap::new();
-                crate::types::infer_generic_arguments(target, &pattern, &mut inferred).ok()?;
-                inferred.retain(|name, ty| name.starts_with('#') && ty.is_concrete_type());
-                if inferred.is_empty() {
-                    return None;
+        let index = self.impl_index();
+        let mut selected: Option<(usize, HashMap<String, Type>)> = None;
+        let try_match = |decl: &InherentImplementation, resolved_target: Option<&Type>| {
+            if !decl.methods.contains_key(member) {
+                return None;
+            }
+            let pattern_buf;
+            let pattern = match resolved_target {
+                Some(ty) => ty,
+                None => {
+                    pattern_buf = self.resolve(&decl.target, &decl.module);
+                    &pattern_buf
                 }
-                decl.method_bindings(self, &target.substitute(&inferred), member)
-            })?;
-            Some((method, decl, bindings))
-        });
-        let (method, decl, bindings) = candidates.next()?;
-        if candidates.next().is_some() {
-            return None;
+            };
+            decl.method_bindings_with_resolved(self, pattern, target, member)
+                .or_else(|| {
+                    // A bare owner can name a concrete specialization such as Wrap<i32>.
+                    // Only the omitted arguments may be inferred in this direction.
+                    let mut inferred = HashMap::new();
+                    crate::types::infer_generic_arguments(target, pattern, &mut inferred).ok()?;
+                    inferred.retain(|name, ty| name.starts_with('#') && ty.is_concrete_type());
+                    if inferred.is_empty() {
+                        return None;
+                    }
+                    decl.method_bindings_with_resolved(
+                        self,
+                        pattern,
+                        &target.substitute(&inferred),
+                        member,
+                    )
+                })
+                .map(|(_, bindings)| bindings)
+        };
+        if let Some(index) = &index {
+            if let Some(indices) = index.inherent_by_method.get(member) {
+                for &idx in indices {
+                    if let Some(bindings) = try_match(
+                        &self.inherent_methods[idx],
+                        Some(&index.inherent_targets[idx]),
+                    ) {
+                        if selected.is_some() {
+                            return None;
+                        }
+                        selected = Some((idx, bindings));
+                    }
+                }
+            }
+        } else {
+            for (idx, decl) in self.inherent_methods.iter().enumerate() {
+                if let Some(bindings) = try_match(decl, None) {
+                    if selected.is_some() {
+                        return None;
+                    }
+                    selected = Some((idx, bindings));
+                }
+            }
         }
+        let (idx, bindings) = selected?;
+        let decl = &self.inherent_methods[idx];
+        let method = decl.methods.get(member)?;
         let missing = decl
             .requirements(self, &bindings)
             .filter(|(actual, required)| {
@@ -369,13 +479,40 @@ impl DeclarationTypeResolver {
         if self.has_field(&target, member) {
             return None;
         }
-        let mut methods = self.inherent_methods.iter().filter_map(|implementation| {
-            implementation
-                .matching_method(self, &target, member)
-                .map(|(method, _)| method.receiver)
-        });
-        if let Some(mode) = methods.next() {
-            return methods.next().is_none().then_some(mode).flatten();
+        let mut inherent_match: Option<Option<ReceiverMode>> = None;
+        let mut ambiguous_inherent = false;
+        if let Some(index) = self.impl_index() {
+            if let Some(indices) = index.inherent_by_method.get(member) {
+                for &idx in indices {
+                    if let Some((method, _)) = self.inherent_methods[idx]
+                        .matching_method_with_resolved(
+                            self,
+                            &index.inherent_targets[idx],
+                            &target,
+                            member,
+                        )
+                    {
+                        if inherent_match.is_some() {
+                            ambiguous_inherent = true;
+                            break;
+                        }
+                        inherent_match = Some(method.receiver);
+                    }
+                }
+            }
+        } else {
+            for implementation in &self.inherent_methods {
+                if let Some((method, _)) = implementation.matching_method(self, &target, member) {
+                    if inherent_match.is_some() {
+                        ambiguous_inherent = true;
+                        break;
+                    }
+                    inherent_match = Some(method.receiver);
+                }
+            }
+        }
+        if let Some(mode) = inherent_match {
+            return (!ambiguous_inherent).then_some(mode).flatten();
         }
         let impl_receiver = if crossed_deref { &target } else { receiver };
         if let Some((_, Some(mode))) = self

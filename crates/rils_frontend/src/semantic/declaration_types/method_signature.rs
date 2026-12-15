@@ -129,15 +129,33 @@ impl DeclarationTypeResolver {
 
     pub(crate) fn source_inherent_completions(&self, target: &Type) -> Vec<(String, String)> {
         let mut methods = std::collections::BTreeMap::new();
-        for decl in &self.inherent_methods {
-            for name in decl.methods.keys() {
-                if let Some((method, _)) = decl.matching_method(self, target, name)
-                    && method.receiver.is_some()
-                {
-                    methods
-                        .entry(name)
-                        .and_modify(|entry| *entry = None)
-                        .or_insert(Some(&method.detail));
+        if let Some(index) = self.impl_index() {
+            index.for_each_inherent_for_target(self, target, |idx| {
+                let decl = &self.inherent_methods[idx];
+                if decl.matches_target_with_resolved(self, &index.inherent_targets[idx], target) {
+                    for (name, method) in &decl.methods {
+                        if method.receiver.is_some() {
+                            methods
+                                .entry(name)
+                                .and_modify(|entry| *entry = None)
+                                .or_insert(Some(&method.detail));
+                        }
+                    }
+                }
+                true
+            });
+        } else {
+            for decl in &self.inherent_methods {
+                let resolved_target = self.resolve(&decl.target, &decl.module);
+                if decl.matches_target_with_resolved(self, &resolved_target, target) {
+                    for (name, method) in &decl.methods {
+                        if method.receiver.is_some() {
+                            methods
+                                .entry(name)
+                                .and_modify(|entry| *entry = None)
+                                .or_insert(Some(&method.detail));
+                        }
+                    }
                 }
             }
         }
@@ -184,19 +202,22 @@ impl DeclarationTypeResolver {
             );
         }
         let mut methods = std::collections::BTreeMap::new();
-        for decl in &self.inherent_methods {
+        let mut visit_decl = |decl: &receivers::InherentImplementation, resolved_target: &Type| {
             let matches_owner = if arguments.is_empty() {
                 matches!(
-                    self.resolve(&decl.target, &decl.module),
-                    Type::Named { ref name, .. } if name == canonical_owner
+                    resolved_target,
+                    Type::Named { name, .. } if name == canonical_owner
                 )
             } else {
                 false
             };
+            let matches_probe =
+                matches_owner || decl.matches_target_with_resolved(self, resolved_target, &probe);
+            if !matches_probe {
+                return;
+            }
             for (name, method) in &decl.methods {
-                if (decl.matching_method(self, &probe, name).is_some() || matches_owner)
-                    && self.is_inherent_method_visible(method, module, source)
-                {
+                if self.is_inherent_method_visible(method, module, source) {
                     let kind = if method.receiver.is_some() {
                         crate::analysis::SymbolKind::Method
                     } else {
@@ -206,6 +227,17 @@ impl DeclarationTypeResolver {
                         .entry(name.clone())
                         .or_insert_with(|| (kind, method.detail.clone()));
                 }
+            }
+        };
+        if let Some(index) = self.impl_index() {
+            index.for_each_inherent_for_target(self, owner, |idx| {
+                visit_decl(&self.inherent_methods[idx], &index.inherent_targets[idx]);
+                true
+            });
+        } else {
+            for decl in &self.inherent_methods {
+                let resolved_target = self.resolve(&decl.target, &decl.module);
+                visit_decl(decl, &resolved_target);
             }
         }
         methods
@@ -254,28 +286,81 @@ impl DeclarationTypeResolver {
                     .map(|p| Type::Variable(format!("#owner:{canonical_owner}:{}", p.name))),
             );
         }
-        let mut matches = self.inherent_methods.iter().filter_map(|decl| {
-            let (method, _) = decl.matching_method(self, &resolved, member)?;
-            Some((method.definition, method.detail.clone()))
-        });
-        if let Some((span, detail)) = matches.next() {
-            return matches
-                .next()
-                .is_none()
-                .then_some((span, detail, canonical_owner));
+        let index = self.impl_index();
+        let mut matched: Option<(Span, String)> = None;
+        let mut ambiguous = false;
+        if let Some(index) = &index {
+            if let Some(indices) = index.inherent_by_method.get(member) {
+                for &idx in indices {
+                    if let Some((method, _)) = self.inherent_methods[idx]
+                        .matching_method_with_resolved(
+                            self,
+                            &index.inherent_targets[idx],
+                            &resolved,
+                            member,
+                        )
+                    {
+                        if matched.is_some() {
+                            ambiguous = true;
+                            break;
+                        }
+                        matched = Some((method.definition, method.detail.clone()));
+                    }
+                }
+            }
+        } else {
+            for decl in &self.inherent_methods {
+                if let Some((method, _)) = decl.matching_method(self, &resolved, member) {
+                    if matched.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    matched = Some((method.definition, method.detail.clone()));
+                }
+            }
         }
-        let mut by_owner = self.inherent_methods.iter().filter_map(|decl| {
-            let method = decl.methods.get(member)?;
-            let Type::Named { name, .. } = self.resolve(&decl.target, &decl.module) else {
-                return None;
-            };
-            (name == canonical_owner).then(|| (method.definition, method.detail.clone()))
-        });
-        let (span, detail) = by_owner.next()?;
-        by_owner
-            .next()
-            .is_none()
-            .then_some((span, detail, canonical_owner))
+        if let Some((span, detail)) = matched {
+            return (!ambiguous).then_some((span, detail, canonical_owner));
+        }
+        let mut by_owner_match: Option<(Span, String)> = None;
+        let mut by_owner_ambiguous = false;
+        if let Some(index) = &index {
+            if let Some(indices) = index.inherent_by_method.get(member) {
+                for &idx in indices {
+                    let Some(method) = self.inherent_methods[idx].methods.get(member) else {
+                        continue;
+                    };
+                    let Type::Named { name, .. } = &index.inherent_targets[idx] else {
+                        continue;
+                    };
+                    if name == &canonical_owner {
+                        if by_owner_match.is_some() {
+                            by_owner_ambiguous = true;
+                            break;
+                        }
+                        by_owner_match = Some((method.definition, method.detail.clone()));
+                    }
+                }
+            }
+        } else {
+            for decl in &self.inherent_methods {
+                let Some(method) = decl.methods.get(member) else {
+                    continue;
+                };
+                let Type::Named { name, .. } = self.resolve(&decl.target, &decl.module) else {
+                    continue;
+                };
+                if name == canonical_owner {
+                    if by_owner_match.is_some() {
+                        by_owner_ambiguous = true;
+                        break;
+                    }
+                    by_owner_match = Some((method.definition, method.detail.clone()));
+                }
+            }
+        }
+        let (span, detail) = by_owner_match?;
+        (!by_owner_ambiguous).then_some((span, detail, canonical_owner))
     }
 
     pub(crate) fn source_method_instance(
@@ -283,12 +368,39 @@ impl DeclarationTypeResolver {
         target: &Type,
         name: &str,
     ) -> Option<receivers::SourceMethodInstance> {
-        let mut inherent = self.inherent_methods.iter().filter_map(|decl| {
-            let (method, bindings) = decl.matching_method(self, target, name)?;
-            Some((decl, method, bindings))
-        });
-        if let Some((decl, method, bindings)) = inherent.next() {
-            if inherent.next().is_some() {
+        let mut selected = None;
+        let mut ambiguous = false;
+        if let Some(index) = self.impl_index() {
+            if let Some(indices) = index.inherent_by_method.get(name) {
+                for &idx in indices {
+                    let decl = &self.inherent_methods[idx];
+                    if let Some((method, bindings)) = decl.matching_method_with_resolved(
+                        self,
+                        &index.inherent_targets[idx],
+                        target,
+                        name,
+                    ) {
+                        if selected.is_some() {
+                            ambiguous = true;
+                            break;
+                        }
+                        selected = Some((decl, method, bindings));
+                    }
+                }
+            }
+        } else {
+            for decl in &self.inherent_methods {
+                if let Some((method, bindings)) = decl.matching_method(self, target, name) {
+                    if selected.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    selected = Some((decl, method, bindings));
+                }
+            }
+        }
+        if let Some((decl, method, bindings)) = selected {
+            if ambiguous {
                 return None;
             }
             let (signature, receiver) = decl.resolved_method_types(self, method);
@@ -384,12 +496,41 @@ impl DeclarationTypeResolver {
         arguments: &[Type],
         result: Option<&Type>,
     ) -> Option<SelectedMethod> {
-        let mut methods = self.inherent_methods.iter().filter_map(|decl| {
-            let (method, bindings) = decl.matching_method(self, target, member)?;
-            method.receiver?;
-            Some((decl, method, bindings))
-        });
-        let Some((decl, method, mut bindings)) = methods.next() else {
+        let mut selected = None;
+        let mut ambiguous = false;
+        if let Some(index) = self.impl_index() {
+            if let Some(indices) = index.inherent_by_method.get(member) {
+                for &idx in indices {
+                    let decl = &self.inherent_methods[idx];
+                    if let Some((method, bindings)) = decl.matching_method_with_resolved(
+                        self,
+                        &index.inherent_targets[idx],
+                        target,
+                        member,
+                    ) && method.receiver.is_some()
+                    {
+                        if selected.is_some() {
+                            ambiguous = true;
+                            break;
+                        }
+                        selected = Some((decl, method, bindings));
+                    }
+                }
+            }
+        } else {
+            for decl in &self.inherent_methods {
+                if let Some((method, bindings)) = decl.matching_method(self, target, member)
+                    && method.receiver.is_some()
+                {
+                    if selected.is_some() {
+                        ambiguous = true;
+                        break;
+                    }
+                    selected = Some((decl, method, bindings));
+                }
+            }
+        }
+        let Some((decl, method, mut bindings)) = selected else {
             if matches!(target, Type::Named { name, .. } if self.is_declared_type(name)) {
                 return None;
             }
@@ -474,7 +615,7 @@ impl DeclarationTypeResolver {
                 signature,
             });
         };
-        if methods.next().is_some() {
+        if ambiguous {
             return None;
         }
         bindings.insert("Self".into(), target.clone());
