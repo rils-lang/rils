@@ -156,6 +156,7 @@
 
 ### Changed
 
+- CLI `rils run` 对齐 Rust `fn main() -> Result<T, E>` 约定：当源码文件、项目目录或 `.rilsbc` 字节码入口返回 `Result::Err(err)` 时，按 `Debug`（优先调用脚本 `core::fmt::Debug` 实现，未实现时回退结构化调试格式）向标准错误输出 `Error: <err>` 并以非零退出码退出；同时新增公共 Rust API `RilsValue::{is_result_err, result_err, into_result}`、`Engine::format_debug`、`BytecodeModule::is_executable` 与 `VmInstance::format_debug`。
 - **字节码 VM 切换为统一零-`Value` 线性栈帧执行引擎并接入三层静态原生标准库 ABI：**
   - 所有纯语言标量、字符串、结构体、元组、固定数组、`Option`/`Result`/用户枚举、8 B 函数/闭包句柄、8 B 线性布局集合、内联 `<= 64 B` 游标与 16 B 词法引用直接存放于 64 KiB 稳定地址 slab 栈帧，借助 8 B `BorrowHeader`、`VmRefKind::Container` 借用租约与静态 `DropFlagWords` 位图完成借用追踪、部分 move 与异常展开；彻底退役旧版 `ScalarPlan` 双轨旁路与 `Value` 寄存器 VM。
   - 链接期将 12 种整数、`f32`/`f64`、`String`、`Option<T>` / `Result<T, E>`（含零-`Value` 可重入高阶回调 `map`/`map_err`/`and_then`/`or_else`/`filter`）、内置 `assert!`、字符串与集合迭代器游标（`VmCursor`）以及全部 7 类标准库集合（`Vec`、`VecDeque`、`BinaryHeap`、`HashMap`、`HashSet`、`BTreeMap`、`BTreeSet`，统一采用 8 B `VmCollection` 裸字节布局与链接期 `Hash`/`Eq`/`Ord`/`Clone` 分派）特化为 `VmOp::CallNativeRaw`，大幅消除标准库调用与集合操作中的 `Value` 装箱和堆分配，同时通过 `bridge` 与解释器保持完整语义一致。

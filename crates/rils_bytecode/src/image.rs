@@ -572,6 +572,10 @@ impl BytecodeModule {
         VirtualMachine::from_linked(&linked.inner, &mut state).run_function(function, arguments)
     }
 
+    pub fn is_executable(&self) -> bool {
+        self.executable
+    }
+
     pub fn imports(&self) -> &[BytecodeImport] {
         &self.imports
     }

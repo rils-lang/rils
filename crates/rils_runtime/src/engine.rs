@@ -230,6 +230,15 @@ impl Engine {
             .map(rils_execution::RilsValue::new)
     }
 
+    /// Formats `value` using `core::fmt::Debug`, invoking any script `Debug`
+    /// implementation loaded in this engine and falling back to native
+    /// structural debug formatting.
+    pub fn format_debug(&mut self, value: &rils_execution::RilsValue) -> Result<String, RilsError> {
+        self.interpreter
+            .format_debug(value.as_inner_value())
+            .map_err(RilsError::Runtime)
+    }
+
     #[doc(hidden)]
     pub fn eval_file_value(&mut self, path: impl AsRef<Path>) -> Result<Value, RilsError> {
         let path = path.as_ref();
