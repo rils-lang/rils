@@ -16,6 +16,8 @@ pub(super) struct InherentMethod {
     pub(super) visibility: crate::ast::Visibility,
     pub(super) scope: crate::exports::ExportVisibility,
     pub(super) signature: Type,
+    pub(super) inferred_return: Option<Type>,
+    pub(super) inferred_parameters: Vec<Option<Type>>,
     pub(super) generic_parameters: Vec<crate::ast::GenericParameter>,
     generics: Vec<String>,
     pub(super) detail: String,
@@ -23,6 +25,11 @@ pub(super) struct InherentMethod {
 
 impl InherentMethod {
     pub(super) fn new(method: &ImplMethod, scope: crate::exports::ExportVisibility) -> Self {
+        let non_self_count = method
+            .parameters
+            .iter()
+            .filter(|p| p.name != "self")
+            .count();
         Self {
             receiver: receivers::source_receiver(&method.parameters),
             receiver_type: method
@@ -37,6 +44,8 @@ impl InherentMethod {
                 &method.parameters,
                 method.return_type.clone().unwrap_or(Type::Unknown),
             ),
+            inferred_return: None,
+            inferred_parameters: vec![None; non_self_count],
             generic_parameters: method.generic_parameters.clone(),
             generics: method
                 .generic_parameters
@@ -49,6 +58,75 @@ impl InherentMethod {
 }
 
 impl DeclarationTypeResolver {
+    pub(crate) fn inherent_method_signature_by_definition(&self, definition: Span) -> Option<Type> {
+        for decl in &self.inherent_methods {
+            for method in decl.methods.values() {
+                if method.definition == definition {
+                    return Some(decl.resolved_method_types(self, method).0);
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn update_inferred_inherent_method_signature(
+        &mut self,
+        definition: Span,
+        signature: &Type,
+    ) -> bool {
+        let Type::Function {
+            parameters: Some(inferred_params),
+            return_type: inferred_return,
+        } = signature
+        else {
+            return false;
+        };
+        let mut changed = false;
+        for decl in &mut self.inherent_methods {
+            for method in decl.methods.values_mut() {
+                if method.definition != definition {
+                    continue;
+                }
+                let Type::Function {
+                    parameters: Some(method_params),
+                    return_type: method_return,
+                } = &method.signature
+                else {
+                    continue;
+                };
+                if **method_return == Type::Unknown
+                    && **inferred_return != Type::Unknown
+                    && method.inferred_return.as_ref() != Some(inferred_return.as_ref())
+                {
+                    method.inferred_return = Some((**inferred_return).clone());
+                    changed = true;
+                }
+                let offset = usize::from(method.receiver.is_some());
+                if let Some(non_self_params) = inferred_params.get(offset..)
+                    && non_self_params.len() == method_params.len()
+                {
+                    if method.inferred_parameters.len() < method_params.len() {
+                        method.inferred_parameters.resize(method_params.len(), None);
+                    }
+                    for ((declared, slot), inferred) in method_params
+                        .iter()
+                        .zip(method.inferred_parameters.iter_mut())
+                        .zip(non_self_params)
+                    {
+                        if *declared == Type::Unknown
+                            && *inferred != Type::Unknown
+                            && slot.as_ref() != Some(inferred)
+                        {
+                            *slot = Some(inferred.clone());
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     pub(crate) fn source_inherent_completions(&self, target: &Type) -> Vec<(String, String)> {
         let mut methods = std::collections::BTreeMap::new();
         for decl in &self.inherent_methods {
@@ -400,7 +478,25 @@ impl DeclarationTypeResolver {
             return None;
         }
         bindings.insert("Self".into(), target.clone());
-        let signature = self.resolve(&method.signature, &decl.module);
+        let mut signature = self.resolve(&method.signature, &decl.module);
+        if let Type::Function {
+            parameters: Some(parameters),
+            return_type,
+        } = &mut signature
+        {
+            if **return_type == Type::Unknown
+                && let Some(inferred) = &method.inferred_return
+            {
+                **return_type = self.resolve_canonical(inferred);
+            }
+            for (slot, inferred) in parameters.iter_mut().zip(&method.inferred_parameters) {
+                if *slot == Type::Unknown
+                    && let Some(inferred) = inferred
+                {
+                    *slot = self.resolve_canonical(inferred);
+                }
+            }
+        }
         let inferred = method_bindings(&signature, &method.generics, arguments, result);
         bindings.extend(inferred);
         let signature = self.resolve_canonical(&signature.substitute(&bindings));

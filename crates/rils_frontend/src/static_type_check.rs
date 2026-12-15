@@ -911,34 +911,44 @@ impl<'a> Checker<'a> {
                 self.block(then_branch);
                 if let Some(else_branch) = else_branch {
                     self.expression(else_branch);
-                    if let Some(Stmt::Expr {
-                        expression: then_value,
-                        terminated: false,
-                    }) = then_branch.statements.last()
-                        && !crate::control_flow::block_diverges(then_branch)
+                    if !crate::control_flow::block_diverges(then_branch)
                         && !crate::control_flow::expression_diverges(else_branch)
                     {
-                        let merged = self.ty(expression);
-                        if merged != Type::Unknown {
-                            self.expect(
-                                &merged,
-                                self.ty(then_value),
-                                then_value.span(),
-                                "if branch",
-                            );
-                            self.expect(
-                                &merged,
-                                self.ty(else_branch),
-                                else_branch.span(),
-                                "if branch",
-                            );
-                        } else {
-                            self.expect(
-                                &self.ty(then_value),
-                                self.ty(else_branch),
-                                else_branch.span(),
-                                "if branch",
-                            );
+                        let then_branch_type = match then_branch.statements.last() {
+                            Some(Stmt::Expr {
+                                expression: then_value,
+                                terminated: false,
+                            }) => Some((self.ty(then_value), then_value.span())),
+                            None
+                            | Some(
+                                Stmt::Expr {
+                                    terminated: true, ..
+                                }
+                                | Stmt::Let { .. }
+                                | Stmt::While { .. }
+                                | Stmt::WhileLet { .. }
+                                | Stmt::For { .. },
+                            ) => Some((Type::Unit, then_branch.span)),
+                            _ => None,
+                        };
+                        if let Some((then_type, then_span)) = then_branch_type {
+                            let merged = self.ty(expression);
+                            if merged != Type::Unknown {
+                                self.expect(&merged, then_type, then_span, "if branch");
+                                self.expect(
+                                    &merged,
+                                    self.ty(else_branch),
+                                    else_branch.span(),
+                                    "if branch",
+                                );
+                            } else {
+                                self.expect(
+                                    &then_type,
+                                    self.ty(else_branch),
+                                    else_branch.span(),
+                                    "if branch",
+                                );
+                            }
                         }
                     }
                 }
@@ -955,34 +965,44 @@ impl<'a> Checker<'a> {
                 self.block(then_branch);
                 if let Some(else_branch) = else_branch {
                     self.expression(else_branch);
-                    if let Some(Stmt::Expr {
-                        expression: then_value,
-                        terminated: false,
-                    }) = then_branch.statements.last()
-                        && !crate::control_flow::block_diverges(then_branch)
+                    if !crate::control_flow::block_diverges(then_branch)
                         && !crate::control_flow::expression_diverges(else_branch)
                     {
-                        let merged = self.ty(expression);
-                        if merged != Type::Unknown {
-                            self.expect(
-                                &merged,
-                                self.ty(then_value),
-                                then_value.span(),
-                                "if branch",
-                            );
-                            self.expect(
-                                &merged,
-                                self.ty(else_branch),
-                                else_branch.span(),
-                                "if branch",
-                            );
-                        } else {
-                            self.expect(
-                                &self.ty(then_value),
-                                self.ty(else_branch),
-                                else_branch.span(),
-                                "if branch",
-                            );
+                        let then_branch_type = match then_branch.statements.last() {
+                            Some(Stmt::Expr {
+                                expression: then_value,
+                                terminated: false,
+                            }) => Some((self.ty(then_value), then_value.span())),
+                            None
+                            | Some(
+                                Stmt::Expr {
+                                    terminated: true, ..
+                                }
+                                | Stmt::Let { .. }
+                                | Stmt::While { .. }
+                                | Stmt::WhileLet { .. }
+                                | Stmt::For { .. },
+                            ) => Some((Type::Unit, then_branch.span)),
+                            _ => None,
+                        };
+                        if let Some((then_type, then_span)) = then_branch_type {
+                            let merged = self.ty(expression);
+                            if merged != Type::Unknown {
+                                self.expect(&merged, then_type, then_span, "if branch");
+                                self.expect(
+                                    &merged,
+                                    self.ty(else_branch),
+                                    else_branch.span(),
+                                    "if branch",
+                                );
+                            } else {
+                                self.expect(
+                                    &then_type,
+                                    self.ty(else_branch),
+                                    else_branch.span(),
+                                    "if branch",
+                                );
+                            }
                         }
                     }
                 }

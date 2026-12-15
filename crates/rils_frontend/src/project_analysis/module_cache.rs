@@ -162,7 +162,8 @@ fn same_impl_declarations(a: &Stmt, b: &Stmt) -> bool {
         && span_a.start == span_b.start
         && methods_a.len() == methods_b.len()
         && methods_a.iter().zip(methods_b).all(|(ma, mb)| {
-            ma.definition_module == mb.definition_module
+            ma.visibility == mb.visibility
+                && ma.definition_module == mb.definition_module
                 && ma.attributes == mb.attributes
                 && ma.name == mb.name
                 && ma.name_span == mb.name_span
@@ -172,6 +173,12 @@ fn same_impl_declarations(a: &Stmt, b: &Stmt) -> bool {
                 && ma.span.source == mb.span.source
                 && ma.span.start == mb.span.start
                 && ma.body.span.start == mb.body.span.start
+                && ((ma.return_type.is_some()
+                    && ma
+                        .parameters
+                        .iter()
+                        .all(|p| p.name == "self" || p.type_annotation.is_some()))
+                    || ma.body == mb.body)
         })
 }
 
@@ -193,6 +200,9 @@ fn function_header(stmt: &Stmt) -> Option<impl PartialEq + '_> {
     else {
         return None;
     };
+    if return_type.is_none() || parameters.iter().any(|p| p.type_annotation.is_none()) {
+        return None;
+    }
     Some((
         visibility,
         attributes,

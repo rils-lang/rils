@@ -88,19 +88,28 @@ pub(crate) fn infer_with_host_functions_and_host_types(
     host_functions: &HashMap<String, FunctionSignature>,
     host_type_resolutions: &crate::HostTypeResolutionResults,
     host_contract: Option<&rils_host::HostContract>,
-    declarations: (&crate::semantic::DeclarationTypeResolver, &[String]),
+    declarations: (&mut crate::semantic::DeclarationTypeResolver, &[String]),
     analysis: &crate::analysis::DocumentAnalysis,
 ) -> InferenceResult {
-    Inferencer::new(
-        program,
-        source,
-        host_functions,
-        host_type_resolutions,
-        host_contract,
-        declarations,
-        analysis,
-    )
-    .run(program)
+    const MAX_SIGNATURE_PASSES: usize = 8;
+    let (declaration_types, module_path) = declarations;
+    for pass in 0..MAX_SIGNATURE_PASSES {
+        let inferencer = Inferencer::new(
+            program,
+            source,
+            host_functions,
+            host_type_resolutions,
+            host_contract,
+            (declaration_types, module_path),
+            analysis,
+        );
+        let (result, updated_declarations, needs_repass) = inferencer.run(program);
+        *declaration_types = updated_declarations;
+        if !needs_repass || pass + 1 == MAX_SIGNATURE_PASSES {
+            return result;
+        }
+    }
+    unreachable!()
 }
 
 struct Inferencer<'a> {
@@ -127,6 +136,8 @@ struct Inferencer<'a> {
     module_path: Vec<String>,
     function_bindings: crate::semantic::FunctionReferences,
     loop_breaks: Vec<Option<Vec<Type>>>,
+    used_unknown_signature: bool,
+    refined_declaration_signature: bool,
 }
 
 impl<'a> Inferencer<'a> {
@@ -169,11 +180,21 @@ impl<'a> Inferencer<'a> {
         }
         for (name, signature) in host_functions {
             if !name.contains("::") {
+                let mut ty = signature.as_type();
+                if (signature.return_type == Type::Unknown
+                    || signature
+                        .parameters
+                        .as_ref()
+                        .is_some_and(|params| params.contains(&Type::Unknown)))
+                    && let Some(decl) = declarations.0.function(name, &[])
+                {
+                    ty = decl.signature;
+                }
                 globals.insert(
                     name.clone(),
                     Binding {
                         constructor: None,
-                        ty: signature.as_type(),
+                        ty,
                     },
                 );
             }
@@ -228,6 +249,8 @@ impl<'a> Inferencer<'a> {
             function_bindings: crate::semantic::FunctionReferences::new(&analysis.symbols),
             host_types: crate::HostTypeResolutionView::new(program, source, host_type_resolutions),
             loop_breaks: Vec::new(),
+            used_unknown_signature: false,
+            refined_declaration_signature: false,
         };
         inferencer.collect_host_type_definitions(host_contract);
         inferencer.collect_type_definitions(&program.statements, &mut declarations.1.to_vec());
@@ -298,9 +321,17 @@ impl<'a> Inferencer<'a> {
         ty.substitute(&bindings)
     }
 
-    fn run(mut self, program: &Program) -> InferenceResult {
+    fn run(
+        mut self,
+        program: &Program,
+    ) -> (
+        InferenceResult,
+        crate::semantic::DeclarationTypeResolver,
+        bool,
+    ) {
         let mut returns = Vec::new();
         self.statements(&program.statements, &mut returns);
+        let needs_repass = self.used_unknown_signature && self.refined_declaration_signature;
         let binding_spans = self
             .result
             .binding_types
@@ -382,7 +413,7 @@ impl<'a> Inferencer<'a> {
         }
         self.finish_scalar_patterns();
         self.result.expression_ids = self.expression_ids;
-        self.result
+        (self.result, self.declaration_types, needs_repass)
     }
 
     fn collect_type_definitions(&mut self, statements: &[Stmt], prefix: &mut Vec<String>) {
@@ -551,23 +582,40 @@ impl<'a> Inferencer<'a> {
                                     .as_ref()
                                     .map_or_else(|| target.clone(), signature_type)
                             });
+                        let inferred_signature = self
+                            .declaration_types
+                            .inherent_method_signature_by_definition(method.name_span);
+                        let (inferred_parameters, inferred_return) = match inferred_signature {
+                            Some(Type::Function {
+                                parameters: Some(params),
+                                return_type,
+                            }) => (Some(params), Some(*return_type)),
+                            _ => (None, None),
+                        };
                         let parameters = method
                             .parameters
                             .iter()
                             .filter(|parameter| parameter.name != "self")
-                            .map(|parameter| {
-                                parameter
-                                    .type_annotation
-                                    .as_ref()
-                                    .map_or(Type::Unknown, signature_type)
+                            .enumerate()
+                            .map(|(index, parameter)| {
+                                parameter.type_annotation.as_ref().map_or_else(
+                                    || {
+                                        inferred_parameters
+                                            .as_ref()
+                                            .and_then(|params| params.get(index))
+                                            .cloned()
+                                            .unwrap_or(Type::Unknown)
+                                    },
+                                    signature_type,
+                                )
                             })
                             .collect();
                         let function = Type::function(
                             parameters,
-                            method
-                                .return_type
-                                .as_ref()
-                                .map_or(Type::Unknown, signature_type),
+                            method.return_type.as_ref().map_or_else(
+                                || inferred_return.unwrap_or(Type::Unknown),
+                                signature_type,
+                            ),
                         );
                         let method_id = crate::semantic::SourceMethodId::new(
                             *span,

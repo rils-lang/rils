@@ -127,9 +127,21 @@ impl Inferencer<'_> {
         if ty == Type::Unknown {
             self.record_unresolved_path(id, expression);
         }
+        self.note_unknown_signature(&ty);
         self.remember_bound_receiver(id, &ty);
         self.result.expression_types_by_id.insert(id, ty.clone());
         ty
+    }
+
+    fn note_unknown_signature(&mut self, ty: &Type) {
+        if let Type::Function {
+            parameters: Some(parameters),
+            return_type,
+        } = ty
+            && (**return_type == Type::Unknown || parameters.contains(&Type::Unknown))
+        {
+            self.used_unknown_signature = true;
+        }
     }
 
     pub(super) fn require_value_type(&mut self, expression: &Expr, subject: &'static str) {
@@ -741,6 +753,7 @@ impl Inferencer<'_> {
                 if matches!(callee_type, Type::Function { .. }) {
                     self.unresolved.remove(&self.expression_ids.id(callee));
                 }
+                self.note_unknown_signature(&callee_type);
                 self.result
                     .expression_types_by_id
                     .insert(self.expression_ids.id(callee), callee_type.clone());

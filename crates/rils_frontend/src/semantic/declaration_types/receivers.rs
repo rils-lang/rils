@@ -141,16 +141,33 @@ impl InherentImplementation {
             } => Type::function(
                 parameters
                     .iter()
-                    .map(|ty| {
+                    .enumerate()
+                    .map(|(index, ty)| {
                         if *ty == Type::Unknown {
-                            Type::Unknown
+                            method
+                                .inferred_parameters
+                                .get(index)
+                                .and_then(|inferred| inferred.as_ref())
+                                .map(|inferred| {
+                                    resolve_impl_self(
+                                        &declarations.resolve_canonical(inferred),
+                                        &target,
+                                    )
+                                })
+                                .unwrap_or(Type::Unknown)
                         } else {
                             signature_type(ty)
                         }
                     })
                     .collect(),
                 if **return_type == Type::Unknown {
-                    Type::Unknown
+                    method
+                        .inferred_return
+                        .as_ref()
+                        .map(|inferred| {
+                            resolve_impl_self(&declarations.resolve_canonical(inferred), &target)
+                        })
+                        .unwrap_or(Type::Unknown)
                 } else {
                     signature_type(return_type)
                 },

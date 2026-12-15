@@ -676,7 +676,7 @@ impl Analyzer {
         self.type_references(program);
         let mut inference_functions = self.host_functions.clone();
         self.result.source_revisions = self.declaration_types.identities.revisions().clone();
-        let declaration_types = self.declaration_types.clone();
+        let mut declaration_types = self.declaration_types.clone();
         for (module, exports) in &self.module_exports {
             for export in exports {
                 let Some(Type::Function {
@@ -686,20 +686,34 @@ impl Analyzer {
                 else {
                     continue;
                 };
-                let declaration_module = export
-                    .module_path
-                    .split("::")
-                    .filter(|segment| !segment.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>();
-                let signature = FunctionSignature {
-                    parameters: parameters.as_ref().map(|types| {
-                        types
-                            .iter()
-                            .map(|ty| declaration_types.resolve(ty, &declaration_module))
-                            .collect()
-                    }),
-                    return_type: declaration_types.resolve(return_type, &declaration_module),
+                let signature = if let Some(span) = export.span
+                    && let Some(Type::Function {
+                        parameters,
+                        return_type,
+                    }) = declaration_types
+                        .function_by_definition(span)
+                        .map(|declaration| declaration.signature)
+                {
+                    FunctionSignature {
+                        parameters,
+                        return_type: *return_type,
+                    }
+                } else {
+                    let declaration_module = export
+                        .module_path
+                        .split("::")
+                        .filter(|segment| !segment.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    FunctionSignature {
+                        parameters: parameters.as_ref().map(|types| {
+                            types
+                                .iter()
+                                .map(|ty| declaration_types.resolve(ty, &declaration_module))
+                                .collect()
+                        }),
+                        return_type: declaration_types.resolve(return_type, &declaration_module),
+                    }
                 };
                 let paths = if module.is_empty() {
                     vec![export.name.clone(), format!("crate::{}", export.name)]
@@ -722,7 +736,7 @@ impl Analyzer {
             &inference_functions,
             host_type_resolutions,
             self.host_contract.as_ref(),
-            (&declaration_types, &self.module_path),
+            (&mut declaration_types, &self.module_path),
             &self.result,
         );
         self.result

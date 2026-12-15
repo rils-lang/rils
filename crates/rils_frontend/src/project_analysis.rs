@@ -151,6 +151,7 @@ fn analyze_project_snapshot(
         .as_deref_mut()
         .map(|cache| cache.first.for_exports(&exports, &units, &cache.unit_deps));
     let mut resolved_exports = inherited_exports.clone();
+    let mut inferred_signatures = Vec::new();
     for (index, unit @ (_, path, program)) in units.iter().enumerate() {
         let analysis = Pass::analyze(first_pass.as_deref_mut(), index, || {
             analyze_unit(unit, &exports).into_export_context()
@@ -162,7 +163,43 @@ fn analyze_project_snapshot(
             &mut resolved_exports,
             &declaration_types.packages,
         );
+        for symbol in &analysis.symbols {
+            if symbol.is_definition
+                && matches!(
+                    symbol.kind,
+                    crate::SymbolKind::Function | crate::SymbolKind::Method
+                )
+                && let Some(inferred_type) = &symbol.inferred_type
+            {
+                inferred_signatures.push((symbol.kind, symbol.span, inferred_type.clone()));
+            }
+        }
     }
+    for (kind, span, inferred_type) in &inferred_signatures {
+        match kind {
+            crate::SymbolKind::Function => {
+                declaration_types.update_inferred_function_signature(*span, inferred_type);
+            }
+            crate::SymbolKind::Method => {
+                declaration_types.update_inferred_inherent_method_signature(*span, inferred_type);
+            }
+            _ => {}
+        }
+    }
+    let analyze_unit = |(source, path, program): &module_cache::Unit, exports: &_| {
+        analyze_program_in_module_with_external_exports_and_host_types(
+            program,
+            *source,
+            host_functions,
+            host_types,
+            exports,
+            path,
+            crate::analysis::ModuleAnalysisContext {
+                host_contract,
+                declaration_types: Some(&declaration_types),
+            },
+        )
+    };
 
     crate::exports::extend_external_declarations(&mut resolved_exports, host_functions, host_types);
     let mut result = DocumentAnalysis::default();
