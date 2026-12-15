@@ -243,14 +243,22 @@ impl Inferencer<'_> {
                         &self.module_path,
                     ))
                 });
+                let initial_return = declared_return.clone().unwrap_or_else(|| {
+                    self.declaration_types
+                        .function_by_definition(*name_span)
+                        .and_then(|decl| match decl.signature {
+                            Type::Function { return_type, .. } if *return_type != Type::Unknown => {
+                                Some(*return_type)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(Type::Unknown)
+                });
                 self.scopes.last_mut().expect("scope exists").insert(
                     name.clone(),
                     Binding {
                         constructor: None,
-                        ty: Type::function(
-                            parameter_types.clone(),
-                            declared_return.clone().unwrap_or(Type::Unknown),
-                        ),
+                        ty: Type::function(parameter_types.clone(), initial_return),
                     },
                 );
                 let resolved = self.with_scope_value(|inferencer| {
@@ -308,6 +316,13 @@ impl Inferencer<'_> {
                     })
                     .collect();
                 let signature = Type::function(parameter_types, resolved.clone());
+                let resolved_signature = self.resolve_type(&signature);
+                if self
+                    .declaration_types
+                    .update_inferred_function_signature(*name_span, &resolved_signature)
+                {
+                    self.refined_declaration_signature = true;
+                }
                 self.result
                     .binding_types
                     .insert(*name_span, signature.clone());
@@ -343,6 +358,7 @@ impl Inferencer<'_> {
             Stmt::TypeAlias { .. } => Type::Unit,
             Stmt::Impl {
                 target,
+                trait_name,
                 methods,
                 generic_parameters,
                 span,
@@ -446,10 +462,67 @@ impl Inferencer<'_> {
                             })
                             .collect();
                         if !derived {
-                            inferencer.result.binding_types.insert(
-                                method.name_span,
-                                Type::function(parameter_types, resolved.clone()),
-                            );
+                            let method_signature =
+                                Type::function(parameter_types, resolved.clone());
+                            let resolved_method_signature =
+                                inferencer.resolve_type(&method_signature);
+                            inferencer
+                                .result
+                                .binding_types
+                                .insert(method.name_span, method_signature);
+                            if inferencer
+                                .declaration_types
+                                .update_inferred_inherent_method_signature(
+                                    method.name_span,
+                                    &resolved_method_signature,
+                                )
+                            {
+                                inferencer.refined_declaration_signature = true;
+                            }
+                            if let Type::Named {
+                                name: owner_name, ..
+                            } = &target
+                                && let Some(definition) = inferencer.types.get_mut(owner_name)
+                                && let Some(existing) = definition.methods.get_mut(
+                                    &crate::semantic::SourceMethodId::new(
+                                        *span,
+                                        trait_name.as_deref().unwrap_or_default(),
+                                        &method.name,
+                                    ),
+                                )
+                                && let (
+                                    Type::Function {
+                                        parameters: Some(existing_params),
+                                        return_type: existing_return,
+                                    },
+                                    Type::Function {
+                                        parameters: Some(inferred_params),
+                                        return_type: inferred_return,
+                                    },
+                                ) = (existing, &resolved_method_signature)
+                            {
+                                if **existing_return == Type::Unknown
+                                    && **inferred_return != Type::Unknown
+                                {
+                                    **existing_return = (**inferred_return).clone();
+                                }
+                                let offset = usize::from(
+                                    method
+                                        .parameters
+                                        .first()
+                                        .is_some_and(|parameter| parameter.name == "self"),
+                                );
+                                if let Some(non_self) = inferred_params.get(offset..)
+                                    && non_self.len() == existing_params.len()
+                                {
+                                    for (slot, inferred) in existing_params.iter_mut().zip(non_self)
+                                    {
+                                        if *slot == Type::Unknown && *inferred != Type::Unknown {
+                                            *slot = inferred.clone();
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if method.return_type.is_none() {
                             inferencer.hint_sites.push(HintSite::Return {

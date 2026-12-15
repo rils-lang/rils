@@ -5,6 +5,8 @@ use super::*;
 pub struct GenericFunctionDeclaration {
     pub parameters: Vec<crate::ast::GenericParameter>,
     pub signature: Type,
+    pub(super) inferred_return: Option<Type>,
+    pub(super) inferred_parameters: Vec<Option<Type>>,
     pub(super) module: Vec<String>,
 }
 
@@ -39,6 +41,27 @@ impl DeclarationTypeResolver {
             &self.qualify_projections(&declaration.signature, &bounds, &declaration.module),
             &declaration.module,
         );
+        // Inferred slots are already canonical; never rebind them in the
+        // declaring module (e.g. builtin `HashMap` inside a module with its
+        // own `struct HashMap`).
+        if let Type::Function {
+            parameters: Some(parameters),
+            return_type,
+        } = &mut declaration.signature
+        {
+            if **return_type == Type::Unknown
+                && let Some(inferred) = &declaration.inferred_return
+            {
+                **return_type = self.resolve_canonical(inferred);
+            }
+            for (slot, inferred) in parameters.iter_mut().zip(&declaration.inferred_parameters) {
+                if *slot == Type::Unknown
+                    && let Some(inferred) = inferred
+                {
+                    *slot = self.resolve_canonical(inferred);
+                }
+            }
+        }
         for parameter in &mut declaration.parameters {
             parameter.bounds = parameter
                 .bounds
@@ -71,7 +94,59 @@ impl DeclarationTypeResolver {
                         .collect(),
                     return_type.clone().unwrap_or(Type::Unknown),
                 ),
+                inferred_return: None,
+                inferred_parameters: vec![None; parameters.len()],
                 module: module.to_vec(),
             });
+    }
+
+    pub(crate) fn update_inferred_function_signature(
+        &mut self,
+        definition: crate::Span,
+        signature: &Type,
+    ) -> bool {
+        let Some(entry) = self.function_definitions.get_mut(&definition) else {
+            return false;
+        };
+        let (
+            Type::Function {
+                parameters: Some(entry_params),
+                return_type: entry_return,
+            },
+            Type::Function {
+                parameters: Some(inferred_params),
+                return_type: inferred_return,
+            },
+        ) = (&entry.signature, signature)
+        else {
+            return false;
+        };
+        let mut changed = false;
+        if **entry_return == Type::Unknown
+            && **inferred_return != Type::Unknown
+            && entry.inferred_return.as_ref() != Some(inferred_return.as_ref())
+        {
+            entry.inferred_return = Some((**inferred_return).clone());
+            changed = true;
+        }
+        if entry_params.len() == inferred_params.len() {
+            if entry.inferred_parameters.len() < entry_params.len() {
+                entry.inferred_parameters.resize(entry_params.len(), None);
+            }
+            for ((declared, slot), inferred) in entry_params
+                .iter()
+                .zip(entry.inferred_parameters.iter_mut())
+                .zip(inferred_params)
+            {
+                if *declared == Type::Unknown
+                    && *inferred != Type::Unknown
+                    && slot.as_ref() != Some(inferred)
+                {
+                    *slot = Some(inferred.clone());
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 }

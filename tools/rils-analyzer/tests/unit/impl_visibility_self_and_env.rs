@@ -346,3 +346,40 @@ fn std_env_module_and_var_error_complete_and_hover() {
         "expected `std::env` module hover, got: {hover}"
     );
 }
+
+#[test]
+fn analyzer_diagnoses_forward_inferred_unit_return_in_match_arm() {
+    let source = concat!(
+        "struct Config { term: string }\n",
+        "impl Config {\n",
+        "    pub fn grep(&self, res: Result<string, string>) -> Result<(), string> {\n",
+        "        match res {\n",
+        "            Ok(content) => run_grep_content(&self.term, content),\n",
+        "            Err(err) => Err(err),\n",
+        "        }\n",
+        "    }\n",
+        "}\n",
+        "fn run_grep_content(term: &str, content: string) {\n",
+        "    let _ = (term, content);\n",
+        "}\n",
+    );
+    let uri = "file:///forward-inferred-match-mismatch.rils".to_owned();
+    let server = test_server(&uri, source, HostContract::new());
+    let published = super::diagnostics(source, &server.documents[&uri].analysis);
+    let call_start = source
+        .find("run_grep_content(&self.term, content)")
+        .unwrap();
+    let call_end = call_start + "run_grep_content(&self.term, content)".len();
+    let [start_line, start_char] = position(source, call_start);
+    let [end_line, end_char] = position(source, call_end);
+    assert!(
+        published.iter().any(|diag| {
+            diag["message"].as_str() == Some("match arm expects `Result<(), string>`, found `()`")
+                && diag["range"]["start"]["line"] == start_line
+                && diag["range"]["start"]["character"] == start_char
+                && diag["range"]["end"]["line"] == end_line
+                && diag["range"]["end"]["character"] == end_char
+        }),
+        "expected precise match arm mismatch diagnostic, got: {published:?}"
+    );
+}

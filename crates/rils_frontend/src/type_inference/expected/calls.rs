@@ -345,18 +345,20 @@ impl Inferencer<'_> {
         let resolved_return = self
             .declaration_types
             .resolve_canonical(&return_type.substitute(&substitutions));
-        let member_return =
-            if matches!(callee, Expr::Member { .. }) && !return_type.is_concrete_type() {
-                if resolved_return.is_type_witness() {
-                    Some(resolved_return)
-                } else if expected.is_type_witness() {
-                    Some(expected.clone())
-                } else {
-                    None
-                }
+        let member_return = if matches!(callee, Expr::Member { .. })
+            && *return_type != Type::Unknown
+            && !return_type.is_concrete_type()
+        {
+            if resolved_return.is_type_witness() {
+                Some(resolved_return)
+            } else if expected.is_type_witness() {
+                Some(expected.clone())
             } else {
                 None
-            };
+            }
+        } else {
+            None
+        };
         if let Some(final_return) = member_return {
             self.result.expression_types_by_id.insert(
                 callee_id,
@@ -369,7 +371,7 @@ impl Inferencer<'_> {
                 ),
             );
             self.record_compatible_type(expression, &final_return);
-        } else {
+        } else if *return_type != Type::Unknown {
             self.record_compatible_type(expression, expected);
         }
     }

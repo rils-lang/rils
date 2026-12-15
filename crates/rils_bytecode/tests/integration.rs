@@ -30,6 +30,7 @@ mod exclusive_mut_borrow;
 mod exported_callback_functions;
 mod extension_package;
 mod external_function_exports;
+mod forward_inferred_returns;
 mod function_value_references;
 mod generic_bindings;
 mod generic_callee_identity;

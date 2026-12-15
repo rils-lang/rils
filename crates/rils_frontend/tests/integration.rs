@@ -22,6 +22,7 @@ mod document_views;
 mod enum_pattern_identities;
 mod exclusive_mut_borrow;
 mod format_contracts;
+mod forward_inferred_returns;
 mod generic_callee_identity;
 mod generic_enum_inference;
 mod generic_functions;
