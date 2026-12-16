@@ -235,11 +235,57 @@ impl DeclarationTypeResolver {
         }
     }
 
+    fn is_visible_prelude_type_or_trait(&self, module: &[String], segments: &[String]) -> bool {
+        if segments.len() != 1 || !self.packages.package_root(module).is_empty() {
+            return false;
+        }
+        let owner = module.join("::");
+        let name = &segments[0];
+        if self
+            .exports
+            .get(&owner)
+            .is_some_and(|entries| entries.iter().any(|entry| entry.name == *name))
+            || self
+                .imports
+                .get(&owner)
+                .is_some_and(|entries| entries.iter().any(|(binding, _, _)| binding == name))
+        {
+            return false;
+        }
+        self.exports.get("").is_some_and(|entries| {
+            entries.iter().any(|export| {
+                export.name == *name
+                    && export.is_prelude
+                    && matches!(
+                        export.kind,
+                        crate::analysis::SymbolKind::Type | crate::analysis::SymbolKind::Trait
+                    )
+            })
+        })
+    }
+
+    fn is_visible_type_or_trait_export(&self, module: &[String], segments: &[String]) -> bool {
+        if let Some(export) = self.resolve_export(module, segments) {
+            return matches!(
+                export.kind,
+                crate::analysis::SymbolKind::Type | crate::analysis::SymbolKind::Trait
+            );
+        }
+        self.is_visible_prelude_type_or_trait(module, segments)
+    }
+
     /// Rejects private type paths used outside their declaring module tree.
     /// This checks source paths before transparent aliases are expanded.
     pub fn inaccessible_type_path(&self, name: &str, module: &[String]) -> Option<String> {
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        if self.resolve_export(module, &segments).is_some() {
+        if self.resolve_export(module, &segments).is_some()
+            || self.is_visible_prelude_type_or_trait(module, &segments)
+        {
+            return None;
+        }
+        if segments.len() >= 2
+            && self.is_visible_type_or_trait_export(module, &segments[..segments.len() - 1])
+        {
             return None;
         }
         let path = self.path(name, module, &mut HashSet::new()).or_else(|| {
@@ -247,7 +293,10 @@ impl DeclarationTypeResolver {
             self.path(owner, module, &mut HashSet::new())
         })?;
         if name.contains("::")
-            && let Some(binding) = self.inaccessible_source_binding(name, module)
+            && let Some(binding) = self.inaccessible_source_binding(name, module).or_else(|| {
+                let (owner, _) = name.rsplit_once("::")?;
+                self.inaccessible_source_binding(owner, module)
+            })
         {
             return Some(binding);
         }

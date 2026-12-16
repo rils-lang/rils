@@ -255,9 +255,14 @@ pub(in crate::interpreter) fn resolve_bound_type_path(
         return native_declared_member(declaration.path, member, span);
     }
     if let Type::Named { name, .. } = &target {
-        let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        let declaration =
-            super::super::execution::resolve_visible_declaration(&path, environment, span)?;
+        let declaration = environment.borrow().canonical_declaration(name);
+        let declaration = match declaration {
+            Some(declaration) => declaration,
+            None => {
+                let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+                super::super::execution::resolve_visible_declaration(&path, environment, span)?
+            }
+        };
         return resolve_associated_path(
             declaration,
             &target,
@@ -498,12 +503,16 @@ pub(super) fn resolve_qualified_path(
     environment: &EnvironmentRef,
     span: Span,
 ) -> Result<Value, RuntimeError> {
-    let trait_path = trait_name
-        .split("::")
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let trait_value =
-        super::super::execution::resolve_visible_declaration(&trait_path, environment, span)?;
+    let trait_value = match environment.borrow().canonical_declaration(trait_name) {
+        Some(declaration) => declaration,
+        None => {
+            let trait_path = trait_name
+                .split("::")
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            super::super::execution::resolve_visible_declaration(&trait_path, environment, span)?
+        }
+    };
     let crate::value::Declaration::TraitType(definition) = trait_value else {
         return Err(RuntimeError::new(
             format!("`{trait_name}` is not a trait"),
