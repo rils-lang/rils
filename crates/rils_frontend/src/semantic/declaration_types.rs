@@ -361,7 +361,26 @@ impl DeclarationTypeResolver {
         programs: impl IntoIterator<Item = (&'a [String], &'a Program)>,
         graph: &crate::ModuleGraph,
     ) -> Self {
-        Self::from_programs_in_packages(programs, crate::exports::PackageScopes::for_graph(graph))
+        let programs = programs.into_iter().collect::<Vec<_>>();
+        let mut packages = crate::exports::PackageScopes::for_graph(graph);
+        if graph.modules().next().is_some() {
+            let prelude_sources = programs
+                .iter()
+                .filter(|(module, _)| module.is_empty())
+                .flat_map(|(_, program)| {
+                    program
+                        .statements
+                        .iter()
+                        .map(|statement| statement.span().source)
+                })
+                .filter(|source| {
+                    *source != crate::SourceId::UNKNOWN
+                        && graph.module_for_source(*source).is_none()
+                })
+                .collect();
+            packages.set_prelude_sources(prelude_sources);
+        }
+        Self::from_programs_in_packages(programs, packages)
     }
 
     fn from_programs_in_packages<'a>(

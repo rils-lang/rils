@@ -370,3 +370,179 @@ fn main() -> i32 {
         assert!(err.contains("provided by both"), "{err}");
     }
 }
+
+#[test]
+fn reexported_types_allow_associated_functions_and_variants_across_private_modules() {
+    let ws = TempDir::new("facade-types");
+    let color = ws.root.join("color");
+    let app = ws.root.join("app");
+    fs::create_dir_all(color.join("src")).unwrap();
+    fs::create_dir_all(app.join("src")).unwrap();
+
+    fs::write(
+        color.join("rils.toml"),
+        "[project]\nname = \"color\"\nsrc = \"src\"\n",
+    )
+    .unwrap();
+    fs::write(
+        color.join("src/lib.rils"),
+        r#"
+mod internal;
+
+pub use crate::internal::{Alpha, Rgba8, Space, Srgb, Tag, space_code};
+"#,
+    )
+    .unwrap();
+    fs::write(color.join("src/prelude.rils"), "pub use crate::Rgba8;\n").unwrap();
+    fs::write(
+        color.join("src/internal.rils"),
+        r#"
+pub struct Rgba8 {
+    pub r: i32,
+    pub g: i32,
+    pub b: i32,
+}
+
+impl Rgba8 {
+    pub fn from_rgb(r: i32, g: i32, b: i32) -> Self {
+        Rgba8 { r: r, g: g, b: b }
+    }
+
+    fn secret_ctor() -> Self {
+        Rgba8 { r: 99, g: 99, b: 99 }
+    }
+}
+
+pub trait Space {
+    fn id() -> i32;
+}
+
+pub struct Srgb {}
+
+impl Space for Srgb {
+    fn id() -> i32 {
+        7
+    }
+}
+
+pub struct Alpha<CS> {
+    pub value: i32,
+}
+
+impl<CS> Alpha<CS> {
+    pub fn from_value(value: i32) -> Self {
+        Alpha { value: value }
+    }
+}
+
+// Parameter `color` intentionally shadows the package name `color` while calling `CS::id()`.
+pub fn space_code<CS: Space>(color: Alpha<CS>) -> i32 {
+    color.value + CS::id()
+}
+
+pub enum Tag {
+    Srgb,
+    Oklch,
+}
+
+impl Tag {
+    pub fn code(&self) -> i32 {
+        match self {
+            Tag::Srgb => 1,
+            Tag::Oklch => 2,
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        color.join("src/main.rils"),
+        r#"
+use color::{Alpha, Rgba8, Srgb, Tag, space_code};
+
+fn main() -> i32 {
+    let a = Rgba8::from_rgb(1, 2, 3);
+    let b = color::Rgba8::from_rgb(4, 5, 6);
+    let g = Alpha::<Srgb>::from_value(5);
+    a.r + a.g + a.b + b.r + b.g + b.b + space_code(g) + Tag::Oklch.code()
+}
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        app.join("rils.toml"),
+        "[project]\nname = \"app\"\nsrc = \"src\"\n\n[dependencies]\ncolor = { path = \"../color\", prelude = true }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("src/sub.rils"),
+        r#"
+// Uses `Rgba8` solely through `color/src/prelude.rils` from inside a submodule.
+pub fn via_prelude() -> i32 {
+    let c: Rgba8 = Rgba8::from_rgb(10, 20, 30);
+    c.r + c.g + c.b
+}
+"#,
+    )
+    .unwrap();
+    let app_main = app.join("src/main.rils");
+    fs::write(
+        &app_main,
+        r#"
+mod sub;
+
+use color::{Alpha, Srgb, Tag, space_code};
+
+fn main() -> i32 {
+    let a = Rgba8::from_rgb(1, 2, 3);
+    let b = color::Rgba8::from_rgb(4, 5, 6);
+    let g = Alpha::<Srgb>::from_value(5);
+    let t = match color::Tag::Srgb {
+        Tag::Srgb => 7,
+        Tag::Oklch => 0,
+    };
+    a.r + a.g + a.b + b.r + b.g + b.b + space_code(g) + t + crate::sub::via_prelude()
+}
+"#,
+    )
+    .unwrap();
+
+    // Dual-target `color/src/main.rils`: (1+2+3) + (4+5+6) + (5+7) + 2 = 35.
+    assert_eq!(eval_all_backends(&color.join("src/main.rils")), 35);
+    // Consumer `app/src/main.rils`: (1+2+3) + (4+5+6) + (5+7) + 7 + (10+20+30) = 100.
+    assert_eq!(eval_all_backends(&app_main), 100);
+
+    // Negative boundaries must still be rejected in both backends.
+    let rejected: &[(&str, &str)] = &[
+        (
+            "fn main() -> i32 { color::internal::Rgba8::from_rgb(1, 2, 3).r }\n",
+            "private",
+        ),
+        ("fn main() -> i32 { Rgba8::secret_ctor().r }\n", "private"),
+        (
+            "pub mod leak { use color::Tag; }\nfn main() -> i32 { leak::Tag::Srgb.code() }\n",
+            "private",
+        ),
+    ];
+    for (source, expected) in rejected {
+        fs::write(&app_main, source).unwrap();
+        let interp_err = Engine::new()
+            .eval_file_value(&app_main)
+            .expect_err(&format!("interpreter accepted invalid case:\n{source}"))
+            .to_string();
+        let compile_err = compile_file(&app_main)
+            .err()
+            .unwrap_or_else(|| panic!("compiler accepted invalid case:\n{source}"))
+            .to_string();
+        assert!(
+            interp_err.contains(expected),
+            "interpreter expected `{expected}` for:\n{source}\ngot:\n{interp_err}"
+        );
+        assert!(
+            compile_err.contains(expected),
+            "compiler expected `{expected}` for:\n{source}\ngot:\n{compile_err}"
+        );
+    }
+}
