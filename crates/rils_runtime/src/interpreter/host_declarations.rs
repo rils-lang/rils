@@ -19,7 +19,7 @@ impl Interpreter {
                     .map(|decl| decl.name.clone()),
             )
             .collect();
-        let mut declarations = environment.declaration_types();
+        let mut declarations = (*environment.declaration_types()).clone();
         for (name, ty) in environment.local_binding_types() {
             declarations.set_session_binding_type(name, ty);
         }

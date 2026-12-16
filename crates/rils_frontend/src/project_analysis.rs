@@ -104,6 +104,11 @@ fn analyze_project_snapshot(
         modules,
     );
     declaration_types.identities = syntax.identities.clone();
+    for name in host_types {
+        if !declaration_types.is_declared_type(name) {
+            declaration_types.extend_host_type(name, true);
+        }
+    }
     if let Some(host) = host_contract {
         declaration_types.extend_host_contract(host);
     }
@@ -125,6 +130,9 @@ fn analyze_project_snapshot(
         );
     }
     crate::exports::extend_external_declarations(&mut exports, host_functions, host_types);
+    for (_, _, program) in &units {
+        crate::exports::mark_language_functions(&mut exports, program);
+    }
     resolve_package_reexports(
         &mut exports,
         units
@@ -132,6 +140,16 @@ fn analyze_project_snapshot(
             .map(|(_, path, program)| (path.as_slice(), program)),
         &declaration_types.packages,
     );
+    declaration_types.extend_exports(&exports);
+    let pass1_shared = crate::analysis::ProjectPassShared {
+        lookup: std::sync::Arc::new(crate::analysis::ExportLookup::from_exports(&exports)),
+        inference_functions: std::sync::Arc::new(crate::analysis::build_inference_functions(
+            host_functions,
+            &exports,
+            &declaration_types,
+        )),
+        exports: std::sync::Arc::new(exports),
+    };
 
     let analyze_unit = |(source, path, program): &module_cache::Unit, exports: &_| {
         analyze_program_in_module_with_external_exports_and_host_types(
@@ -144,17 +162,21 @@ fn analyze_project_snapshot(
             crate::analysis::ModuleAnalysisContext {
                 host_contract,
                 declaration_types: Some(&declaration_types),
+                mode: crate::analysis::AnalysisMode::ExportOnly,
+                project_shared: Some(&pass1_shared),
             },
         )
     };
-    let mut first_pass = cache
-        .as_deref_mut()
-        .map(|cache| cache.first.for_exports(&exports, &units, &cache.unit_deps));
+    let mut first_pass = cache.as_deref_mut().map(|cache| {
+        cache
+            .first
+            .for_exports(&pass1_shared.exports, &units, &cache.unit_deps)
+    });
     let mut resolved_exports = inherited_exports.clone();
     let mut inferred_signatures = Vec::new();
     for (index, unit @ (_, path, program)) in units.iter().enumerate() {
         let analysis = Pass::analyze(first_pass.as_deref_mut(), index, || {
-            analyze_unit(unit, &exports).into_export_context()
+            analyze_unit(unit, &pass1_shared.exports).into_export_context()
         });
         collect_package_exports(
             program,
@@ -186,22 +208,10 @@ fn analyze_project_snapshot(
             _ => {}
         }
     }
-    let analyze_unit = |(source, path, program): &module_cache::Unit, exports: &_| {
-        analyze_program_in_module_with_external_exports_and_host_types(
-            program,
-            *source,
-            host_functions,
-            host_types,
-            exports,
-            path,
-            crate::analysis::ModuleAnalysisContext {
-                host_contract,
-                declaration_types: Some(&declaration_types),
-            },
-        )
-    };
-
     crate::exports::extend_external_declarations(&mut resolved_exports, host_functions, host_types);
+    for (_, _, program) in &units {
+        crate::exports::mark_language_functions(&mut resolved_exports, program);
+    }
     let mut result = DocumentAnalysis::default();
     result
         .diagnostics
@@ -213,15 +223,43 @@ fn analyze_project_snapshot(
             .map(|(_, path, program)| (path.as_slice(), program)),
         &declaration_types.packages,
     ));
+    declaration_types.extend_exports(&resolved_exports);
+    let pass2_shared = crate::analysis::ProjectPassShared {
+        lookup: std::sync::Arc::new(crate::analysis::ExportLookup::from_exports(
+            &resolved_exports,
+        )),
+        inference_functions: std::sync::Arc::new(crate::analysis::build_inference_functions(
+            host_functions,
+            &resolved_exports,
+            &declaration_types,
+        )),
+        exports: std::sync::Arc::new(resolved_exports),
+    };
+    let analyze_unit = |(source, path, program): &module_cache::Unit, exports: &_| {
+        analyze_program_in_module_with_external_exports_and_host_types(
+            program,
+            *source,
+            host_functions,
+            host_types,
+            exports,
+            path,
+            crate::analysis::ModuleAnalysisContext {
+                host_contract,
+                declaration_types: Some(&declaration_types),
+                mode: crate::analysis::AnalysisMode::ProjectModule,
+                project_shared: Some(&pass2_shared),
+            },
+        )
+    };
     let mut documents = HashMap::new();
     let mut second_pass = cache.as_deref_mut().map(|cache| {
         cache
             .second
-            .for_exports(&resolved_exports, &units, &cache.unit_deps)
+            .for_exports(&pass2_shared.exports, &units, &cache.unit_deps)
     });
     for (index, unit @ (source, _, program)) in units.iter().enumerate() {
         let analysis = Pass::analyze(second_pass.as_deref_mut(), index, || {
-            analyze_unit(unit, &resolved_exports)
+            analyze_unit(unit, &pass2_shared.exports)
         });
         for source in program
             .statements
@@ -261,8 +299,12 @@ fn analyze_project_snapshot(
         .map(|(_, path, program)| (path.as_slice(), program))
         .collect::<Vec<_>>();
     crate::callable_analysis::refresh(&resolution_units, &declaration_types, &mut result);
-    let trait_check =
-        crate::trait_check::analyze_project(&trait_units, &result.def_map, host_types);
+    let trait_check = crate::trait_check::analyze_project_with_resolver(
+        &trait_units,
+        &result.def_map,
+        host_types,
+        &declaration_types,
+    );
     result
         .impl_coherence_diagnostics
         .extend(trait_check.coherence_diagnostics);

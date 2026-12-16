@@ -1,6 +1,6 @@
 //! Declaration context shared by owned native calls and storage boundaries.
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 use crate::{
     Type,
@@ -19,6 +19,8 @@ pub struct NativeOwnedContext {
     pub structs: Vec<Rc<StructType>>,
     pub enums: Vec<Rc<EnumType>>,
     pub hosts: Vec<Rc<HostType>>,
+    #[doc(hidden)]
+    pub layout_cache: Option<Rc<RefCell<RecordLayoutResolver>>>,
 }
 
 impl NativeOwnedContext {
@@ -33,12 +35,7 @@ impl NativeOwnedContext {
     }
 
     pub fn from_environment(environment: &Environment) -> Self {
-        let (structs, enums) = environment.visible_type_definitions();
-        Self {
-            structs,
-            enums,
-            hosts: environment.visible_host_definitions(),
-        }
+        environment.cached_native_context()
     }
 
     pub fn layout(&self, ty: &Type) -> Result<Rc<DynamicLayout>, String> {
@@ -46,7 +43,12 @@ impl NativeOwnedContext {
     }
 
     pub fn storage(&self) -> TypedStorageContext<'_> {
-        TypedStorageContext::with_hosts(&self.structs, &self.enums, &self.hosts)
+        TypedStorageContext::with_hosts_and_cache(
+            &self.structs,
+            &self.enums,
+            &self.hosts,
+            self.layout_cache.as_deref(),
+        )
     }
 
     pub fn empty_collection(&self, ty: &Type) -> Result<Value, String> {

@@ -65,6 +65,7 @@ pub fn analyze_module_with_host(
         host,
         external_exports,
         None,
+        crate::analysis::AnalysisMode::Standalone,
     )
 }
 
@@ -84,6 +85,28 @@ pub fn analyze_module_with_host_and_declarations(
         host,
         external_exports,
         Some(declarations),
+        crate::analysis::AnalysisMode::Standalone,
+    )
+}
+
+/// Analyze an editor document or recovered edit without eagerly populating member
+/// completion tables for every expression; callers query `member_completions_for` on demand.
+pub fn analyze_module_with_host_and_declarations_for_editor(
+    program: &Program,
+    source_id: SourceId,
+    module_path: &[String],
+    host: &HostContract,
+    external_exports: &crate::exports::ExportTable,
+    declarations: &crate::semantic::DeclarationTypeResolver,
+) -> DocumentAnalysis {
+    analyze_module_with_context(
+        program,
+        source_id,
+        module_path,
+        host,
+        external_exports,
+        Some(declarations),
+        crate::analysis::AnalysisMode::EditorStandalone,
     )
 }
 
@@ -94,6 +117,7 @@ fn analyze_module_with_context(
     host: &HostContract,
     external_exports: &crate::exports::ExportTable,
     declarations: Option<&crate::semantic::DeclarationTypeResolver>,
+    mode: crate::analysis::AnalysisMode,
 ) -> DocumentAnalysis {
     let signatures = host.signatures();
     let host_types = host
@@ -110,6 +134,8 @@ fn analyze_module_with_context(
         crate::analysis::ModuleAnalysisContext {
             host_contract: Some(host),
             declaration_types: declarations,
+            mode,
+            project_shared: None,
         },
     )
 }

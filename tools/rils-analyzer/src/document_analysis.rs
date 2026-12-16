@@ -12,7 +12,9 @@ impl Server {
     pub(crate) fn analyze_source(
         &self,
         source_id: SourceId,
-        external_exports: &HashMap<String, Vec<rils_frontend::analysis::ExternalModuleExport>>,
+        external_exports: Option<
+            &HashMap<String, Vec<rils_frontend::analysis::ExternalModuleExport>>,
+        >,
     ) -> Result<Arc<DocumentAnalysis>, FrontendError> {
         let program = self
             .compilation
@@ -26,9 +28,16 @@ impl Server {
         {
             return Ok(document.clone());
         }
+        let owned_exports;
+        let exports = match external_exports {
+            Some(exports) => exports,
+            None => {
+                owned_exports = self.external_exports_for_source(source_id);
+                owned_exports.as_ref()
+            }
+        };
         Ok(Arc::new(
-            self.analyze_program(source_id, program, external_exports, true)
-                .0,
+            self.analyze_program(source_id, program, exports, true).0,
         ))
     }
 
@@ -37,14 +46,12 @@ impl Server {
         source_id: SourceId,
         text: &str,
         external_exports: &rils_frontend::exports::ExportTable,
-    ) -> Result<DocumentAnalysis, FrontendError> {
+    ) -> Result<(DocumentAnalysis, DeclarationTypeResolver), FrontendError> {
         let tokens = lex_with_source_id(text, source_id).map_err(FrontendError::Lex)?;
         let program = self
             .parse_tokens(source_id, tokens)
             .map_err(FrontendError::Parse)?;
-        Ok(self
-            .analyze_program(source_id, &program, external_exports, false)
-            .0)
+        Ok(self.analyze_program(source_id, &program, external_exports, false))
     }
 
     pub(super) fn analyze_program(
@@ -73,7 +80,7 @@ impl Server {
         if persistent {
             declarations.retain_source_identities(self.compilation.sources(), program);
         }
-        let mut analysis = rils_frontend::analyze_module_with_host_and_declarations(
+        let mut analysis = rils_frontend::analyze_module_with_host_and_declarations_for_editor(
             program,
             source_id,
             &module_path,

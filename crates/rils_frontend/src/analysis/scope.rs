@@ -26,12 +26,15 @@ pub(super) struct LexicalScope {
 
 impl Analyzer {
     pub(super) fn record_scope(&mut self, span: Span) {
-        if !self.inside_derive {
+        if self.mode != AnalysisMode::ExportOnly && !self.inside_derive {
             self.record_scope_at(span, self.scopes.len() - 1);
         }
     }
 
     pub(super) fn record_root_scopes(&mut self, span: Span) {
+        if self.mode == AnalysisMode::ExportOnly {
+            return;
+        }
         for depth in 0..self.scopes.len() {
             self.record_scope_at(span, depth);
         }
@@ -59,11 +62,9 @@ impl Analyzer {
                         )
                     })
                     && !rils_builtins::builtin_module_members("prelude").contains(&name.as_str());
-                let export = self.module_exports.values().flatten().find(|export| {
-                    (definition.span.is_some() && export.span == definition.span)
-                        || (definition.external_function.is_some()
-                            && export.external_function == definition.external_function)
-                });
+                let export = self
+                    .export_lookup
+                    .get_for_definition(definition.span, definition.external_function.as_ref());
                 VisibleName {
                     module_data: export.is_some_and(|e| e.kind == SymbolKind::Variable),
                     is_non_prelude_builtin,
@@ -100,6 +101,58 @@ impl DocumentAnalysis {
             .map(|scope| scope.module.as_slice())
     }
 
+    /// Look up a single visible name at `(source, offset)` without cloning unrelated bindings.
+    pub(super) fn lookup_visible_name(
+        &self,
+        source: SourceId,
+        offset: usize,
+        target_name: &str,
+        defs_by_id: &HashMap<SymbolId, usize>,
+        defs_by_span: &HashMap<Span, usize>,
+    ) -> Option<VisibleName> {
+        let mut scopes = self
+            .lexical_scopes
+            .iter()
+            .filter(|scope| {
+                scope.span.source == source && scope.span.start <= offset && offset < scope.span.end
+            })
+            .collect::<Vec<_>>();
+        scopes.sort_by_key(|scope| std::cmp::Reverse(scope.depth));
+        let module = scopes.first().map(|scope| &scope.module);
+        for scope in scopes {
+            for name in &scope.names {
+                if name.name != target_name {
+                    continue;
+                }
+                if !name.module_data
+                    && matches!(name.kind, SymbolKind::Variable | SymbolKind::Parameter)
+                    && (Some(&scope.module) != module
+                        || name
+                            .definition_span
+                            .is_some_and(|span| span.source == source && span.end > offset))
+                {
+                    continue;
+                }
+                let mut result = name.clone();
+                let symbol = result
+                    .definition_id
+                    .and_then(|id| defs_by_id.get(&id).copied())
+                    .or_else(|| {
+                        result
+                            .definition_span
+                            .and_then(|span| defs_by_span.get(&span).copied())
+                    })
+                    .map(|idx| &self.symbols[idx]);
+                if let Some(symbol) = symbol {
+                    result.inferred_type = symbol.inferred_type.clone().or(result.inferred_type);
+                    result.detail = symbol.detail.clone().or(result.detail);
+                }
+                return Some(result);
+            }
+        }
+        None
+    }
+
     /// Visible bindings, with inner scopes taking precedence and later locals excluded.
     /// Definition identities are retained through aliases and glob imports.
     pub fn visible_names(&self, source: SourceId, offset: usize) -> Vec<VisibleName> {
@@ -112,6 +165,17 @@ impl DocumentAnalysis {
             .collect::<Vec<_>>();
         scopes.sort_by_key(|scope| std::cmp::Reverse(scope.depth));
         let module = scopes.first().map(|scope| &scope.module);
+        let mut defs_by_id = HashMap::new();
+        let mut defs_by_span = HashMap::new();
+        for (idx, symbol) in self.symbols.iter().enumerate() {
+            if !symbol.is_definition {
+                continue;
+            }
+            if let Some(id) = symbol.symbol_id {
+                defs_by_id.entry(id).or_insert(idx);
+            }
+            defs_by_span.entry(symbol.span).or_insert(idx);
+        }
         let mut seen = HashSet::new();
         let mut result = Vec::new();
         for scope in scopes {
@@ -129,12 +193,15 @@ impl DocumentAnalysis {
                     continue;
                 }
                 let mut name = name.clone();
-                if let Some(symbol) = self.symbols.iter().find(|symbol| {
-                    symbol.is_definition
-                        && (name.definition_id.is_some() && symbol.symbol_id == name.definition_id
-                            || name.definition_span.is_some()
-                                && Some(symbol.span) == name.definition_span)
-                }) {
+                let symbol = name
+                    .definition_id
+                    .and_then(|id| defs_by_id.get(&id).copied())
+                    .or_else(|| {
+                        name.definition_span
+                            .and_then(|span| defs_by_span.get(&span).copied())
+                    })
+                    .map(|idx| &self.symbols[idx]);
+                if let Some(symbol) = symbol {
                     name.inferred_type = symbol.inferred_type.clone().or(name.inferred_type);
                     name.detail = symbol.detail.clone().or(name.detail);
                 }

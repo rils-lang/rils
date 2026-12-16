@@ -118,8 +118,8 @@ impl ExpressionIdentityMap {
             &mut |expression, _, _| original_ids.push(self.id(expression)),
         );
         let mut remapped = Self {
-            ids: self.ids.clone(),
-            by_node: HashMap::new(),
+            ids: ExpressionIds::default(),
+            by_node: HashMap::with_capacity(original_ids.len()),
         };
         let mut next = original_ids.into_iter();
         visit_statements(
@@ -130,6 +130,9 @@ impl ExpressionIdentityMap {
                 let id = next
                     .next()
                     .expect("cloned function body must preserve expression structure");
+                let span = expression.span();
+                remapped.ids.by_span.entry(span).or_default().push(id);
+                remapped.ids.spans.insert(id, span);
                 remapped.by_node.insert(expression as *const Expr, id);
             },
         );

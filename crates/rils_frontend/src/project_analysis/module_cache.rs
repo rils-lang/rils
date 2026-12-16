@@ -57,7 +57,7 @@ impl ModuleCache {
             self.first.units.fill(None);
             self.second.units.fill(None);
         } else {
-            let changed_id_sources = self.identities.changed_sources(&syntax.identities);
+            let changed_id_sources = self.identities.changed_id_sets(&syntax.identities);
             let mut changed_decl_indices = Vec::new();
             for (i, (source, _, new_program)) in units.iter().enumerate() {
                 if !same_declarations(&self.units[i].2, new_program)

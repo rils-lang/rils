@@ -255,45 +255,76 @@ impl DeclarationTypeResolver {
             }
         }
         let mut candidates = Vec::new();
-        for declaration in &self.implementations {
-            let declared_trait = self.resolve(&declaration.trait_type, &declaration.module);
-            let Some(mut bindings) = self.implementation_bindings(declaration, target, owner)
-            else {
-                continue;
-            };
-            for associated in &self.associated_definitions(declaration) {
-                if associated.name != name || associated.generic_parameters.len() != arguments.len()
-                {
-                    continue;
-                }
-                bindings.insert("Self".into(), target.clone());
-                bindings.extend(
-                    associated
-                        .generic_parameters
+        let mut inspect_impl =
+            |declaration: &obligations::ImplementationDeclaration,
+             header: Option<&cache::ResolvedImplHeader>| {
+                let Some(mut bindings) = (match header {
+                    Some(h) => {
+                        self.implementation_bindings_with_header(declaration, h, target, owner)
+                    }
+                    None => self.implementation_bindings(declaration, target, owner),
+                }) else {
+                    return;
+                };
+                let declared_trait = header
+                    .map(|h| h.trait_type.clone())
+                    .unwrap_or_else(|| self.resolve(&declaration.trait_type, &declaration.module));
+                for associated in &self.associated_definitions(declaration) {
+                    if associated.name != name
+                        || associated.generic_parameters.len() != arguments.len()
+                    {
+                        continue;
+                    }
+                    bindings.insert("Self".into(), target.clone());
+                    bindings.extend(
+                        associated
+                            .generic_parameters
+                            .iter()
+                            .map(|p| p.name.clone())
+                            .zip(arguments.iter().cloned()),
+                    );
+                    let bounds = declaration
+                        .parameters
                         .iter()
-                        .map(|p| p.name.clone())
-                        .zip(arguments.iter().cloned()),
-                );
-                let bounds = declaration
-                    .parameters
-                    .iter()
-                    .chain(&associated.generic_parameters)
-                    .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
-                    .collect();
-                let value = self.qualify_projections_inner(
-                    associated.value.as_ref()?,
-                    &bounds,
-                    &declaration.module,
-                    visiting,
-                );
-                let value = crate::trait_defaults::resolve_associated_type(
-                    value,
-                    target,
-                    &declared_trait.to_string(),
-                    &[],
-                )
-                .substitute(&bindings);
-                candidates.push(self.expand(&value, &declaration.module, visiting));
+                        .chain(&associated.generic_parameters)
+                        .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+                        .collect();
+                    let Some(value) = associated.value.as_ref() else {
+                        continue;
+                    };
+                    let value = self.qualify_projections_inner(
+                        value,
+                        &bounds,
+                        &declaration.module,
+                        visiting,
+                    );
+                    let value = crate::trait_defaults::resolve_associated_type(
+                        value,
+                        target,
+                        &declared_trait.to_string(),
+                        &[],
+                    )
+                    .substitute(&bindings);
+                    candidates.push(self.expand(&value, &declaration.module, visiting));
+                }
+            };
+        if let Some(index) = self.impl_index() {
+            if let Some(indices) = index.by_assoc_type.get(name) {
+                let owner_key = owner.and_then(|o| self.trait_head_key(o));
+                for &idx in indices {
+                    let header = &index.headers[idx];
+                    if let Some(ref ok) = owner_key
+                        && let Some(dk) = self.trait_head_key(&header.trait_type)
+                        && dk != *ok
+                    {
+                        continue;
+                    }
+                    inspect_impl(&self.implementations[idx], Some(header));
+                }
+            }
+        } else {
+            for declaration in &self.implementations {
+                inspect_impl(declaration, None);
             }
         }
         if candidates.len() == 1 {

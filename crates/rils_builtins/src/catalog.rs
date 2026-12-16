@@ -215,7 +215,11 @@ pub use crate::native_definitions::float::INTRINSICS as FLOAT_INTRINSICS;
 pub use crate::native_definitions::integer::INTRINSICS as INTEGER_INTRINSICS;
 
 pub fn builtin(path: &str) -> Option<&'static BuiltinDeclaration> {
-    BUILTINS.iter().find(|item| item.path == path)
+    static BY_PATH: std::sync::OnceLock<
+        std::collections::HashMap<&'static str, &'static BuiltinDeclaration>,
+    > = std::sync::OnceLock::new();
+    let map = BY_PATH.get_or_init(|| BUILTINS.iter().map(|item| (item.path, item)).collect());
+    map.get(path).copied()
 }
 pub fn builtin_function(path: &str) -> Option<&'static BuiltinDeclaration> {
     builtin(path)

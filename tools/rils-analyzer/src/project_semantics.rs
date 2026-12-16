@@ -43,10 +43,9 @@ impl Server {
                 })
             })
             .map(|document| {
-                let external_exports = self.external_exports_for_source(document.source_id);
                 (
                     document.source_id,
-                    self.analyze_source(document.source_id, &external_exports),
+                    self.analyze_source(document.source_id, None),
                 )
             })
             .collect::<HashMap<_, _>>();

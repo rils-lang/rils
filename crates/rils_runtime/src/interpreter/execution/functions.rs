@@ -44,15 +44,15 @@ impl Interpreter {
             .as_ref()
             .map(|ty| expand_source_type(ty, &signature_environment, body.span))
             .transpose()?;
-        let function_body = body.clone();
+        let function_body = Rc::new(body.clone());
         let semantic_expression_ids = self
             .semantic_expression_ids
             .as_ref()
-            .map(|ids| ids.for_cloned_block(body, &function_body));
+            .map(|ids| Rc::new(ids.for_cloned_block(body, &function_body)));
         let semantic_pattern_ids = self
             .semantic_pattern_ids
             .as_ref()
-            .map(|ids| ids.for_cloned_block(body, &function_body));
+            .map(|ids| Rc::new(ids.for_cloned_block(body, &function_body)));
         let function = Value::from_callable(Rc::new(UserFunction {
             invocation: Default::default(),
             owner_type: None,

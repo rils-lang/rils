@@ -3,11 +3,30 @@ use super::*;
 use crate::{exports::ExportTable, semantic::DeclarationTypeResolver};
 use std::sync::{Arc, OnceLock};
 
+#[derive(Debug)]
+struct LazyDocument {
+    raw: DocumentAnalysis,
+    prepared: OnceLock<Arc<DocumentAnalysis>>,
+}
+
+impl Clone for LazyDocument {
+    fn clone(&self) -> Self {
+        let prepared = OnceLock::new();
+        if let Some(doc) = self.prepared.get() {
+            let _ = prepared.set(Arc::clone(doc));
+        }
+        Self {
+            raw: self.raw.clone(),
+            prepared,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ProjectSemanticSnapshot {
     pub(super) analysis: DocumentAnalysis,
     document_contexts: HashMap<SourceId, DocumentAnalysis>,
-    documents: OnceLock<HashMap<SourceId, Arc<DocumentAnalysis>>>,
+    documents: OnceLock<HashMap<SourceId, LazyDocument>>,
     declarations: DeclarationTypeResolver,
     exports: Arc<ExportTable>,
     public_exports: Arc<ExportTable>,
@@ -75,21 +94,34 @@ impl ProjectSemanticSnapshot {
     /// errors for the current text must be checked separately by the caller.
     pub fn document(&self, source: SourceId) -> Option<&Arc<DocumentAnalysis>> {
         // Compiler-only consumers need the aggregate and do not pay for views.
-        self.documents
+        // Method hover preparation runs lazily per requested source document so
+        // editing one file never pays to resolve hovers across unchanged modules.
+        let entry = self
+            .documents
             .get_or_init(|| {
                 self.analysis
                     .clone()
                     .into_documents(self.document_contexts.clone())
                     .into_iter()
-                    .map(|(source, mut analysis)| {
-                        if !source.is_generated() {
-                            analysis.prepare_method_hovers(&self.declarations);
-                        }
-                        (source, Arc::new(analysis))
+                    .map(|(source, raw)| {
+                        (
+                            source,
+                            LazyDocument {
+                                raw,
+                                prepared: OnceLock::new(),
+                            },
+                        )
                     })
                     .collect()
             })
-            .get(&source)
+            .get(&source)?;
+        Some(entry.prepared.get_or_init(|| {
+            let mut analysis = entry.raw.clone();
+            if !source.is_generated() {
+                analysis.prepare_method_hovers(&self.declarations);
+            }
+            Arc::new(analysis)
+        }))
     }
     pub fn declarations(&self) -> &DeclarationTypeResolver {
         &self.declarations

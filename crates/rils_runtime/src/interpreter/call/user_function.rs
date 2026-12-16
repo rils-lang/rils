@@ -119,14 +119,6 @@ impl Interpreter {
         }
         validate_generic_bounds(&checked, &bindings, None, &function.closure, span)?;
         let mut specialized = (*function).clone();
-        specialized.semantic_expression_ids = function
-            .semantic_expression_ids
-            .as_ref()
-            .map(|ids| ids.for_cloned_block(&function.body, &specialized.body));
-        specialized.semantic_pattern_ids = function
-            .semantic_pattern_ids
-            .as_ref()
-            .map(|ids| ids.for_cloned_block(&function.body, &specialized.body));
         specialized.closure = Environment::child(function.closure.clone());
         specialized
             .closure

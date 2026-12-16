@@ -135,11 +135,9 @@ impl Analyzer {
         if let Some((_, definition)) = binding {
             let definition = definition.clone();
             let native_trait = definition.native_trait_type();
-            let export = self.module_exports.values().flatten().find(|export| {
-                (definition.span.is_some() && export.span == definition.span)
-                    || (definition.external_function.is_some()
-                        && export.external_function == definition.external_function)
-            });
+            let export = self
+                .export_lookup
+                .get_for_definition(definition.span, definition.external_function.as_ref());
             self.result.symbols.push(SymbolOccurrence {
                 is_derive_generated: self.inside_derive,
                 external_function: definition.external_function,

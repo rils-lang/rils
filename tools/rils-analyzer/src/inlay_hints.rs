@@ -12,10 +12,11 @@ impl Server {
         let Some(analysis) = self.editor_analysis(document) else {
             return Ok(json!([]));
         };
+        let lines = LineIndex::new(&document.text);
         let start = params
             .pointer("/range/start")
             .map(|position| {
-                offset(
+                lines.offset(
                     &document.text,
                     position.get("line").and_then(Value::as_u64).unwrap_or(0) as u32,
                     position
@@ -28,7 +29,7 @@ impl Server {
         let end = params
             .pointer("/range/end")
             .map(|position| {
-                offset(
+                lines.offset(
                     &document.text,
                     position
                         .get("line")
@@ -47,7 +48,7 @@ impl Server {
             .iter()
             .filter(|hint| start <= hint.position && hint.position <= end)
             .map(|hint| {
-                let [line, character] = position(&document.text, hint.position);
+                let [line, character] = lines.position(&document.text, hint.position);
                 json!({
                     "position": {
                         "line": line,

@@ -233,13 +233,15 @@ impl Interpreter {
         else {
             unreachable!()
         };
-        let function_body = body.clone();
-        let ids =
+        let function_body = Rc::new(body.clone());
+        let ids = Rc::new(
             rils_frontend::semantic::ExpressionIdentityMap::allocate(&program, body.span.source)
-                .for_cloned_block(body, &function_body);
-        let pattern_ids =
+                .for_cloned_block(body, &function_body),
+        );
+        let pattern_ids = Rc::new(
             rils_frontend::semantic::PatternIdentityMap::allocate(&program, body.span.source)
-                .for_cloned_block(body, &function_body);
+                .for_cloned_block(body, &function_body),
+        );
         let function = Rc::new(UserFunction {
             invocation: Default::default(),
             owner_type: None,

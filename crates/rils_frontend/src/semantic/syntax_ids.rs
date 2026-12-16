@@ -103,13 +103,19 @@ impl PatternIdentityMap {
             "cloned function body must preserve pattern structure"
         );
         let mut by_node = HashMap::with_capacity(cloned_patterns.len());
+        let mut by_span: HashMap<Span, Vec<PatternId>> =
+            HashMap::with_capacity(cloned_patterns.len());
+        let mut spans = HashMap::with_capacity(cloned_patterns.len());
         for (pattern, id) in cloned_patterns.into_iter().zip(original_ids) {
+            let span = pattern.span();
             by_node.insert(pattern as *const Pattern, id);
+            by_span.entry(span).or_default().push(id);
+            spans.insert(id, span);
         }
         Self {
             by_node,
-            by_span: self.by_span.clone(),
-            spans: self.spans.clone(),
+            by_span,
+            spans,
         }
     }
 }

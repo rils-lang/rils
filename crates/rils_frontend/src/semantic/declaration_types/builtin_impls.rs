@@ -82,6 +82,7 @@ impl Default for DeclarationTypeResolver {
             symbols: Default::default(),
             external_symbols: Default::default(),
             implementations: builtin_impl_declarations().to_vec(),
+            caches: cache::new_shared_caches(),
         }
     }
 }
@@ -121,6 +122,26 @@ impl DeclarationTypeResolver {
         Some((method, matcher.bindings))
     }
 
+    fn builtin_inherent_impls_for_method(member: &str) -> &'static [&'static crate::BuiltinImpl] {
+        static BY_METHOD: OnceLock<HashMap<&'static str, Vec<&'static crate::BuiltinImpl>>> =
+            OnceLock::new();
+        let index = BY_METHOD.get_or_init(|| {
+            let mut map: HashMap<&'static str, Vec<&'static crate::BuiltinImpl>> = HashMap::new();
+            for implementation in crate::builtin_impls() {
+                if implementation.trait_type.is_some() {
+                    continue;
+                }
+                for method in &implementation.methods {
+                    map.entry(method.name.as_str())
+                        .or_default()
+                        .push(implementation);
+                }
+            }
+            map
+        });
+        index.get(member).map_or(&[], Vec::as_slice)
+    }
+
     pub(crate) fn builtin_inherent_impl_match(
         &self,
         target: &Type,
@@ -136,8 +157,12 @@ impl DeclarationTypeResolver {
         ) {
             return None;
         }
+        let candidates = Self::builtin_inherent_impls_for_method(member);
+        if candidates.is_empty() {
+            return None;
+        }
         let target = self.resolve_canonical(target);
-        let mut matches = crate::builtin_impls().iter().filter_map(|implementation| {
+        let mut matches = candidates.iter().copied().filter_map(|implementation| {
             let (method, bindings) =
                 self.builtin_inherent_shape_match(implementation, &target, member)?;
             let eligible = implementation.generic_parameters.iter().all(|parameter| {
@@ -166,15 +191,22 @@ impl DeclarationTypeResolver {
         ) {
             return Vec::new();
         }
+        let candidates_list = Self::builtin_inherent_impls_for_method(member);
+        if candidates_list.is_empty() {
+            return Vec::new();
+        }
         if self.builtin_inherent_impl_match(target, member).is_some() {
             return Vec::new();
         }
         let target = self.resolve_canonical(target);
-        let mut candidates = crate::builtin_impls().iter().filter_map(|implementation| {
-            let (_, bindings) =
-                self.builtin_inherent_shape_match(implementation, &target, member)?;
-            Some((implementation, bindings))
-        });
+        let mut candidates = candidates_list
+            .iter()
+            .copied()
+            .filter_map(|implementation| {
+                let (_, bindings) =
+                    self.builtin_inherent_shape_match(implementation, &target, member)?;
+                Some((implementation, bindings))
+            });
         let Some((implementation, bindings)) = candidates.next() else {
             return Vec::new();
         };
@@ -203,6 +235,40 @@ impl DeclarationTypeResolver {
         missing
     }
 
+    fn builtin_inherent_impls_for_owner(owner: &str) -> &'static [&'static crate::BuiltinImpl] {
+        static BY_OWNER: OnceLock<HashMap<&'static str, Vec<&'static crate::BuiltinImpl>>> =
+            OnceLock::new();
+        let index = BY_OWNER.get_or_init(|| {
+            let mut map: HashMap<&'static str, Vec<&'static crate::BuiltinImpl>> = HashMap::new();
+            let default = DeclarationTypeResolver::builtin_default();
+            for implementation in crate::builtin_impls() {
+                if implementation.trait_type.is_some() {
+                    continue;
+                }
+                let resolved = default.resolve(&implementation.target, &implementation.module);
+                if let Some(owner_head) = crate::standard_library::builtin_owner_name(&resolved) {
+                    map.entry(owner_head).or_default().push(implementation);
+                }
+            }
+            map
+        });
+        index.get(owner).map_or(&[], Vec::as_slice)
+    }
+
+    fn has_builtin_impl_method(member: &str) -> bool {
+        static METHOD_NAMES: OnceLock<HashSet<&'static str>> = OnceLock::new();
+        let names = METHOD_NAMES.get_or_init(|| {
+            let mut set = HashSet::new();
+            for implementation in crate::builtin_impls() {
+                for method in &implementation.methods {
+                    set.insert(method.name.as_str());
+                }
+            }
+            set
+        });
+        names.contains(member)
+    }
+
     pub(crate) fn builtin_inherent_template(
         &self,
         owner: &Type,
@@ -213,20 +279,14 @@ impl DeclarationTypeResolver {
             return Some((matched, method));
         }
         let owner_head = crate::standard_library::builtin_owner_name(&canonical)?;
-        let matches: Vec<_> = crate::builtin_impls()
+        let matches: Vec<_> = Self::builtin_inherent_impls_for_owner(owner_head)
             .iter()
+            .copied()
             .filter_map(|implementation| {
-                if implementation.trait_type.is_some() {
-                    return None;
-                }
                 let method = implementation
                     .methods
                     .iter()
                     .find(|method| method.name == member)?;
-                let impl_target = self.resolve(&implementation.target, &implementation.module);
-                if crate::standard_library::builtin_owner_name(&impl_target) != Some(owner_head) {
-                    return None;
-                }
                 Some((implementation, method))
             })
             .collect();
@@ -258,8 +318,10 @@ impl DeclarationTypeResolver {
     ) -> Option<crate::types::FunctionSignature> {
         let canonical = self.resolve_canonical(target);
         let (matched, _, _) = self.builtin_inherent_impl_match(&canonical, member)?;
-        let specialized = crate::specialize_builtin_impl(matched.id, &canonical, None, member)?;
-        let skip = usize::from(crate::builtin_impls::receiver_mode(&specialized).is_some());
+        let specialized = crate::builtin_impls::specialize_builtin_impl_signature(
+            matched.id, &canonical, None, member,
+        )?;
+        let skip = usize::from(specialized.receiver_mode().is_some());
         let parameters = specialized
             .parameters
             .iter()
@@ -281,28 +343,62 @@ impl DeclarationTypeResolver {
             return Vec::new();
         }
         let target = self.resolve_canonical(target);
+        let Some(owner_head) = crate::standard_library::builtin_owner_name(&target) else {
+            return Vec::new();
+        };
+        let candidates = Self::builtin_inherent_impls_for_owner(owner_head);
+        if candidates.is_empty() {
+            return Vec::new();
+        }
         let mut methods = std::collections::BTreeMap::new();
-        for implementation in crate::builtin_impls() {
-            if implementation.trait_type.is_some() {
+        for &implementation in candidates {
+            let resolved_target = self.resolve(&implementation.target, &implementation.module);
+            let mut matcher = impl_matching::ImplMatcher::new(&implementation.generic_parameters);
+            if !matcher.matches(&resolved_target, &target) {
+                continue;
+            }
+            if implementation
+                .generic_parameters
+                .iter()
+                .any(|p| !p.bounds.is_empty() && !matcher.bindings.contains_key(&p.name))
+            {
+                continue;
+            }
+            let eligible = implementation.generic_parameters.iter().all(|parameter| {
+                parameter.bounds.iter().all(|bound| {
+                    let actual = &matcher.bindings[&parameter.name];
+                    let required = self
+                        .resolve(bound, &implementation.module)
+                        .substitute(&matcher.bindings);
+                    self.trait_obligation(actual, &required) == TraitObligation::Satisfied
+                })
+            });
+            if !eligible {
                 continue;
             }
             for method in &implementation.methods {
                 if crate::builtin_impls::receiver_mode(method).is_none() {
                     continue;
                 }
-                let Some((matched, _, _)) = self.builtin_inherent_impl_match(&target, &method.name)
-                else {
-                    continue;
-                };
-                if matched.id != implementation.id {
-                    continue;
+                if Self::builtin_inherent_impls_for_method(&method.name).len() > 1 {
+                    let Some((matched, _, _)) =
+                        self.builtin_inherent_impl_match(&target, &method.name)
+                    else {
+                        continue;
+                    };
+                    if matched.id != implementation.id {
+                        continue;
+                    }
                 }
-                let Some(specialized) =
-                    crate::specialize_builtin_impl(implementation.id, &target, None, &method.name)
-                else {
+                let Some(specialized) = crate::builtin_impls::specialize_builtin_impl_signature(
+                    implementation.id,
+                    &target,
+                    None,
+                    &method.name,
+                ) else {
                     continue;
                 };
-                let detail = self.display_text(&crate::analysis::impl_method_detail(&specialized));
+                let detail = self.display_text(&specialized.detail());
                 methods.entry(method.name.clone()).or_insert_with(|| detail);
             }
         }
@@ -326,14 +422,7 @@ impl DeclarationTypeResolver {
             _ => false,
         };
         let mut methods = std::collections::BTreeMap::new();
-        for implementation in crate::builtin_impls() {
-            if implementation.trait_type.is_some() {
-                continue;
-            }
-            let impl_target = self.resolve(&implementation.target, &implementation.module);
-            if crate::standard_library::builtin_owner_name(&impl_target) != Some(owner_head) {
-                continue;
-            }
+        for &implementation in Self::builtin_inherent_impls_for_owner(owner_head) {
             for method in &implementation.methods {
                 if has_concrete_args {
                     let Some((matched, _, _)) =
@@ -344,7 +433,7 @@ impl DeclarationTypeResolver {
                     if matched.id != implementation.id {
                         continue;
                     }
-                    let Some(specialized) = crate::specialize_builtin_impl(
+                    let Some(specialized) = crate::builtin_impls::specialize_builtin_impl_signature(
                         implementation.id,
                         owner,
                         None,
@@ -352,8 +441,7 @@ impl DeclarationTypeResolver {
                     ) else {
                         continue;
                     };
-                    let detail =
-                        self.display_text(&crate::analysis::impl_method_detail(&specialized));
+                    let detail = self.display_text(&specialized.detail());
                     methods
                         .entry(method.name.clone())
                         .or_insert_with(|| (detail, implementation.method_doc(&method.name)));
@@ -394,8 +482,12 @@ impl DeclarationTypeResolver {
         for &method_name in receiver_methods {
             if let Some((id, Some(_), Some(required))) =
                 self.builtin_impl_method_with_trait(target, None, method_name)
-                && let Some(method) =
-                    crate::specialize_builtin_impl(id, target, Some(&required), method_name)
+                && let Some(method) = crate::builtin_impls::specialize_builtin_impl_signature(
+                    id,
+                    target,
+                    Some(&required),
+                    method_name,
+                )
             {
                 let signature = Type::function(
                     method
@@ -480,12 +572,7 @@ impl DeclarationTypeResolver {
         Option<rils_builtins::ReceiverMode>,
         Option<Type>,
     )> {
-        if !crate::builtin_impls().iter().any(|implementation| {
-            implementation
-                .methods
-                .iter()
-                .any(|method| method.name == member)
-        }) {
+        if !Self::has_builtin_impl_method(member) {
             return None;
         }
         let target = self.resolve_canonical(target);
@@ -512,29 +599,66 @@ impl DeclarationTypeResolver {
                 return None;
             }
         }
-        let mut matches = self.implementations.iter().filter_map(|declaration| {
-            let id = declaration.builtin_id?;
-            if !declaration.methods.iter().any(|method| method == member) {
-                return None;
-            }
-            let bindings = self.implementation_bindings(declaration, &target, required.as_ref())?;
-            let method = crate::builtin_impls()
-                .iter()
-                .find(|implementation| implementation.id == id)?
-                .methods
-                .iter()
-                .find(|method| method.name == member)?;
-            let provided = self
-                .resolve(&declaration.trait_type, &declaration.module)
-                .substitute(&bindings);
+        let mut selected = None;
+        let mut visit = |declaration: &obligations::ImplementationDeclaration,
+                         header: Option<&cache::ResolvedImplHeader>|
+         -> bool {
+            let Some(id) = declaration.builtin_id else {
+                return true;
+            };
+            let Some(bindings) = (match header {
+                Some(header) => self.implementation_bindings_with_header(
+                    declaration,
+                    header,
+                    &target,
+                    required.as_ref(),
+                ),
+                None => self.implementation_bindings(declaration, &target, required.as_ref()),
+            }) else {
+                return true;
+            };
+            let Some(method) =
+                crate::builtin_impls::builtin_impl_by_id(id).and_then(|implementation| {
+                    implementation.methods.iter().find(|m| m.name == member)
+                })
+            else {
+                return true;
+            };
+            let provided = match header {
+                Some(header) => header.trait_type.substitute(&bindings),
+                None => self
+                    .resolve(&declaration.trait_type, &declaration.module)
+                    .substitute(&bindings),
+            };
             let provided = self.trait_instance(&target, &provided).unwrap_or(provided);
-            Some((
+            let candidate = (
                 id,
                 crate::builtin_impls::receiver_mode(method),
                 Some(provided),
-            ))
-        });
-        let result = matches.next()?;
-        matches.next().is_none().then_some(result)
+            );
+            if selected.is_some() {
+                return false;
+            }
+            selected = Some(candidate);
+            true
+        };
+        if let Some(index) = self.impl_index() {
+            if let Some(indices) = index.by_method.get(member) {
+                for &idx in indices {
+                    if !visit(&self.implementations[idx], Some(&index.headers[idx])) {
+                        return None;
+                    }
+                }
+            }
+        } else {
+            for declaration in &self.implementations {
+                if declaration.methods.iter().any(|method| method == member)
+                    && !visit(declaration, None)
+                {
+                    return None;
+                }
+            }
+        }
+        selected
     }
 }

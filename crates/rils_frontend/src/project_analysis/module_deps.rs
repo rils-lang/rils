@@ -35,7 +35,8 @@ impl UnitDependencies {
                 deps.record_path(&scope, &type_ref.path[..type_ref.path.len() - 1]);
             }
         }
-        deps.visit_statements(&mut scope, &program.statements);
+        let local_types = collect_local_nominal_types(&program.statements);
+        deps.visit_statements(&mut scope, &program.statements, &local_types);
         deps
     }
 
@@ -114,15 +115,21 @@ impl UnitDependencies {
         }
     }
 
-    fn visit_statements(&mut self, scope: &mut Vec<String>, statements: &[Stmt]) {
+    fn visit_statements(
+        &mut self,
+        scope: &mut Vec<String>,
+        statements: &[Stmt],
+        local_types: &HashSet<String>,
+    ) {
         for stmt in statements {
             match stmt {
                 Stmt::Module {
                     name, statements, ..
                 } => {
                     if let Some(statements) = statements {
+                        let nested_locals = collect_local_nominal_types(statements);
                         scope.push(name.clone());
-                        self.visit_statements(scope, statements);
+                        self.visit_statements(scope, statements, &nested_locals);
                         scope.pop();
                     }
                 }
@@ -149,13 +156,24 @@ impl UnitDependencies {
                 }
                 Stmt::Impl {
                     generic_parameters,
+                    trait_name,
                     trait_arguments,
                     target,
                     associated_types,
                     methods,
                     ..
                 } => {
-                    self.has_global_impact = true;
+                    if !is_local_impl_target(target, local_types) {
+                        self.has_global_impact = true;
+                    }
+                    if let Some(tn) = trait_name
+                        && tn.contains("::")
+                    {
+                        let segs: Vec<String> = tn.split("::").map(str::to_owned).collect();
+                        if segs.len() >= 2 {
+                            self.record_path(scope, &segs[..segs.len() - 1]);
+                        }
+                    }
                     for gp in generic_parameters {
                         for b in &gp.bounds {
                             self.visit_type(scope, b);
@@ -329,7 +347,8 @@ impl UnitDependencies {
     }
 
     fn visit_block(&mut self, scope: &mut Vec<String>, block: &Block) {
-        self.visit_statements(scope, &block.statements);
+        let local_types = collect_local_nominal_types(&block.statements);
+        self.visit_statements(scope, &block.statements, &local_types);
     }
 
     fn visit_type(&mut self, scope: &[String], ty: &Type) {
@@ -597,12 +616,12 @@ pub(super) fn compute_affected_units(
     if changed_decl_indices.is_empty() {
         return HashSet::new();
     }
-    // Check whether any declaration-changed unit has global-impact declarations (prelude, impl,
-    // trait, macro definition, or pub use re-export) in either its old or new version.
+    // Only invalidate the entire project when a global-impact declaration (root prelude, macro
+    // definition, `pub use` re-export, `trait`, or non-local-target `impl`) actually changed.
+    // Edits to functions, structs, or local-target impls (e.g. `impl Config` in `main.rils`)
+    // only affect modules that depend on the changed module.
     for &idx in changed_decl_indices {
-        if unit_deps[idx].has_global_impact
-            || UnitDependencies::extract(&old_units[idx].1, &old_units[idx].2).has_global_impact
-        {
+        if has_global_impact_change(&old_units[idx].1, &old_units[idx].2, &units[idx].2) {
             return (0..units.len()).collect();
         }
     }
@@ -619,8 +638,8 @@ pub(super) fn compute_affected_units(
             }
             if deps.depends_on_module(changed_path) {
                 if deps.has_global_impact {
-                    // An affected module has `pub use` / `impl` / `trait` -> conservatively
-                    // propagate globally.
+                    // An affected module has `pub use`, `trait`, macro, or non-local `impl` ->
+                    // conservatively propagate globally.
                     return (0..units.len()).collect();
                 }
                 affected.insert(u);
@@ -630,4 +649,228 @@ pub(super) fn compute_affected_units(
     }
 
     affected
+}
+
+fn collect_local_nominal_types(statements: &[Stmt]) -> HashSet<String> {
+    let mut locals = HashSet::new();
+    for stmt in statements {
+        match stmt {
+            Stmt::Struct { name, .. } | Stmt::Enum { name, .. } => {
+                locals.insert(name.clone());
+            }
+            _ => {}
+        }
+    }
+    locals
+}
+
+fn is_local_impl_target(target: &Type, local_types: &HashSet<String>) -> bool {
+    match target {
+        Type::Named { name, .. } => !name.contains("::") && local_types.contains(name),
+        _ => false,
+    }
+}
+
+type GlobalGenericKey<'a> = (bool, &'a str, &'a [Type], Option<&'a Type>);
+type GlobalAssocKey<'a> = (&'a str, Vec<GlobalGenericKey<'a>>, Option<&'a Type>);
+
+#[derive(PartialEq, Eq)]
+enum GlobalImpactItem<'a> {
+    Macro(&'a str),
+    PubUse(
+        &'a Visibility,
+        Vec<(&'a [String], Option<&'a str>, crate::ast::UseImportKind)>,
+    ),
+    Trait {
+        visibility: &'a Visibility,
+        name: &'a str,
+        generics: Vec<GlobalGenericKey<'a>>,
+        bounds: &'a [Type],
+        associated_types: Vec<GlobalAssocKey<'a>>,
+        methods: Vec<GlobalTraitMethod<'a>>,
+    },
+    NonLocalImpl {
+        generics: Vec<GlobalGenericKey<'a>>,
+        trait_name: Option<&'a str>,
+        trait_arguments: &'a [Type],
+        target: &'a Type,
+        associated_types: Vec<GlobalAssocKey<'a>>,
+        methods: Vec<GlobalImplMethod<'a>>,
+    },
+    NestedModule(&'a str, Vec<GlobalImpactItem<'a>>),
+}
+
+#[derive(PartialEq, Eq)]
+struct GlobalTraitMethod<'a> {
+    name: &'a str,
+    generics: Vec<GlobalGenericKey<'a>>,
+    parameters: Vec<(&'a str, bool, Option<&'a Type>)>,
+    return_type: Option<&'a Type>,
+    has_body: bool,
+    body: Option<&'a Block>,
+}
+
+#[derive(PartialEq, Eq)]
+struct GlobalImplMethod<'a> {
+    visibility: &'a Visibility,
+    definition_module: Option<&'a [String]>,
+    name: &'a str,
+    generics: Vec<GlobalGenericKey<'a>>,
+    parameters: Vec<(&'a str, bool, Option<&'a Type>)>,
+    return_type: Option<&'a Type>,
+    body_if_unannotated: Option<&'a Block>,
+}
+
+fn generic_keys(params: &[crate::ast::GenericParameter]) -> Vec<GlobalGenericKey<'_>> {
+    params
+        .iter()
+        .map(|p| {
+            (
+                p.is_const,
+                p.name.as_str(),
+                p.bounds.as_slice(),
+                p.default.as_ref(),
+            )
+        })
+        .collect()
+}
+
+fn assoc_keys(assocs: &[crate::ast::AssociatedType]) -> Vec<GlobalAssocKey<'_>> {
+    assocs
+        .iter()
+        .map(|a| {
+            (
+                a.name.as_str(),
+                generic_keys(&a.generic_parameters),
+                a.value.as_ref(),
+            )
+        })
+        .collect()
+}
+
+fn collect_global_impact_items<'a>(statements: &'a [Stmt], out: &mut Vec<GlobalImpactItem<'a>>) {
+    let local_types = collect_local_nominal_types(statements);
+    for stmt in statements {
+        match stmt {
+            Stmt::Module {
+                name,
+                statements: Some(children),
+                ..
+            } => {
+                let mut nested = Vec::new();
+                collect_global_impact_items(children, &mut nested);
+                if !nested.is_empty() {
+                    out.push(GlobalImpactItem::NestedModule(name.as_str(), nested));
+                }
+            }
+            Stmt::Use {
+                visibility,
+                imports,
+                ..
+            } if !matches!(visibility, Visibility::Private) => {
+                out.push(GlobalImpactItem::PubUse(
+                    visibility,
+                    imports
+                        .iter()
+                        .map(|i| (i.path.as_slice(), i.alias.as_deref(), i.kind))
+                        .collect(),
+                ));
+            }
+            Stmt::Trait {
+                visibility,
+                name,
+                generic_parameters,
+                bounds,
+                associated_types,
+                methods,
+                ..
+            } => {
+                out.push(GlobalImpactItem::Trait {
+                    visibility,
+                    name: name.as_str(),
+                    generics: generic_keys(generic_parameters),
+                    bounds: bounds.as_slice(),
+                    associated_types: assoc_keys(associated_types),
+                    methods: methods
+                        .iter()
+                        .map(|m| GlobalTraitMethod {
+                            name: m.name.as_str(),
+                            generics: generic_keys(&m.generic_parameters),
+                            parameters: m
+                                .parameters
+                                .iter()
+                                .map(|p| (p.name.as_str(), p.mutable, p.type_annotation.as_ref()))
+                                .collect(),
+                            return_type: m.return_type.as_ref(),
+                            has_body: m.body.is_some(),
+                            body: m.body.as_ref(),
+                        })
+                        .collect(),
+                });
+            }
+            Stmt::Impl {
+                generic_parameters,
+                trait_name,
+                trait_arguments,
+                target,
+                associated_types,
+                methods,
+                ..
+            } if !is_local_impl_target(target, &local_types) => {
+                out.push(GlobalImpactItem::NonLocalImpl {
+                    generics: generic_keys(generic_parameters),
+                    trait_name: trait_name.as_deref(),
+                    trait_arguments: trait_arguments.as_slice(),
+                    target,
+                    associated_types: assoc_keys(associated_types),
+                    methods: methods
+                        .iter()
+                        .map(|m| {
+                            let fully_annotated = m.return_type.is_some()
+                                && m.parameters
+                                    .iter()
+                                    .all(|p| p.name == "self" || p.type_annotation.is_some());
+                            GlobalImplMethod {
+                                visibility: &m.visibility,
+                                definition_module: m.definition_module.as_deref(),
+                                name: m.name.as_str(),
+                                generics: generic_keys(&m.generic_parameters),
+                                parameters: m
+                                    .parameters
+                                    .iter()
+                                    .map(|p| {
+                                        (p.name.as_str(), p.mutable, p.type_annotation.as_ref())
+                                    })
+                                    .collect(),
+                                return_type: m.return_type.as_ref(),
+                                body_if_unannotated: (!fully_annotated).then_some(&m.body),
+                            }
+                        })
+                        .collect(),
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_global_impact_change(module_path: &[String], old: &Program, new: &Program) -> bool {
+    if module_path.is_empty() {
+        return true;
+    }
+    let mut old_items = Vec::new();
+    for m in &old.macros {
+        if m.name_span.is_some() {
+            old_items.push(GlobalImpactItem::Macro(m.name.as_str()));
+        }
+    }
+    collect_global_impact_items(&old.statements, &mut old_items);
+    let mut new_items = Vec::new();
+    for m in &new.macros {
+        if m.name_span.is_some() {
+            new_items.push(GlobalImpactItem::Macro(m.name.as_str()));
+        }
+    }
+    collect_global_impact_items(&new.statements, &mut new_items);
+    old_items != new_items
 }
