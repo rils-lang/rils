@@ -18,7 +18,7 @@ use std::{
 
 use rils_compiler::{Fingerprint128, FunctionUnitCache};
 use rils_driver::ProjectSources;
-use rils_project::{Project, ProjectKind};
+use rils_project::Project;
 
 use crate::{
     BytecodeModule, CompileError, HostContract, RilsLibrary, compile::load_project_host, image,
@@ -153,39 +153,24 @@ impl IncrementalCompiler {
             Project::discover(path, None)
         }
         .map_err(|error| CompileError::new(error.to_string(), Span::default()))?;
-        if project.kind() != ProjectKind::Lib {
-            return Err(CompileError::new(
-                format!(
-                    "project `{}` is executable; only library projects can produce .rilslib artifacts",
-                    project.name()
-                ),
-                Span::default(),
-            ));
-        }
         let requested_source = path.is_file()
             && path
                 .extension()
                 .is_some_and(|extension| extension == "rils");
         let entry = if requested_source {
             path.to_path_buf()
+        } else if let Some(lib_root) = project.lib_root() {
+            lib_root.to_path_buf()
         } else if let Some(prelude) = project.prelude() {
             prelude.to_path_buf()
         } else {
-            project
-                .modules()
-                .find(|file| {
-                    project
-                        .source_roots()
-                        .iter()
-                        .any(|root| file.path.starts_with(root))
-                })
-                .map(|file| file.path.clone())
-                .ok_or_else(|| {
-                    CompileError::new(
-                        format!("library project `{}` contains no modules", project.name()),
-                        Span::default(),
-                    )
-                })?
+            return Err(CompileError::new(
+                format!(
+                    "project `{}` has no library root; create `lib.rils` or configure `[lib].path` to produce .rilslib artifacts",
+                    project.name()
+                ),
+                Span::default(),
+            ));
         };
         let host = load_project_host(&project)?;
         let target = if requested_source {

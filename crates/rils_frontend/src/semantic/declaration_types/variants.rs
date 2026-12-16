@@ -8,7 +8,7 @@ impl DeclarationTypeResolver {
         path: &[String],
         module: &[String],
     ) -> Vec<(String, Type)> {
-        let Some(owner) = crate::exports::resolve_module_path(&self.exports, module, path) else {
+        let Some(owner) = self.resolve_module_path(module, path) else {
             return Vec::new();
         };
         self.exports[&owner]
@@ -25,7 +25,7 @@ impl DeclarationTypeResolver {
 
     pub fn variant(&self, name: &str, module: &[String]) -> Option<&ExternalModuleExport> {
         let path = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        if let Some(export) = crate::exports::resolve_export(&self.exports, module, &path) {
+        if let Some(export) = self.resolve_export(module, &path) {
             return (export.kind == SymbolKind::Variant).then_some(export);
         }
         // A conflicting lexical binding must not silently fall back to prelude.

@@ -66,7 +66,7 @@ impl Server {
         let Some(project) = Project::discover_configured(&path, None)? else {
             return Ok(false);
         };
-        if project.module_for_file(&path).is_none() && project.prelude() != Some(path.as_path()) {
+        if !project.contains_source_file(&path) {
             return Ok(false);
         }
         let root_uri = path_to_file_uri(project.root());
@@ -99,7 +99,7 @@ impl Server {
 
     fn load_sources(&mut self, files: impl IntoIterator<Item = PathBuf>) -> Result<(), AnyError> {
         for path in files {
-            let uri = self.paths().uri(&path).to_owned();
+            let uri = self.paths().uri(&path);
             if self.documents.contains_key(&uri) {
                 self.workspace_documents.insert(uri);
                 continue;
@@ -133,8 +133,5 @@ impl Server {
 }
 
 fn project_sources(project: &Project) -> impl Iterator<Item = PathBuf> + '_ {
-    project
-        .modules()
-        .map(|file| file.path.clone())
-        .chain(project.prelude().map(Path::to_path_buf))
+    project.all_source_files().map(Path::to_path_buf)
 }

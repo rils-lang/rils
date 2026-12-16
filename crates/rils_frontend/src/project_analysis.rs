@@ -103,6 +103,16 @@ fn analyze_project_snapshot(
             .map(|(_, path, program)| (path.as_slice(), program)),
         modules,
     );
+    if syntax.roots().len() != 0 && syntax.modules().len() != 0 {
+        let prelude_sources = syntax
+            .roots()
+            .flat_map(|program| program.statements.iter().map(|stmt| stmt.span().source))
+            .filter(|source| *source != SourceId::UNKNOWN)
+            .collect();
+        declaration_types
+            .packages
+            .set_prelude_sources(prelude_sources);
+    }
     declaration_types.identities = syntax.identities.clone();
     for name in host_types {
         if !declaration_types.is_declared_type(name) {

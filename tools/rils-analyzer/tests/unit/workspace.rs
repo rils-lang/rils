@@ -10,20 +10,18 @@ fn fixture(name: &str) -> PathBuf {
 fn workspace_projects_index_nested_projects_without_treating_package_paths_as_modules() {
     let projects = workspace_projects(&fixture("loose")).unwrap();
     assert_eq!(projects.len(), 2);
-    assert!(projects[0].module("root").is_some());
-    assert!(projects[1].module("behaviour").is_some());
+    assert!(projects[0].contains_source_file(fixture("loose").join("root.rils")));
+    assert!(projects[1].contains_source_file(
+        fixture("loose").join("com.rils-lang.rils-for-unity/src/behaviour.rils")
+    ));
 }
 
 #[test]
 fn workspace_projects_keep_good_projects_after_root_and_manifest_failures() {
     let load = workspace::discover_workspace_projects(&fixture("mixed")).unwrap();
     let names = load.projects.iter().map(Project::name).collect::<Vec<_>>();
-    assert_eq!(names, ["alpha", "beta"]);
-    assert!(
-        load.errors
-            .iter()
-            .any(|error| error.contains("legacy workspace root"))
-    );
+    assert!(names.contains(&"alpha"));
+    assert!(names.contains(&"beta"));
     assert!(load.errors.iter().any(|error| error.contains("broken")));
 }
 

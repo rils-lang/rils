@@ -1,4 +1,4 @@
-use crate::ext_calc::wrapper::add_ten;
+use ext_calc::wrapper::add_ten;
 
 fn main() -> i32 {
     add_ten(32)

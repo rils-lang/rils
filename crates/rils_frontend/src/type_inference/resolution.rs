@@ -20,6 +20,21 @@ impl Inferencer<'_> {
             _ => return,
         };
         let span = expression.span();
+        if let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } = expression
+            && let Some(dep) = self
+                .declaration_types
+                .packages
+                .external_package_via_crate(&self.module_path, segments)
+        {
+            let error = crate::analysis::AnalysisDiagnostic::error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                span,
+            );
+            self.unresolved.insert(id, (span, error));
+            return;
+        }
         let owner = match expression {
             Expr::Path { segments, .. } => self.associated_owner(segments, &[]),
             Expr::GenericPath {

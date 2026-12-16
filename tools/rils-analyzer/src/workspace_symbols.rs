@@ -89,11 +89,11 @@ impl Server {
     }
 
     fn document_module_path(&self, uri: &str) -> Option<String> {
-        let path = file_uri_to_path(uri)?;
-        self.projects
-            .iter()
-            .find_map(|project| project.module_for_file(&path))
-            .map(|module| module.module_path.clone())
+        let document = self.documents.get(uri)?;
+        let project = self.project_for_source(document.source_id)?;
+        let index = self.project_semantics(project)?;
+        let module = index.module(document.source_id)?;
+        Some(module.path.clone())
     }
 }
 

@@ -211,7 +211,7 @@ fn incremental_invalidation_handles_consts_generics_signatures_topology_and_corr
     fs::write(
         &entry,
         format!(
-            "use crate::extra::bonus;\n{}",
+            "mod extra;\nuse crate::extra::bonus;\n{}",
             main_orig.replace("sum_vec(&xs)", "sum_vec(&xs) + bonus()")
         ),
     )
@@ -585,6 +585,7 @@ fn multi_package_dependency_project_reuses_dependency_units_across_sessions_and_
         "[project]\nname = \"libdata\"\nsrc = \"src\"\n",
     )
     .unwrap();
+    fs::write(dep_src.join("lib.rils"), "pub mod calc;\n").unwrap();
     fs::write(
         dep_src.join("calc.rils"),
         "pub fn double(x: i32) -> i32 { x * 2 }\npub fn triple(x: i32) -> i32 { x * 3 }\npub fn mix(a: i32, b: i32) -> i32 { double(a) + triple(b) }\n",
@@ -599,7 +600,7 @@ fn multi_package_dependency_project_reuses_dependency_units_across_sessions_and_
     let entry = app_src.join("main.rils");
     fs::write(
         &entry,
-        "use crate::libdata::calc::mix;\nfn run() -> i32 { mix(4, 5) }\nrun()\n",
+        "use libdata::calc::mix;\nfn run() -> i32 { mix(4, 5) }\nrun()\n",
     )
     .unwrap();
     let cache_dir = ws.root.join(".cache");
@@ -611,7 +612,7 @@ fn multi_package_dependency_project_reuses_dependency_units_across_sessions_and_
     // Edit ONLY app/src/main.rils and compile in a fresh cold process -> all 3 libdata functions reuse!
     fs::write(
         &entry,
-        "use crate::libdata::calc::mix;\nfn run() -> i32 { mix(4, 5) + 100 }\nrun()\n",
+        "use libdata::calc::mix;\nfn run() -> i32 { mix(4, 5) + 100 }\nrun()\n",
     )
     .unwrap();
     let app_edit = compile_file_cached(&entry, &cache_dir).unwrap();

@@ -10,6 +10,7 @@ use std::{
 pub struct PackageScopes {
     pub(crate) sources: Arc<HashMap<SourceId, String>>,
     dependencies: Arc<HashSet<String>>,
+    prelude_sources: Arc<HashSet<SourceId>>,
 }
 
 impl PackageScopes {
@@ -17,7 +18,78 @@ impl PackageScopes {
         Self {
             dependencies: Arc::new(graph.source_packages.values().cloned().collect()),
             sources: graph.source_packages.clone(),
+            prelude_sources: Arc::default(),
         }
+    }
+
+    pub(crate) fn set_prelude_sources(&mut self, sources: HashSet<SourceId>) {
+        self.prelude_sources = Arc::new(sources);
+    }
+
+    pub(crate) fn is_prelude_source(&self, source: SourceId) -> bool {
+        self.prelude_sources.contains(&source)
+    }
+
+    pub(crate) fn is_dependency(&self, name: &str) -> bool {
+        self.dependencies.contains(name)
+    }
+
+    pub(crate) fn dependencies(&self) -> &HashSet<String> {
+        &self.dependencies
+    }
+
+    pub(crate) fn package_for_source(&self, source: SourceId) -> Option<&str> {
+        self.sources.get(&source).map(String::as_str)
+    }
+
+    /// The mounted package-root prefix for `module`: `&["dep"]` inside dependency `dep`,
+    /// or `&[]` inside the main crate.
+    pub(crate) fn package_root<'a>(&self, module: &'a [String]) -> &'a [String] {
+        if module
+            .first()
+            .is_some_and(|first| self.dependencies.contains(first))
+        {
+            &module[..1]
+        } else {
+            &[]
+        }
+    }
+
+    /// Package-root prefix taking a `SourceId` into account (needed for dependency `prelude.rils`,
+    /// which is injected into root `""` while its source belongs to the dependency package).
+    pub(crate) fn package_root_for(&self, module: &[String], source: SourceId) -> Vec<String> {
+        if let Some(pkg) = self.sources.get(&source) {
+            return vec![pkg.clone()];
+        }
+        self.package_root(module).to_vec()
+    }
+
+    /// Returns the dependency name when consumer code attempts to reference an external package
+    /// through `crate::<dep>::...` instead of `<dep>::...`.
+    pub(crate) fn external_package_via_crate<'a>(
+        &self,
+        module: &[String],
+        path: &'a [String],
+    ) -> Option<&'a str> {
+        self.external_package_via_crate_for_source(module, SourceId::UNKNOWN, path)
+    }
+
+    pub(crate) fn external_package_via_crate_for_source<'a>(
+        &self,
+        module: &[String],
+        source: SourceId,
+        path: &'a [String],
+    ) -> Option<&'a str> {
+        if !self.package_root_for(module, source).is_empty() {
+            return None;
+        }
+        if path.first().map(String::as_str) == Some("crate")
+            && let Some(dep) = path.get(1).map(String::as_str)
+            && self.dependencies.contains(dep)
+        {
+            return Some(dep);
+        }
+        None
     }
 
     pub(crate) fn scope(

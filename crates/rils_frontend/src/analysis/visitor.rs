@@ -61,9 +61,11 @@ impl Analyzer {
         for statement in statements {
             if let Stmt::Use { imports, .. } = statement {
                 for import in imports {
-                    let targets = crate::exports::import_declarations(
+                    let targets = crate::exports::import_declarations_in_package(
                         &self.module_exports,
+                        &self.declaration_types.packages,
                         &self.module_path,
+                        import.span.source,
                         import,
                     )
                     .into_iter()
@@ -102,6 +104,14 @@ impl Analyzer {
                 span,
                 ..
             } => {
+                if self.module_path.is_empty()
+                    && self.declaration_types.packages.is_dependency(name)
+                {
+                    self.resolution_error(
+                        format!("module `{name}` conflicts with dependency package `{name}`"),
+                        *name_span,
+                    );
+                }
                 self.define(name, *name_span, SymbolKind::Module);
                 if let Some(statements) = statements {
                     self.module_path.push(name.clone());
@@ -518,8 +528,13 @@ impl Analyzer {
                     return;
                 }
                 if let Some((_, item)) = self.declaration_types.data_path(&path, &self.module_path)
-                    && imports::path_export(&self.module_exports, &self.module_path, segments)
-                        .is_none()
+                    && imports::path_export(
+                        &self.module_exports,
+                        &self.declaration_types.packages,
+                        &self.module_path,
+                        segments,
+                    )
+                    .is_none()
                 {
                     let name = segments.last().unwrap();
                     self.result.symbols.push(SymbolOccurrence {
@@ -609,8 +624,12 @@ impl Analyzer {
                     );
                 }
                 if segments.len() > 1
-                    && let Some(export) =
-                        imports::path_export(&self.module_exports, &self.module_path, segments)
+                    && let Some(export) = imports::path_export(
+                        &self.module_exports,
+                        &self.declaration_types.packages,
+                        &self.module_path,
+                        segments,
+                    )
                 {
                     let member = segments.last().expect("non-empty path");
                     let symbol_span = match expression {

@@ -8,6 +8,7 @@ use std::cell::OnceCell;
 pub(super) struct EditorCache {
     pub(super) recovered: OnceCell<Option<Box<edit_recovery::RecoveredDocument>>>,
     pub(super) declarations: OnceCell<DeclarationTypeResolver>,
+    pub(super) mod_targets: HashMap<Span, String>,
     tokens: OnceCell<Option<Vec<Token>>>,
 }
 

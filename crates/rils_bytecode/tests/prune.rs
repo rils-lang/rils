@@ -126,13 +126,13 @@ fn executable_mode_prunes_unused_exports_capabilities_data_and_dead_source_files
     for candidate in [&pruned, &reloaded, &stripped] {
         let actual: i32 = candidate.execute().unwrap().get_cloned().unwrap();
         assert_eq!(actual, expected);
-        assert!(candidate.call("main::api_unused", Vec::new()).is_err());
-        assert!(candidate.call("main::api_live", Vec::new()).is_err());
+        assert!(candidate.call("api_unused", Vec::new()).is_err());
+        assert!(candidate.call("api_live", Vec::new()).is_err());
     }
 
-    // Closed-world executable pruning with `--keep-export main::api_live`:
+    // Closed-world executable pruning with `--keep-export api_live`:
     let (with_api, _) = full
-        .prune_with_stats(&PruneOptions::executable().with_keep_export("main::api_live"))
+        .prune_with_stats(&PruneOptions::executable().with_keep_export("api_live"))
         .unwrap();
     assert!(
         !with_api
@@ -153,9 +153,9 @@ fn executable_mode_prunes_unused_exports_capabilities_data_and_dead_source_files
     );
     let linked = reloaded_api.link(&BytecodeHost::standard()).unwrap();
     let mut vm = linked.instantiate().unwrap();
-    let api_live = vm.typed_fn::<(i32,), i32>("main::api_live").unwrap();
+    let api_live = vm.typed_fn::<(i32,), i32>("api_live").unwrap();
     assert_eq!(api_live.call(&mut vm, (15,)).unwrap(), 25);
-    assert!(reloaded_api.call("main::api_unused", Vec::new()).is_err());
+    assert!(reloaded_api.call("api_unused", Vec::new()).is_err());
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn generic_conditional_copy_and_rils_library_prune_roundtrip() {
     let loaded = RilsLibrary::from_bytes(&bytes).unwrap();
     let linked = loaded.module().link(&BytecodeHost::standard()).unwrap();
     let mut vm = linked.instantiate().unwrap();
-    let f = vm.typed_fn::<(i32,), i32>("lib::double_holder").unwrap();
+    let f = vm.typed_fn::<(i32,), i32>("double_holder").unwrap();
     assert_eq!(f.call(&mut vm, (21,)).unwrap(), 42);
 }
 

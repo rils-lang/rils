@@ -31,6 +31,7 @@ pub fn extend_external_declarations(
                 detail: None,
                 module_path: module.into(),
                 fields: Vec::new(),
+                is_prelude: false,
             });
         }
     }
@@ -106,6 +107,7 @@ fn insert(
         detail,
         module_path: module.into(),
         fields: Vec::new(),
+        is_prelude: false,
     });
 }
 
@@ -130,6 +132,7 @@ pub(super) fn ensure_module(exports: &mut ExportTable, module: &str, host_types:
                 detail: Some(format!("module {target}")),
                 module_path: parent,
                 fields: Vec::new(),
+                is_prelude: false,
             });
         }
         parent = target;

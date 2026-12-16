@@ -220,6 +220,15 @@ impl Inferencer<'_> {
                     .resolved_expression_path(expression)
                     .unwrap_or(segments);
                 let path = segments.join("::");
+                if self
+                    .declaration_types
+                    .packages
+                    .external_package_via_crate(&self.module_path, segments)
+                    .is_some()
+                {
+                    self.record_unresolved_path(id, expression);
+                    return Type::Unknown;
+                }
                 let source_function = match self.function_bindings.get(&path, expression.span()) {
                     Some(definition) => self.declaration_types.function_by_definition(definition),
                     None => self.declaration_types.function(&path, &self.module_path),

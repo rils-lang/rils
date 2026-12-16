@@ -131,7 +131,8 @@ impl ProgramLowerer {
         };
 
         // Entry function (<script>) is always lowered fresh (fast, initializes module bindings).
-        let mut entry_function = make_lowerer().lower_entry(initializers.iter().copied())?;
+        let mut entry_function =
+            make_lowerer().lower_entry(initializers.iter().copied(), self.has_module_graph)?;
         if let Some(entry) = entry {
             let function = self
                 .resolved_definitions

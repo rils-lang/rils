@@ -172,7 +172,11 @@ fn project_trait_metadata_preserves_each_implementation_source() {
     };
     let first = scripts.join("first.rils");
     let second = scripts.join("second.rils");
-    std::fs::write(&first, behaviour_source("First")).unwrap();
+    std::fs::write(
+        &first,
+        format!("mod second;\n{}", behaviour_source("First")),
+    )
+    .unwrap();
     std::fs::write(&second, behaviour_source("Second")).unwrap();
 
     let module = crate::compile_file(&first).expect("project should compile");

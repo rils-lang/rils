@@ -5,7 +5,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct ProjectPaths {
     uris: HashMap<PathBuf, String>,
-    members: HashMap<String, (usize, Option<String>)>,
+    members: HashMap<String, usize>,
     roots: Vec<PathBuf>,
 }
 
@@ -15,27 +15,22 @@ impl ProjectPaths {
         for (index, project) in projects.iter().enumerate() {
             let root = file_uri_to_path(&path_to_file_uri(project.root())).expect("file URI");
             paths.roots.push(root);
-            let files = project
-                .modules()
-                .map(|file| (file.path.as_path(), Some(file.module_path.clone())))
-                .chain(project.prelude().map(|path| (path, None)));
-            for (path, module) in files {
+            for path in project.all_source_files() {
                 let uri = paths
                     .uris
-                    .entry(path.to_owned())
+                    .entry(path.to_path_buf())
                     .or_insert_with(|| path_to_file_uri(path));
-                paths.members.entry(uri.clone()).or_insert((index, module));
+                paths.members.entry(uri.clone()).or_insert(index);
             }
         }
         paths
     }
 
-    pub(super) fn uri(&self, path: &Path) -> &str {
-        &self.uris[path]
-    }
-
-    pub(super) fn module(&self, uri: &str) -> Option<&str> {
-        self.members.get(uri)?.1.as_deref()
+    pub(super) fn uri(&self, path: &Path) -> String {
+        self.uris
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| path_to_file_uri(path))
     }
 
     pub(super) fn capabilities(&self, _uri: &str) -> ParseCapabilities {
@@ -43,8 +38,8 @@ impl ProjectPaths {
     }
 
     fn owner(&self, uri: &str) -> Option<usize> {
-        if let Some((index, _)) = self.members.get(uri) {
-            return Some(*index);
+        if let Some(&index) = self.members.get(uri) {
+            return Some(index);
         }
         // New files inherit their nearest project's host environment before a rescan.
         let path = file_uri_to_path(uri)?;

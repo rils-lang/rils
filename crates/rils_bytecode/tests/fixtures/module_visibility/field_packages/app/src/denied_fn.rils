@@ -1,1 +1,1 @@
-crate::libdata::model::number()
+libdata::model::number()

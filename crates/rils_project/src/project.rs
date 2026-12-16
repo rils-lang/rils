@@ -5,11 +5,10 @@ use std::{
 };
 
 use crate::{
-    LanguagePackageKind, PROJECT_FILE_NAME, ProjectDependency, ProjectFile, ProjectKind,
-    ProjectOrigin, config,
+    LanguagePackageKind, PROJECT_FILE_NAME, ProjectDependency, ProjectKind, ProjectOrigin, config,
     error::ProjectError,
     files,
-    paths::{absolutize, ancestors_within, is_identifier},
+    paths::{absolutize, ancestors_within, is_identifier, normalize_path},
 };
 
 pub(crate) struct ProjectBuild {
@@ -17,6 +16,8 @@ pub(crate) struct ProjectBuild {
     pub(crate) manifest_path: Option<PathBuf>,
     pub(crate) name: String,
     pub(crate) kind: ProjectKind,
+    pub(crate) lib_root: Option<PathBuf>,
+    pub(crate) bin_root: Option<PathBuf>,
     pub(crate) prelude: Option<PathBuf>,
     pub(crate) source_roots: Vec<PathBuf>,
     pub(crate) configured_manifests: Vec<PathBuf>,
@@ -105,13 +106,15 @@ impl Project {
             manifest_path: None,
             name,
             kind: ProjectKind::Bin,
+            lib_root: None,
+            bin_root: None,
             prelude: None,
             source_roots: vec![root],
+            source_files: Vec::new(),
             host_manifests,
             required_capabilities: Vec::new(),
             unity_binding_assemblies: Vec::new(),
             dependencies: BTreeMap::new(),
-            modules: BTreeMap::new(),
             origin: ProjectOrigin::Workspace,
             language_dependencies: Vec::new(),
         })
@@ -129,13 +132,23 @@ impl Project {
             .filter(|name| is_identifier(name))
             .unwrap_or("project")
             .to_owned();
+        let source_roots = vec![root.clone()];
+        let lib_root = files::discover_named_root(&source_roots, "lib.rils", "library root")?;
+        let bin_root = files::discover_named_root(&source_roots, "main.rils", "entry point")?;
+        let kind = if lib_root.is_some() || bin_root.is_none() {
+            ProjectKind::Lib
+        } else {
+            ProjectKind::Bin
+        };
         Self::build(ProjectBuild {
-            root: root.clone(),
+            root,
             manifest_path: None,
             name,
-            kind: ProjectKind::Bin,
+            kind,
+            lib_root,
+            bin_root,
             prelude: None,
-            source_roots: vec![root],
+            source_roots,
             configured_manifests: Vec::new(),
             configured_manifest_dirs: Vec::new(),
             required_capabilities: Vec::new(),
@@ -166,6 +179,8 @@ impl Project {
             manifest_path,
             name,
             kind,
+            lib_root,
+            bin_root,
             prelude,
             source_roots,
             configured_manifests,
@@ -188,13 +203,12 @@ impl Project {
         host_manifests.dedup();
         required_capabilities.sort();
         required_capabilities.dedup();
-        let mut modules = BTreeMap::new();
-        for source_root in &source_roots {
-            files::collect_modules(&mut modules, source_root, "", origin)?;
-        }
-        for dependency in dependencies.values() {
-            for source_root in &dependency.source_roots {
-                files::collect_modules(&mut modules, source_root, &dependency.name, origin)?;
+        let mut source_files = files::collect_source_files(&source_roots, false)?;
+        if let Some(lib_root) = &lib_root {
+            let normalized = normalize_path(lib_root);
+            if !source_files.contains(&normalized) {
+                source_files.push(normalized);
+                source_files.sort();
             }
         }
         Ok(Self {
@@ -202,13 +216,15 @@ impl Project {
             manifest_path,
             name,
             kind,
+            lib_root,
+            bin_root,
             prelude,
             source_roots,
+            source_files,
             host_manifests,
             required_capabilities,
             unity_binding_assemblies,
             dependencies,
-            modules,
             origin,
             language_dependencies: Vec::new(),
         })
@@ -229,6 +245,18 @@ impl Project {
     pub fn origin(&self) -> ProjectOrigin {
         self.origin
     }
+    pub fn lib_root(&self) -> Option<&Path> {
+        self.lib_root.as_deref()
+    }
+    pub fn bin_root(&self) -> Option<&Path> {
+        self.bin_root.as_deref()
+    }
+    pub fn has_lib(&self) -> bool {
+        self.lib_root.is_some()
+    }
+    pub fn has_bin(&self) -> bool {
+        self.bin_root.is_some()
+    }
     pub fn add_language_dependency(&mut self, dependency: LanguagePackageKind) {
         if !self.language_dependencies.contains(&dependency) {
             self.language_dependencies.push(dependency);
@@ -245,6 +273,53 @@ impl Project {
     }
     pub fn source_roots(&self) -> &[PathBuf] {
         &self.source_roots
+    }
+    pub fn source_files(&self) -> &[PathBuf] {
+        &self.source_files
+    }
+    /// Every `.rils` source file owned by this project or its direct path dependencies
+    /// (excluding dependency `main.rils` files).
+    pub fn all_source_files(&self) -> impl Iterator<Item = &Path> {
+        self.source_files
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(self.prelude.as_deref())
+            .chain(self.dependencies.values().flat_map(|dep| {
+                dep.source_files
+                    .iter()
+                    .map(PathBuf::as_path)
+                    .chain(std::iter::once(dep.lib_root.as_path()))
+                    .chain(dep.prelude.as_deref())
+            }))
+    }
+    pub fn contains_source_file(&self, path: impl AsRef<Path>) -> bool {
+        let Ok(path) = absolutize(path.as_ref()) else {
+            return false;
+        };
+        let canonical = fs::canonicalize(&path).ok();
+        let matches_path = |candidate: &Path| {
+            candidate == path
+                || canonical
+                    .as_ref()
+                    .zip(fs::canonicalize(candidate).ok())
+                    .is_some_and(|(left, right)| left == &right)
+        };
+        if self.lib_root.as_deref().is_some_and(&matches_path)
+            || self.bin_root.as_deref().is_some_and(&matches_path)
+            || self.prelude.as_deref().is_some_and(&matches_path)
+            || self.source_files.iter().any(|file| matches_path(file))
+            || (path.extension().is_some_and(|ext| ext == "rils")
+                && self.source_roots.iter().any(|root| {
+                    path.starts_with(root) && !has_nested_manifest_between(root, &path)
+                }))
+        {
+            return true;
+        }
+        self.dependencies.values().any(|dep| {
+            matches_path(&dep.lib_root)
+                || dep.prelude.as_deref().is_some_and(&matches_path)
+                || dep.source_files.iter().any(|file| matches_path(file))
+        })
     }
     pub fn host_manifest(&self) -> Option<&Path> {
         (self.host_manifests.len() == 1).then(|| self.host_manifests[0].as_path())
@@ -266,20 +341,18 @@ impl Project {
     pub fn dependency(&self, name: &str) -> Option<&ProjectDependency> {
         self.dependencies.get(name)
     }
-    pub fn modules(&self) -> impl ExactSizeIterator<Item = &ProjectFile> {
-        self.modules.values()
+}
+
+fn has_nested_manifest_between(root: &Path, path: &Path) -> bool {
+    let mut current = path.parent();
+    while let Some(dir) = current {
+        if dir == root {
+            break;
+        }
+        if dir.join(PROJECT_FILE_NAME).is_file() {
+            return true;
+        }
+        current = dir.parent();
     }
-    pub fn module(&self, path: &str) -> Option<&ProjectFile> {
-        self.modules.get(path)
-    }
-    pub fn module_for_file(&self, path: impl AsRef<Path>) -> Option<&ProjectFile> {
-        let path = absolutize(path.as_ref()).ok()?;
-        self.modules.values().find(|file| {
-            file.path == path
-                || fs::canonicalize(&file.path)
-                    .ok()
-                    .zip(fs::canonicalize(&path).ok())
-                    .is_some_and(|(left, right)| left == right)
-        })
-    }
+    false
 }

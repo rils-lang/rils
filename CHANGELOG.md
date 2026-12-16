@@ -7,6 +7,11 @@
 
 ### Breaking Changes
 
+- **引入 Rust 风格显式 `mod` 模块树、`lib.rils` / `main.rils` 包根语义与外部依赖直接按包名访问（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）。**
+  - **显式 `mod` 树与可见性封装**：移除 `rils.toml` 项目中对外部 `mod foo;` 声明的禁止规则以及按目录自动挂接所有文件的隐式行为；子文件须由父模块通过 `mod foo;` / `pub mod foo;` / `pub(crate) mod foo;` / `pub(super) mod foo;` / `pub(in ...) mod foo;` 显式纳入模块树，模块可见性完全由该声明决定（支持私有 `mod internal;` + `pub use crate::internal::Item;` 门面导出模式）。文件查找统一采用 Rust 2018 规则（包根搜索 `<name>.rils` / `<name>/mod.rils`，`foo/mod.rils` 搜索 `foo/`，`foo.rils` 搜索 `foo/`，内联 `mod a { mod b; }` 搜索 `a/`），并对缺失、同名双文件歧义、循环加载与误将 script 当模块加载报告明确错误。
+  - **包根顶层作用域与双目标支持**：`lib.rils`（或 `[lib].path`）与 `main.rils` 直接作为包的顶层根作用域，不再生成 `lib` 或 `main` 子模块；每个路径依赖包必须提供 `lib.rils`（或 `[lib].path`），其 `main.rils` 与未挂接文件绝不向消费方暴露。双目标项目（同时包含 `lib.rils` 与 `main.rils`）运行 `main.rils` 时自动将自身库挂载为 `<project.name>`，而 `rils library compile` 仅打包 `lib.rils`。
+  - **包根隔离与外部包直接命名**：`crate::` 与 `super::` 严格限定在当前所在包的包根内（依赖包内 `crate::` 始终指向该依赖包根，包括依赖的 `prelude.rils`，且 `super::` 不可越过包根）；消费方直接以 `<dep>::...` 访问外部依赖（不再允许 `crate::<dep>::...`，遇到旧写法会报告明确迁移诊断），主包根亦禁止声明与直接依赖同名的模块。
+  - **`rils_project` Rust API 变更**：移除扁平隐式模块索引 `ProjectFile`、`Project::modules()`、`Project::module()` 与 `Project::module_for_file()`，新增 `Project::{lib_root, bin_root, has_lib, has_bin, source_files, all_source_files, contains_source_file}`、`ProjectDependency::{lib_root, source_files}`、`ParentModuleKind`、`ModuleFileLookup` 与 `resolve_child_module_file`。
 - **固有 `impl` 方法默认私有，支持 Rust 风格可见性修饰符。**
   - 固有 `impl` 内的方法与关联函数现支持 `pub`、`pub(crate)`、`pub(super)`、`pub(self)` 与 `pub(in 路径)`；未标注可见性的裸 `fn` 现仅在声明所在模块及其子模块内可见，跨模块调用、关联路径访问或提取函数值须显式标注公开或受限可见性（trait 声明与 trait `impl` 中的项仍禁止书写可见性修饰符，并始终继承对应 trait 与目标类型的可见性）。
 - **CLI 移除隐式 `rils <path>` 与裸 `rils` 执行入口，要求显式指定子命令。**
@@ -44,6 +49,11 @@
 
 ### Migration
 
+- **显式 `mod`、包根与外部依赖路径迁移：**
+  - 在多文件项目的 `main.rils` / `lib.rils` 及父模块中为需要加载的子文件显式添加 `mod <name>;` 或 `pub mod <name>;`（仅对内部使用并通过 `pub use` 重导出的实现模块保留私有 `mod` 即可）。
+  - 为作为路径依赖或执行 `rils library compile` 的库项目添加 `src/lib.rils`（或配置 `[lib].path`），在其中通过 `pub mod ...;` / `pub use ...;` 声明公开 API；若依赖包有 `prelude.rils`，将其中的 `pub use crate::<dep>::...` 改为 `pub use crate::...`。
+  - 将消费方代码中引用外部依赖的路径从 `crate::<dep>::...` 改为 `<dep>::...`（例如 `use color::parse_color;`）。
+  - 若有字节码裁剪 `--keep-export` 或宿主按名调用引用了旧的 `main::fn_name` / `lib::fn_name`，改为顶层名称 `fn_name`。
 - **固有 `impl` 方法可见性迁移：** 为需要跨模块调用或提取函数值的固有 `impl` 方法与关联函数补充 `pub fn`（或 `pub(crate)` / `pub(super)` / `pub(in ...)`）；同模块与子模块内的私有辅助方法无需修改。
 - **CLI 显式子命令迁移：** 将 `rils <path>` 改为 `rils run <path>`，将项目目录下的裸 `rils` 改为 `rils run`，将 `rils --print-result ...` 改为 `rils run --print-result ...`（全局 `--max-steps` 仍支持置于子命令前后）。
 - **`Iterator::{any, all, find, position}` 接收者迁移：** 若在具名局部迭代器上调用这些方法，请将绑定改为 `let mut it = ...;`；若使用 UFCS 路径调用，请将 `Iterator::any(it, f)`（及 `all`/`find`/`position`）改为传递可变引用 `Iterator::any(&mut it, f)`。临时迭代器链式调用（如 `v.iter().any(f)`）无需修改。
@@ -62,6 +72,7 @@
 
 ### Added
 
+- `rils-analyzer` 同步接入实时显式 `mod` 树与包隔离语义：支持对 `mod foo;` 执行定义跳转（直达目标 `.rils` 文件）、`<dep>::` 精准补全库根公开 API（过滤 `lib`/`main` 与私有子模块）、`crate::` 隔离外部依赖、外部依赖符号悬停显示 `<dep>::...`、未挂接非 script 源文件提示告警，以及在内存中增删 `mod` 声明后实时更新跨文件解析。
 - 新增 `std::env` 标准库模块、`"std::env"` 宿主能力与 CLI 参数透传（不改变 `.rilsbc` v9 磁盘格式）：
   - 提供只读查询函数 `std::env::args() -> Vec<string>`、`std::env::var(&str) -> Result<string, std::env::VarError>`、`std::env::vars() -> Vec<(string, string)>`、`std::env::current_dir() -> Result<string, std::io::Error>` 与 `std::env::temp_dir() -> string`，以及 `Copy + Clone + PartialEq + Eq + Hash + Debug + Display` 枚举 `std::env::VarError`（`NotPresent` / `NotUnicode`，不注入 prelude）。
   - 所有 `std::env` 查询受独立 `"std::env"` capability 门控：默认 `BytecodeHost::standard()` 拒绝预编译 `.rilsbc` 访问宿主环境，可通过 `BytecodeHost::enable_standard_env()` 显式授权；`Engine` 与 `BytecodeHost` 同步新增作用域隔离的 `set_args` / `clear_args` / `set_env_vars` / `clear_env_vars`（不修改进程全局环境），支持解释器、字节码 VM 与重载 `.rilsbc` 一致执行及测试隔离。

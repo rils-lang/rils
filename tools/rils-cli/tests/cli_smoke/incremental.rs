@@ -15,7 +15,7 @@ fn cli_compile_cache_dir_skips_unchanged_rewrite_and_recompiles_on_edit() {
     fs::write(src_dir.join("helper.rils"), "pub fn val() -> i32 { 20 }\n").unwrap();
     fs::write(
         src_dir.join("main.rils"),
-        "use crate::helper::val;\nfn main() -> i32 { val() + 22 }\n",
+        "mod helper;\nuse crate::helper::val;\nfn main() -> i32 { val() + 22 }\n",
     )
     .unwrap();
 
@@ -96,6 +96,7 @@ fn cli_library_compile_supports_cache_dir() {
         "[project]\nname = \"cli_inc_lib\"\nsrc = \"src\"\n",
     )
     .unwrap();
+    fs::write(src_dir.join("lib.rils"), "pub mod lib_mod;\n").unwrap();
     fs::write(src_dir.join("lib_mod.rils"), "pub fn k() -> i32 { 7 }\n").unwrap();
 
     let out = dir.join("cli_inc_lib.rilslib");

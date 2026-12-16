@@ -3,6 +3,7 @@
 mod error;
 mod incremental;
 mod loading;
+mod mod_tree;
 mod sources;
 
 pub use error::DriverError;

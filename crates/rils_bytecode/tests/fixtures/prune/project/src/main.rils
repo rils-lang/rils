@@ -1,3 +1,6 @@
+mod dead_mod;
+mod used_mod;
+
 use crate::dead_mod::probe_fs;
 use crate::used_mod::{LivePoint, LiveRange, make_adder};
 use std::collections::HashMap;

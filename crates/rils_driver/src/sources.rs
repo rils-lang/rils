@@ -25,17 +25,6 @@ impl ProjectSources {
     pub fn register_project(&mut self, project: &Project) {
         let project_id = self.session.register_project(project.name());
         self.project = Some(project_id);
-        for file in project.modules() {
-            let source = self.register_path(&file.path);
-            let index = self
-                .session
-                .project_mut(project_id)
-                .expect("registered project has semantic state");
-            index.register(&file.module_path, source);
-            if let Some(package) = &file.dependency {
-                index.register_dependency_source(source, package);
-            }
-        }
         for dependency in project.dependencies() {
             if let Some(prelude) = &dependency.prelude {
                 let source = self.register_path(prelude);
@@ -81,29 +70,26 @@ impl ProjectSources {
         (id, changed)
     }
 
-    /// Synchronizes a configured or legacy project topology with the session, reusing
-    /// existing `ModuleId`s and cached analyses when the module graph has not changed.
-    /// Returns `true` if the topology changed.
-    pub fn sync_project_topology(&mut self, project: &Project) -> bool {
-        let project_id = self.session.register_project(project.name());
+    /// Synchronizes an explicit `mod`-tree topology with the session, reusing existing `ModuleId`s
+    /// and cached analyses when the module graph has not changed. Returns `true` if topology changed.
+    pub fn sync_module_topology(
+        &mut self,
+        project_name: &str,
+        desired_modules: &[(&str, SourceId, Option<&str>)],
+        desired_dep_preludes: &[(SourceId, &str)],
+    ) -> bool {
+        let project_id = self.session.register_project(project_name);
         self.project = Some(project_id);
 
-        let mut desired_modules: Vec<(&str, SourceId, Option<&str>)> = Vec::new();
-        for file in project.modules() {
-            let source = self.register_path(&file.path);
-            desired_modules.push((&file.module_path, source, file.dependency.as_deref()));
-        }
-        let mut desired_dep_preludes: Vec<(SourceId, &str)> = Vec::new();
-        for dependency in project.dependencies() {
-            if let Some(prelude) = &dependency.prelude {
-                let source = self.register_path(prelude);
-                desired_dep_preludes.push((source, &dependency.name));
-            }
-        }
+        let previous_entry = self
+            .session
+            .project(project_id)
+            .and_then(|semantics| semantics.entry_source());
 
         let topology_matches = self.session.project(project_id).is_some_and(|existing| {
             let mut existing_modules: Vec<(&str, Option<SourceId>)> = existing
                 .modules()
+                .filter(|m| m.source.is_some())
                 .map(|m| (m.path.as_str(), m.source))
                 .collect();
             existing_modules.sort_unstable();
@@ -112,7 +98,24 @@ impl ProjectSources {
                 .map(|(path, src, _)| (*path, Some(*src)))
                 .collect();
             expected_modules.sort_unstable();
-            existing_modules == expected_modules
+            if existing_modules != expected_modules {
+                return false;
+            }
+            let expected_pkgs: HashMap<SourceId, &str> = desired_modules
+                .iter()
+                .filter_map(|(_, src, pkg)| pkg.map(|p| (*src, p)))
+                .chain(desired_dep_preludes.iter().copied())
+                .collect();
+            let graph = existing.module_graph();
+            expected_pkgs.iter().all(|(src, pkg)| {
+                graph
+                    .module_for_source(*src)
+                    .and_then(|m| graph.package_name(m.id))
+                    == Some(*pkg)
+                    || desired_dep_preludes
+                        .iter()
+                        .any(|(ps, pp)| ps == src && pp == pkg)
+            })
         });
 
         if topology_matches
@@ -125,14 +128,17 @@ impl ProjectSources {
         }
 
         let mut index = rils_frontend::ProjectSemanticIndex::default();
+        if let Some(entry) = previous_entry {
+            index.set_entry_source(entry);
+        }
         for (path, source, dep) in desired_modules {
-            index.register(path, source);
+            index.register(path, *source);
             if let Some(package) = dep {
-                index.register_dependency_source(source, package);
+                index.register_dependency_source(*source, package);
             }
         }
         for (source, package) in desired_dep_preludes {
-            index.register_dependency_source(source, package);
+            index.register_dependency_source(*source, package);
         }
         let mapping = self.session.replace_project(project_id, index);
         if let Some(syntax) = self.session.project_syntax_mut(project_id) {

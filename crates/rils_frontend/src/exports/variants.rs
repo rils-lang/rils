@@ -17,6 +17,7 @@ pub(super) fn builtin_variant_export(path: &str, name: &str) -> Option<ExternalM
         detail: Some(member.documentation.into()),
         module_path: owner.path.into(),
         fields: Vec::new(),
+        is_prelude: false,
     })
 }
 

@@ -42,6 +42,7 @@ impl<'a> FunctionLowerer<'a> {
             mutable: Vec::new(),
             local_types: Vec::new(),
             in_function: false,
+            has_module_graph: false,
             capture_count: 0,
             generated,
             type_bindings: HashMap::new(),
@@ -55,7 +56,9 @@ impl<'a> FunctionLowerer<'a> {
     pub(super) fn lower_entry(
         mut self,
         initializers: impl IntoIterator<Item = (&'a str, &'a Program)>,
+        has_module_graph: bool,
     ) -> Result<HirFunction, CompileError> {
+        self.has_module_graph = has_module_graph;
         let mut statements = Vec::new();
         let mut entry_return_type = Type::Unit;
         for (namespace, program) in initializers {
@@ -292,14 +295,17 @@ impl<'a> FunctionLowerer<'a> {
                     span,
                     ..
                 } => {
-                    let body = statements.as_ref().ok_or_else(|| {
-                        CompileError::unsupported(
+                    let Some(body) = statements.as_ref() else {
+                        if self.has_module_graph {
+                            continue;
+                        }
+                        return Err(CompileError::unsupported(
                             format!(
                                 "external module `{name}` has not been loaded; use compile_file"
                             ),
                             *span,
-                        )
-                    })?;
+                        ));
+                    };
                     let namespace = rils_frontend::exports::join_path(&self.namespace, name);
                     self.module_initializer(namespace, body, *span, output)?;
                 }

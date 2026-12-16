@@ -60,6 +60,8 @@ impl SourcePaths {
 #[serde(deny_unknown_fields)]
 struct LibSection {
     #[serde(default)]
+    path: Option<PathBuf>,
+    #[serde(default)]
     prelude: Option<PathBuf>,
 }
 #[derive(Default, Deserialize)]
@@ -116,17 +118,28 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         "host manifest",
         "host manifest directory",
     )?;
-    let kind = if config.lib.is_some()
-        || !source_roots
-            .iter()
-            .any(|root| root.join("main.rils").is_file())
-    {
+    let lib_section = config.lib;
+    let lib_configured = lib_section.is_some();
+    let lib_root = match lib_section.as_ref().and_then(|lib| lib.path.as_deref()) {
+        Some(configured) => {
+            let path = normalize_under_root(&root, configured, "library root")?;
+            if !path.is_file() {
+                return Err(project_error(format!(
+                    "library root `{}` does not exist",
+                    path.display()
+                )));
+            }
+            Some(path)
+        }
+        None => files::discover_named_root(&source_roots, "lib.rils", "library root")?,
+    };
+    let bin_root = files::discover_named_root(&source_roots, "main.rils", "entry point")?;
+    let kind = if lib_configured || lib_root.is_some() || bin_root.is_none() {
         ProjectKind::Lib
     } else {
         ProjectKind::Bin
     };
-    let prelude = config
-        .lib
+    let prelude = lib_section
         .and_then(|library| library.prelude)
         .map(|path| normalize_under_root(&root, &path, "library prelude"))
         .transpose()?;
@@ -140,6 +153,8 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         manifest_path: Some(path),
         name: project.name,
         kind,
+        lib_root,
+        bin_root,
         prelude,
         source_roots,
         configured_manifests: host.manifests,
@@ -180,6 +195,12 @@ fn load_dependencies(
                 package_name
             )));
         }
+        let lib_root = metadata.lib_root.ok_or_else(|| {
+            project_error(format!(
+                "dependency `{name}` at `{}` has no library root; create `lib.rils` or configure `[lib].path`",
+                dependency_root.display()
+            ))
+        })?;
         let prelude = if dependency.prelude {
             find_prelude(&dependency_root, &metadata.source_roots)
         } else {
@@ -188,13 +209,16 @@ fn load_dependencies(
                 .map(|path| normalize_under_root(&dependency_root, &path, "dependency prelude"))
                 .transpose()?
         };
+        let source_files = files::collect_source_files(&metadata.source_roots, true)?;
         dependencies.insert(
             name.clone(),
             ProjectDependency {
                 name,
                 root: dependency_root,
                 source_roots: metadata.source_roots,
+                lib_root,
                 prelude,
+                source_files,
                 host_manifests: metadata.host_manifests,
                 required_capabilities: metadata.required_capabilities,
             },
@@ -241,6 +265,7 @@ fn resolve_host_config(
 struct DependencyMetadata {
     source_roots: Vec<PathBuf>,
     package_name: Option<String>,
+    lib_root: Option<PathBuf>,
     prelude: Option<PathBuf>,
     host_manifests: Vec<PathBuf>,
     required_capabilities: Vec<String>,
@@ -248,9 +273,13 @@ struct DependencyMetadata {
 fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectError> {
     let path = root.join(PROJECT_FILE_NAME);
     if !path.is_file() {
+        let source_roots = vec![root.to_path_buf()];
+        let lib_root =
+            files::discover_named_root(&source_roots, "lib.rils", "dependency library root")?;
         return Ok(DependencyMetadata {
-            source_roots: vec![root.to_path_buf()],
+            source_roots,
             package_name: None,
+            lib_root,
             prelude: None,
             host_manifests: Vec::new(),
             required_capabilities: Vec::new(),
@@ -258,9 +287,13 @@ fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectEr
     }
     let config = read_config(&path)?;
     let Some(project) = config.project else {
+        let source_roots = vec![root.to_path_buf()];
+        let lib_root =
+            files::discover_named_root(&source_roots, "lib.rils", "dependency library root")?;
         return Ok(DependencyMetadata {
-            source_roots: vec![root.to_path_buf()],
+            source_roots,
             package_name: None,
+            lib_root,
             prelude: None,
             host_manifests: Vec::new(),
             required_capabilities: Vec::new(),
@@ -271,6 +304,19 @@ fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectEr
         .into_iter()
         .map(|path| normalize_under_root(root, &path, "dependency script path"))
         .collect::<Result<Vec<_>, _>>()?;
+    let lib_root = match config.lib.as_ref().and_then(|lib| lib.path.as_deref()) {
+        Some(configured) => {
+            let path = normalize_under_root(root, configured, "dependency library root")?;
+            if !path.is_file() {
+                return Err(project_error(format!(
+                    "dependency library root `{}` does not exist",
+                    path.display()
+                )));
+            }
+            Some(path)
+        }
+        None => files::discover_named_root(&source_roots, "lib.rils", "dependency library root")?,
+    };
     let host = resolve_host_config(
         root,
         config.host.unwrap_or_default(),
@@ -282,6 +328,7 @@ fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectEr
     Ok(DependencyMetadata {
         source_roots,
         package_name: Some(project.name),
+        lib_root,
         prelude: config.lib.and_then(|library| library.prelude),
         host_manifests,
         required_capabilities: host.capabilities,

@@ -33,6 +33,9 @@ pub struct ExternalModuleExport {
     pub detail: Option<String>,
     pub module_path: String,
     pub fields: Vec<ExternalTypeField>,
+    /// True when this export was injected into root scope by a project or dependency `prelude.rils`.
+    #[doc(hidden)]
+    pub is_prelude: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

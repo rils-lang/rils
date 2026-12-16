@@ -16,18 +16,20 @@ impl DeclarationTypeResolver {
         path: &[String],
         span: Span,
     ) -> Option<crate::analysis::AnalysisDiagnostic> {
-        let candidate = self.file_modules.script_at_path(module, path, span)?;
+        let candidate = self
+            .file_modules
+            .script_at_path(&self.packages, module, path, span)?;
         // An explicit module or type alias in this scope can shadow a sibling script.
         for end in (1..=path.len()).rev() {
-            if let Some(export) =
-                crate::exports::resolve_export(&self.exports, module, &path[..end])
-            {
+            if let Some(export) = self.resolve_export(module, &path[..end]) {
                 let canonical: Vec<_> = export
                     .canonical_path
                     .split("::")
                     .map(str::to_owned)
                     .collect();
-                return self.file_modules.script_at_path(&[], &canonical, span);
+                return self
+                    .file_modules
+                    .script_at_path(&self.packages, &[], &canonical, span);
             }
         }
         Some(candidate)
@@ -138,7 +140,7 @@ impl DeclarationTypeResolver {
         reexport: Option<&crate::exports::ExportVisibility>,
     ) -> Option<String> {
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        if let Some(export) = crate::exports::resolve_export(&self.exports, module, &segments) {
+        if let Some(export) = self.resolve_export(module, &segments) {
             if self
                 .module_lets
                 .get(&export.canonical_path)
@@ -206,13 +208,17 @@ impl DeclarationTypeResolver {
         visiting: &mut HashSet<String>,
     ) -> Option<AccessPath> {
         let segments = name.split("::").collect::<Vec<_>>();
+        let pkg_root = self.packages.package_root(module);
         let mut scope = module.to_vec();
         let mut index = 0;
         while let Some(segment) = segments.get(index) {
             match *segment {
-                "crate" => scope.clear(),
+                "crate" => scope = pkg_root.to_vec(),
                 "self" => {}
                 "super" => {
+                    if scope.len() <= pkg_root.len() {
+                        return None;
+                    }
                     scope.pop()?;
                 }
                 _ => break,
@@ -221,13 +227,26 @@ impl DeclarationTypeResolver {
         }
         let first = *segments.get(index)?;
         let anchored = index > 0;
+        if anchored && pkg_root.is_empty() && scope.is_empty() && self.packages.is_dependency(first)
+        {
+            return None;
+        }
         let mut resolved = loop {
             if let Some(resolved) = self.access_member(&scope, first, caller, visiting) {
                 break resolved;
             }
-            if anchored || scope.pop().is_none() {
+            if anchored || scope.len() <= pkg_root.len() {
+                if !anchored
+                    && !pkg_root.is_empty()
+                    && (pkg_root.first().map(String::as_str) == Some(first)
+                        || self.external_symbols.contains_key(first))
+                    && let Some(resolved) = self.access_member(&[], first, caller, visiting)
+                {
+                    break resolved;
+                }
                 return None;
             }
+            scope.pop();
         };
         for segment in &segments[index + 1..] {
             if !self.is_module_path(&resolved.canonical) {
@@ -301,16 +320,20 @@ impl DeclarationTypeResolver {
     ) -> Option<AccessPath> {
         let owner = module.join("::");
         let mut selected: Option<AccessPath> = None;
-        for (_, target) in self
+        for (_, target, origin_package) in self
             .imports
             .get(&owner)
             .into_iter()
             .flatten()
-            .filter(|(binding, _)| binding == name)
+            .filter(|(binding, _, _)| binding == name)
         {
             // The import's target is accessed at its declaration, not at every
             // consumer of a public re-export. The binding itself is checked above.
-            if let Some(candidate) = self.access_path(target, module, module, visiting) {
+            let origin_module = origin_package.as_deref().map(|pkg| vec![pkg.to_owned()]);
+            let lookup_module = origin_module.as_deref().unwrap_or(module);
+            if let Some(candidate) =
+                self.access_path(target, lookup_module, lookup_module, visiting)
+            {
                 if selected
                     .as_ref()
                     .is_some_and(|value| value.canonical != candidate.canonical)
@@ -323,8 +346,11 @@ impl DeclarationTypeResolver {
         if selected.is_some() {
             return selected;
         }
-        for target in self.globs.get(&owner).into_iter().flatten() {
-            let Some(target) = self.access_path(target, module, module, visiting) else {
+        for (target, origin_package) in self.globs.get(&owner).into_iter().flatten() {
+            let origin_module = origin_package.as_deref().map(|pkg| vec![pkg.to_owned()]);
+            let lookup_module = origin_module.as_deref().unwrap_or(module);
+            let Some(target) = self.access_path(target, lookup_module, lookup_module, visiting)
+            else {
                 continue;
             };
             if !self.is_module_path(&target.canonical) {

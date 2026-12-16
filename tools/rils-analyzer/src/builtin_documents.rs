@@ -206,11 +206,7 @@ impl Server {
             .lexical_module(doc.source_id, offset)
             .unwrap_or(&file_module);
         let resolved_segments: Vec<String> = resolved.split("::").map(str::to_owned).collect();
-        let export = rils_frontend::exports::resolve_export(
-            declarations.module_exports(),
-            module,
-            &resolved_segments,
-        )?;
+        let export = declarations.resolve_export(module, &resolved_segments)?;
         if export.kind != SymbolKind::Module {
             return None;
         }

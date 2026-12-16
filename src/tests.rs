@@ -3460,12 +3460,10 @@ fn bundled_example_catalog_covers_every_deterministic_entry() {
         }
         let project = Project::from_file(&manifest).unwrap();
         let main = project
-            .modules()
-            .find(|module| module.module_path == "main")
-            .unwrap_or_else(|| panic!("example project `{}` has no main module", path.display()));
+            .bin_root()
+            .unwrap_or_else(|| panic!("example project `{}` has no main.rils", path.display()));
         discovered.insert(
-            main.path
-                .strip_prefix(&examples)
+            main.strip_prefix(&examples)
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/"),
@@ -3560,7 +3558,11 @@ fn project_files_are_modules_and_entry_main_uses_anchored_paths() {
     )
     .unwrap();
     std::fs::write(scripts.join("math.rils"), "pub fn answer() -> i32 { 41 }").unwrap();
-    std::fs::write(scripts.join("main.rils"), "").unwrap();
+    std::fs::write(
+        scripts.join("lib.rils"),
+        "pub mod feature;\npub mod math;\n",
+    )
+    .unwrap();
     let entry = scripts.join("feature/mod.rils");
     std::fs::write(
         &entry,
@@ -3751,7 +3753,11 @@ fn project_modules_can_use_standard_native_macros() {
     )
     .unwrap();
     let entry = scripts.join("main.rils");
-    std::fs::write(&entry, "fn main() { crate::checks::verify(); }").unwrap();
+    std::fs::write(
+        &entry,
+        "mod checks;\nfn main() { crate::checks::verify(); }",
+    )
+    .unwrap();
 
     compile_file(&entry).expect("standard native macros should compile in project modules");
 
@@ -3791,6 +3797,7 @@ fn project_entries_support_grouped_and_glob_imports() {
     std::fs::write(
         &entry,
         r#"
+            mod api;
             use crate::api::{alpha, beta as b, nested::{delta, epsilon}};
             fn main() -> i32 { alpha() + b() + delta() + epsilon() }
         "#,
@@ -3824,8 +3831,11 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
     .unwrap();
     let entry = scripts.join("entry.rils");
     let dependency = scripts.join("math.rils");
-    std::fs::write(scripts.join("main.rils"), "").unwrap();
-    std::fs::write(&entry, "fn main() -> i32 { crate::math::fail() }").unwrap();
+    std::fs::write(
+        &entry,
+        "mod math;\nfn main() -> i32 { crate::math::fail() }",
+    )
+    .unwrap();
     std::fs::write(&dependency, "pub fn fail() -> i32 { 1 / 0 }").unwrap();
 
     let module = compile_file(&entry).unwrap();
@@ -3835,7 +3845,7 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
             .iter()
             .filter(|source| !source.id.is_generated())
             .count(),
-        3
+        2
     );
     assert!(
         module
@@ -3874,7 +3884,7 @@ fn project_compile_and_interpreter_errors_retain_dependency_source() {
     .unwrap();
     let entry = scripts.join("entry.rils");
     let dependency = scripts.join("broken.rils");
-    std::fs::write(&entry, "fn main() -> i32 { 42 }").unwrap();
+    std::fs::write(&entry, "mod broken;\nfn main() -> i32 { 42 }").unwrap();
     std::fs::write(&dependency, "pub fn broken() -> i32 { missing }").unwrap();
 
     let error = match compile_file(&entry) {

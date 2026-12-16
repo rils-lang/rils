@@ -209,8 +209,7 @@ assert!(custom::check());
 `Some(...)`、`None`、`Ok(...)`、`Err(...)` 按当前可见的变体解析；导入别名、
 重导出和限定路径也适用。详见[模式匹配](07-patterns-and-macros.md)。
 
-推荐使用项目模式。在项目根目录放置 `rils.toml`，文件名自动映射为模块路径，不需要再写
-`mod name;`：
+推荐使用项目模式。在项目根目录放置 `rils.toml`，由包根（`lib.rils`、`main.rils` 或指定的独立入口文件）通过显式 `mod` 声明构建模块树，与 Rust 2018 模块规则保持一致：
 
 ```toml
 [project]
@@ -222,12 +221,11 @@ manifest_dirs = [".rils/manifest"] # 可选；未配置时也是默认目录
 manifests = ["generated/extra.rilshm"] # 可选的额外 fragment
 ```
 
-`player.rils` 映射为 `player`，`gameplay/player.rils` 映射为 `gameplay::player`，
-`gameplay/mod.rils` 映射为 `gameplay`。同一模块路径出现两个文件会直接报错。项目中的任一 script 或自带零参数 `fn main()` 的 lib 都可以作为执行入口。
-项目加载器把脚本根目录中的模块链接进同一个字节码产物。
-
-项目路径支持 Rust 风格锚点：`crate::` 从当前项目根开始，`self::` 从当前文件模块开始，
-`super::` 返回父模块且可以重复。`use crate::gameplay::player as player;` 与完整限定调用都可使用。
+- **包根即顶层作用域**：`lib.rils`（或 `[lib].path`）是库包根，`main.rils` 是可执行入口根；两者本身不产生 `lib` 或 `main` 子模块。未通过 `mod` 挂接的同目录文件不会隐式加入模块树。
+- **显式 `mod` 与可见性**：使用 `mod foo;`、`pub mod foo;`、`pub(crate) mod foo;`、`pub(super) mod foo;` 或 `pub(in ...) mod foo;` 将子文件纳入模块树，模块可见性完全由父模块的 `mod` 声明决定。库根可通过私有 `mod internal;` 搭配 `pub use crate::internal::PublicType;` 实现门面（facade）导出，对外隐藏内部子模块。
+- **文件查找规则（Rust 2018）**：包根（`lib.rils` / `main.rils` / 独立入口）在源码根中查找 `<name>.rils` 或 `<name>/mod.rils`；目录模块 `foo/mod.rils` 在 `foo/` 下查找子模块；普通文件模块 `foo.rils` 在同名目录 `foo/` 下查找子模块；内联 `mod a { mod b; }` 在对应子目录 `a/` 下查找。同名 `.rils` 与 `mod.rils` 并存会报告歧义错误；不可把 script 文件作为模块加载。
+- **包隔离与外部依赖路径**：`crate::` 始终指向**当前所在包**的包根，`self::` 指向当前模块，`super::` 返回父模块且不可越过当前包根。外部依赖包直接以包名访问（如 `use color::parse_color;`、`color::gradient::mix(...)`），禁止通过 `crate::color::...` 引用外部依赖，主包根也不得声明与直接依赖同名的模块。
+- **双目标项目**：项目同时包含 `lib.rils` 与 `main.rils` 时，`main.rils` 可直接通过 `<project.name>::...` 引用本项目的库导出；而作为依赖被其他项目引入或执行 `rils library compile` 时，仅导出 `lib.rils`，绝不导出 `main.rils`。
 
 模块可以重导出其他模块的公开声明：
 
@@ -240,7 +238,7 @@ Analyzer 的签名、字段信息、定义跳转和引用查找会沿公开重�
 也不能将私有声明变为公开声明。同名候选来自不同声明时会报告歧义。当前编辑器重导出边界详见
 [Analyzer 说明](../analyzer.md#当前边界)。
 
-`project.name` 是稳定的 crate 标识，为后续外部项目依赖预留；当前项目内部应使用 `crate::`。
+`project.name` 是稳定的包标识：当前包内部应使用 `crate::`，双目标项目的 `main.rils` 以及外部消费方直接通过包名引用库根。
 
 `.rils/manifest/**/*.rilshm` 会按规范化路径排序并合并成一个逻辑 Host Contract。相同声明可以在
 多个 fragment 中幂等出现；ABI/contract/module 版本、函数名称、签名或全局 function ID 冲突都会

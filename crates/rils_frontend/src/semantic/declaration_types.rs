@@ -92,8 +92,8 @@ pub struct DeclarationTypeResolver {
     type_parameters: HashMap<String, defaults::TypeParameters>,
     exposed_types: HashMap<String, String>,
     aliases: HashMap<String, Alias>,
-    imports: HashMap<String, Vec<(String, String)>>,
-    globs: HashMap<String, Vec<String>>,
+    imports: HashMap<String, Vec<(String, String, Option<String>)>>,
+    globs: HashMap<String, Vec<(String, Option<String>)>>,
     private_paths: HashMap<String, crate::exports::ExportVisibility>,
     data: crate::constant_data::DataDeclarations,
     module_lets: HashMap<String, ModuleLet>,
@@ -187,10 +187,70 @@ impl DeclarationTypeResolver {
             })
     }
 
+    pub fn resolve_module_path(&self, current: &[String], path: &[String]) -> Option<String> {
+        self.resolve_module_path_in(&self.exports, current, path)
+    }
+
+    pub fn resolve_module_path_in(
+        &self,
+        exports: &crate::exports::ExportTable,
+        current: &[String],
+        path: &[String],
+    ) -> Option<String> {
+        crate::exports::resolve_module_path_in_package(
+            exports,
+            &self.packages,
+            current,
+            crate::SourceId::UNKNOWN,
+            path,
+        )
+    }
+
+    pub fn resolve_export(
+        &self,
+        current: &[String],
+        path: &[String],
+    ) -> Option<&crate::analysis::ExternalModuleExport> {
+        self.resolve_export_in(&self.exports, current, path)
+    }
+
+    pub fn resolve_export_in<'a>(
+        &self,
+        exports: &'a crate::exports::ExportTable,
+        current: &[String],
+        path: &[String],
+    ) -> Option<&'a crate::analysis::ExternalModuleExport> {
+        crate::exports::resolve_export_in_package(
+            exports,
+            &self.packages,
+            current,
+            crate::SourceId::UNKNOWN,
+            path,
+        )
+    }
+
+    pub fn is_dependency_package(&self, name: &str) -> bool {
+        self.packages.is_dependency(name)
+    }
+
+    pub fn dependency_packages(&self) -> impl Iterator<Item = &str> {
+        self.packages.dependencies().iter().map(String::as_str)
+    }
+
+    pub fn package_for_source(&self, source: crate::SourceId) -> Option<&str> {
+        self.packages.package_for_source(source)
+    }
+
+    pub fn package_root<'a>(&self, module: &'a [String]) -> &'a [String] {
+        self.packages.package_root(module)
+    }
+
+    pub fn package_root_for(&self, module: &[String], source: crate::SourceId) -> Vec<String> {
+        self.packages.package_root_for(module, source)
+    }
+
     pub(crate) fn imported_value_type(&self, module: &[String], path: &[String]) -> Option<Type> {
-        crate::exports::resolve_export(&self.exports, module, path)?
-            .inferred_type
-            .clone()
+        self.resolve_export(module, path)?.inferred_type.clone()
     }
 
     pub(crate) fn extend_exports(&mut self, exports: &crate::exports::ExportTable) {
@@ -643,17 +703,40 @@ impl DeclarationTypeResolver {
                                     .binding(visibility, module, import.span.source),
                             );
                         }
-                        let path = import.path.join("::");
+                        let origin_package = module
+                            .is_empty()
+                            .then(|| {
+                                self.packages
+                                    .package_for_source(import.span.source)
+                                    .map(str::to_owned)
+                            })
+                            .flatten();
+                        let path = if let Some(pkg) = &origin_package {
+                            if import.path.first().map(String::as_str) == Some("crate")
+                                || import.path.first().map(String::as_str) == Some("self")
+                            {
+                                let mut rewritten = vec![pkg.clone()];
+                                rewritten.extend(import.path.iter().skip(1).cloned());
+                                rewritten.join("::")
+                            } else {
+                                import.path.join("::")
+                            }
+                        } else {
+                            import.path.join("::")
+                        };
                         match import.kind {
                             UseImportKind::Single => {
                                 self.imports.entry(namespace.clone()).or_default().push((
                                     import.binding_name().expect("single import").to_owned(),
                                     path,
+                                    origin_package,
                                 ))
                             }
-                            UseImportKind::Glob => {
-                                self.globs.entry(namespace.clone()).or_default().push(path)
-                            }
+                            UseImportKind::Glob => self
+                                .globs
+                                .entry(namespace.clone())
+                                .or_default()
+                                .push((path, origin_package)),
                         }
                     }
                 }
@@ -728,14 +811,21 @@ impl DeclarationTypeResolver {
         visiting: &mut HashSet<String>,
         namespace: DeclarationNamespace,
     ) -> Option<String> {
+        let pkg_root = self.packages.package_root(module);
         if namespace != DeclarationNamespace::Function
+            && pkg_root.is_empty()
             && name.starts_with("crate::")
+            && !name
+                .strip_prefix("crate::")
+                .and_then(|rest| rest.split("::").next())
+                .is_some_and(|dep| self.packages.is_dependency(dep))
             && self.types.contains(name)
         {
             return Some(name.to_owned());
         }
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        let candidates = crate::exports::module_candidates(module, &segments);
+        let candidates =
+            crate::exports::module_candidates_in_package(&self.packages, module, &segments);
         let anchored = matches!(
             segments.first().map(String::as_str),
             Some("crate" | "self" | "super")
@@ -763,7 +853,7 @@ impl DeclarationTypeResolver {
         }
         let mut candidates = HashSet::new();
         if let Some(imports) = self.imports.get(&module.join("::")) {
-            for (binding, target) in imports {
+            for (binding, target, origin_package) in imports {
                 if segments.first() == Some(binding) {
                     let import_key = format!("import:{}:{binding}", module.join("::"));
                     if !visiting.insert(import_key.clone()) {
@@ -780,7 +870,10 @@ impl DeclarationTypeResolver {
                     } else {
                         format!("{target}::{suffix}")
                     };
-                    if let Some(path) = self.declaration_path(&target, module, visiting, namespace)
+                    let origin_module = origin_package.as_deref().map(|pkg| vec![pkg.to_owned()]);
+                    let lookup_module = origin_module.as_deref().unwrap_or(module);
+                    if let Some(path) =
+                        self.declaration_path(&target, lookup_module, visiting, namespace)
                     {
                         candidates.insert(path);
                     }
@@ -792,10 +885,15 @@ impl DeclarationTypeResolver {
             && segments.len() == 1
             && let Some(globs) = self.globs.get(&module.join("::"))
         {
-            for glob in globs {
-                if let Some(path) =
-                    self.declaration_path(&format!("{glob}::{name}"), module, visiting, namespace)
-                {
+            for (glob, origin_package) in globs {
+                let origin_module = origin_package.as_deref().map(|pkg| vec![pkg.to_owned()]);
+                let lookup_module = origin_module.as_deref().unwrap_or(module);
+                if let Some(path) = self.declaration_path(
+                    &format!("{glob}::{name}"),
+                    lookup_module,
+                    visiting,
+                    namespace,
+                ) {
                     candidates.insert(path);
                 }
             }
@@ -805,13 +903,38 @@ impl DeclarationTypeResolver {
             return candidates.into_iter().next();
         }
         if candidates.is_empty()
-            && !module.is_empty()
+            && module.len() > pkg_root.len()
             && !matches!(
                 segments.first().map(String::as_str),
                 Some("crate" | "self" | "super")
             )
         {
             return self.declaration_path(name, &module[..module.len() - 1], visiting, namespace);
+        }
+        if candidates.is_empty() && !pkg_root.is_empty() {
+            if namespace != DeclarationNamespace::Function
+                && pkg_root.first() == segments.first()
+                && let Some(canonical) = self.exposed_types.get(name)
+            {
+                return Some(canonical.clone());
+            }
+            if pkg_root.first() == segments.first()
+                && match namespace {
+                    DeclarationNamespace::Function => self.functions.contains_key(name),
+                    DeclarationNamespace::Type => self.types.contains(name),
+                    DeclarationNamespace::Symbol => self.symbols.contains_key(name),
+                }
+            {
+                return Some(name.to_owned());
+            }
+            if namespace == DeclarationNamespace::Type && self.host_types.contains(name) {
+                return Some(name.to_owned());
+            }
+            if namespace == DeclarationNamespace::Function
+                && self.external_symbols.get(name) == Some(&crate::analysis::SymbolKind::Function)
+            {
+                return Some(name.to_owned());
+            }
         }
         if candidates.is_empty() && namespace == DeclarationNamespace::Type {
             crate::standard_library::builtin_type_name(name)

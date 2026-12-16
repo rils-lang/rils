@@ -141,26 +141,50 @@ impl Interpreter {
                 ..
             } = statement
             {
-                if environment.borrow().contains_local(name) || prepared.children.contains_key(name)
-                {
+                if prepared.children.contains_key(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,
                     ));
                 }
-                let members = Environment::named_module_child(environment.clone(), name);
-                let module = Rc::new(ModuleValue {
-                    name: name.clone(),
-                    members,
-                    public: RefCell::default(),
-                });
+                let existing = match environment.borrow().local_binding(name) {
+                    Some(crate::value::Binding::Declaration(
+                        crate::value::Declaration::Module(module),
+                    )) => Some(module),
+                    Some(_) => {
+                        return Err(RuntimeError::new(
+                            format!("name `{name}` is already defined"),
+                            *span,
+                        ));
+                    }
+                    None => None,
+                };
+                let (module, already_defined) = match existing {
+                    Some(module) => {
+                        module.public.borrow_mut().clear();
+                        (module, true)
+                    }
+                    None => {
+                        let members = Environment::named_module_child(environment.clone(), name);
+                        (
+                            Rc::new(ModuleValue {
+                                name: name.clone(),
+                                members,
+                                public: RefCell::default(),
+                            }),
+                            false,
+                        )
+                    }
+                };
                 let child = self.prepare_module(body, &module.members)?;
-                environment.borrow_mut().define(
-                    name.clone(),
-                    crate::value::Declaration::Module(module.clone()),
-                    false,
-                    None,
-                );
+                if !already_defined {
+                    environment.borrow_mut().define(
+                        name.clone(),
+                        crate::value::Declaration::Module(module.clone()),
+                        false,
+                        None,
+                    );
+                }
                 prepared.children.insert(name.clone(), (module, child));
             }
         }
@@ -253,13 +277,18 @@ impl Interpreter {
         else {
             unreachable!()
         };
-        if environment.borrow().contains_local(name) {
-            return Err(RuntimeError::new(
-                format!("name `{name}` is already defined"),
-                *span,
-            ));
-        }
         let Some(statements) = statements else {
+            // In project mode, external `mod foo;` files are pre-mounted from `ModuleGraph`.
+            if matches!(
+                environment.borrow().local_binding(name),
+                Some(crate::value::Binding::Declaration(
+                    crate::value::Declaration::Module(_)
+                ))
+            ) {
+                return Ok(Flow::Value(Value::from(
+                    rils_execution::value::native_unit(),
+                )));
+            }
             return Err(RuntimeError::new(
                 format!(
                     "external module `{name}` has not been loaded; use Engine::eval_file or an inline module"
@@ -267,6 +296,12 @@ impl Interpreter {
                 *span,
             ));
         };
+        if environment.borrow().contains_local(name) {
+            return Err(RuntimeError::new(
+                format!("name `{name}` is already defined"),
+                *span,
+            ));
+        }
         let module = Rc::new(ModuleValue {
             name: name.clone(),
             members: Environment::named_module_child(environment.clone(), name),

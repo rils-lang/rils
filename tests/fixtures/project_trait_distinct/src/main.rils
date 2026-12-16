@@ -1,3 +1,6 @@
+mod left;
+mod right;
+
 fn main() -> i32 {
     42
 }

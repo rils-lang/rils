@@ -59,7 +59,7 @@ pub(crate) fn is_module_identifier(value: &str, allow_reserved: bool) -> bool {
     is_identifier(value)
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
+pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {

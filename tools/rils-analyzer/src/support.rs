@@ -392,36 +392,6 @@ fn visible_use_imports_at(text: &str, offset: usize) -> Vec<rils_frontend::ast::
     imports
 }
 
-pub(super) fn resolve_project_path(current: &str, qualifier: &str) -> Option<String> {
-    let mut segments = qualifier.split("::").filter(|segment| !segment.is_empty());
-    let first = segments.next()?;
-    let mut resolved = match first {
-        "crate" => Vec::new(),
-        "self" => module_segments(current),
-        "super" => {
-            let mut path = module_segments(current);
-            path.pop()?;
-            path
-        }
-        name => vec![name.to_owned()],
-    };
-    for segment in segments {
-        if segment == "super" {
-            resolved.pop()?;
-        } else if segment != "self" && segment != "crate" {
-            resolved.push(segment.to_owned());
-        }
-    }
-    Some(resolved.join("::"))
-}
-
-pub(super) fn module_segments(path: &str) -> Vec<String> {
-    path.split("::")
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
 pub(super) fn declaration_name_span(statement: &Stmt, expected: &str) -> Option<Span> {
     match statement {
         Stmt::Function {

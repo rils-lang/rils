@@ -1,1 +1,3 @@
+mod consumer;
+mod model;
 fn main() -> bool { crate::consumer::answer() == 42 }

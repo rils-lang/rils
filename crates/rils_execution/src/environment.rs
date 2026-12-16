@@ -450,6 +450,25 @@ impl Environment {
         self.declarations.inaccessible_type(ty, &self.module_path)
     }
 
+    pub fn set_root_boundary(&mut self, boundary: bool) {
+        self.root_boundary = boundary;
+    }
+
+    pub fn is_root_boundary(&self) -> bool {
+        self.root_boundary
+    }
+
+    pub fn global_root(environment: &EnvironmentRef) -> EnvironmentRef {
+        let mut current = environment.clone();
+        loop {
+            let parent = current.borrow().parent.clone();
+            let Some(parent) = parent else {
+                return current;
+            };
+            current = parent;
+        }
+    }
+
     pub fn root(environment: &EnvironmentRef) -> EnvironmentRef {
         let mut current = environment.clone();
         loop {
@@ -483,10 +502,10 @@ impl Environment {
             {
                 break scope.module_path.len();
             }
-            if scope.root_boundary {
+            let parent = scope.parent.clone();
+            if scope.root_boundary && scope.module_path.is_empty() {
                 break 0;
             }
-            let parent = scope.parent.clone();
             drop(scope);
             let Some(parent) = parent else {
                 break 0;
@@ -529,9 +548,15 @@ impl Environment {
 
     pub fn parent_module(environment: &EnvironmentRef) -> Option<EnvironmentRef> {
         let current = Self::current_module(environment)?;
+        if current.borrow().root_boundary {
+            return None;
+        }
         let mut candidate = current.borrow().parent.clone();
         while let Some(environment) = candidate {
             if environment.borrow().module {
+                return Some(environment);
+            }
+            if environment.borrow().root_boundary {
                 return Some(environment);
             }
             candidate = environment.borrow().parent.clone();

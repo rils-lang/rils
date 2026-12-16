@@ -276,6 +276,7 @@ pub(super) fn collect_nested_function_declarations<'a>(
 pub(super) fn collect_use_aliases(
     statements: &[Stmt],
     prefix: &mut Vec<String>,
+    declarations: &rils_frontend::semantic::DeclarationTypeResolver,
     functions: &mut HashMap<String, FunctionId>,
     types: &mut HashMap<String, TypeId>,
     public_symbols: &HashSet<String>,
@@ -285,7 +286,8 @@ pub(super) fn collect_use_aliases(
         match statement {
             Stmt::Use { imports, .. } => {
                 for import in imports {
-                    let candidates = use_resolution_candidates(prefix, &import.path);
+                    let pkg_root = declarations.package_root_for(prefix, import.span.source);
+                    let candidates = use_resolution_candidates(prefix, &pkg_root, &import.path);
                     for export in resolved.get(&import.span).into_iter().flatten() {
                         if export.kind == rils_frontend::analysis::SymbolKind::Type
                             && let Some(id) = types.get(&export.canonical_path).copied()
@@ -376,6 +378,7 @@ pub(super) fn collect_use_aliases(
                 collect_use_aliases(
                     module_statements,
                     prefix,
+                    declarations,
                     functions,
                     types,
                     public_symbols,
@@ -448,15 +451,28 @@ fn alias_public_module_members<T: Copy>(
     symbols.extend(aliases);
 }
 
-pub(super) fn resolve_anchored_path(prefix: &[String], path: &[String]) -> Option<String> {
+pub(super) fn resolve_anchored_path(
+    prefix: &[String],
+    package_root: &[String],
+    path: &[String],
+) -> Option<String> {
     let first = path.first()?.as_str();
     if !matches!(first, "crate" | "self" | "super") {
         return None;
     }
     let mut output = match first {
-        "crate" => Vec::new(),
-        "self" => prefix.to_vec(),
+        "crate" => package_root.to_vec(),
+        "self" => {
+            if prefix.is_empty() && !package_root.is_empty() {
+                package_root.to_vec()
+            } else {
+                prefix.to_vec()
+            }
+        }
         "super" => {
+            if prefix.len() <= package_root.len() {
+                return None;
+            }
             let mut output = prefix.to_vec();
             output.pop()?;
             output
@@ -465,9 +481,15 @@ pub(super) fn resolve_anchored_path(prefix: &[String], path: &[String]) -> Optio
     };
     for segment in path.iter().skip(1) {
         match segment.as_str() {
-            "crate" => output.clear(),
+            "crate" => {
+                output.clear();
+                output.extend_from_slice(package_root);
+            }
             "self" => {}
             "super" => {
+                if output.len() <= package_root.len() {
+                    return None;
+                }
                 output.pop()?;
             }
             _ => output.push(segment.clone()),
@@ -476,14 +498,21 @@ pub(super) fn resolve_anchored_path(prefix: &[String], path: &[String]) -> Optio
     Some(output.join("::"))
 }
 
-pub(super) fn use_resolution_candidates(prefix: &[String], path: &[String]) -> Vec<String> {
+pub(super) fn use_resolution_candidates(
+    prefix: &[String],
+    package_root: &[String],
+    path: &[String],
+) -> Vec<String> {
     let absolute = path.join("::");
     let mut candidates = Vec::new();
-    if let Some(anchored) = resolve_anchored_path(prefix, path) {
+    if let Some(anchored) = resolve_anchored_path(prefix, package_root, path) {
         candidates.push(anchored);
     } else {
         if !prefix.is_empty() {
             candidates.push(format!("{}::{absolute}", prefix.join("::")));
+        }
+        if !package_root.is_empty() && package_root != prefix {
+            candidates.push(format!("{}::{absolute}", package_root.join("::")));
         }
         candidates.push(absolute);
     }
