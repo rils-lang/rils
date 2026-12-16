@@ -203,10 +203,20 @@ impl CallableDefinitions {
         self_type: Option<&str>,
     ) -> Option<String> {
         let name = match callee {
-            Expr::Variable { name, .. } => contextual_name(namespace, self_type, name),
-            Expr::Path { segments, .. } => {
-                contextual_name(namespace, self_type, &segments.join("::"))
-            }
+            Expr::Variable { name, .. } => contextual_name(
+                &self.declarations.packages,
+                namespace,
+                SourceId::UNKNOWN,
+                self_type,
+                name,
+            ),
+            Expr::Path { segments, .. } => contextual_name(
+                &self.declarations.packages,
+                namespace,
+                SourceId::UNKNOWN,
+                self_type,
+                &segments.join("::"),
+            ),
             _ => return None,
         };
         self.host_aliases
@@ -228,7 +238,13 @@ impl CallableDefinitions {
         self_type: Option<&str>,
         name: &str,
     ) -> String {
-        let name = contextual_name(namespace, self_type, name);
+        let name = contextual_name(
+            &self.declarations.packages,
+            namespace,
+            SourceId::UNKNOWN,
+            self_type,
+            name,
+        );
         let alias = self
             .path_aliases
             .iter()

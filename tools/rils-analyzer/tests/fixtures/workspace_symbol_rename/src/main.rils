@@ -26,3 +26,4 @@ pub fn run_demo() -> i32 {
     };
     describe_player(p) + p.total_hp() + p.compute_score() + b.compute_score() + apply_boost(s)
 }
+mod models;

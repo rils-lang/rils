@@ -470,7 +470,13 @@ fn qualified_name(namespace: &[String], name: &str) -> String {
     }
 }
 
-fn contextual_name(namespace: &[String], self_type: Option<&str>, name: &str) -> String {
+fn contextual_name(
+    packages: &crate::exports::PackageScopes,
+    namespace: &[String],
+    source: SourceId,
+    self_type: Option<&str>,
+    name: &str,
+) -> String {
     if name == "Self" {
         return self_type.unwrap_or(name).to_owned();
     }
@@ -479,17 +485,33 @@ fn contextual_name(namespace: &[String], self_type: Option<&str>, name: &str) ->
             .map(|self_type| format!("{self_type}::{suffix}"))
             .unwrap_or_else(|| name.to_owned());
     }
-    if let Some(name) = name.strip_prefix("crate::") {
-        return name.to_owned();
+    let pkg_root = packages.package_root_for(namespace, source);
+    if let Some(rest) = name.strip_prefix("crate::") {
+        return if pkg_root.is_empty() {
+            rest.to_owned()
+        } else {
+            format!("{}::{rest}", pkg_root.join("::"))
+        };
     }
-    if let Some(name) = name.strip_prefix("self::") {
-        return qualified_name(namespace, name);
+    if let Some(rest) = name.strip_prefix("self::") {
+        let base = if namespace.is_empty() && !pkg_root.is_empty() {
+            pkg_root.as_slice()
+        } else {
+            namespace
+        };
+        return qualified_name(base, rest);
     }
     if name.starts_with("super::") {
-        let mut parent = namespace.to_vec();
+        let mut parent = if namespace.is_empty() && !pkg_root.is_empty() {
+            pkg_root.clone()
+        } else {
+            namespace.to_vec()
+        };
         let mut remainder = name;
         while let Some(stripped) = remainder.strip_prefix("super::") {
-            parent.pop();
+            if parent.len() > pkg_root.len() {
+                parent.pop();
+            }
             remainder = stripped;
         }
         return qualified_name(&parent, remainder);

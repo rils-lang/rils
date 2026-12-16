@@ -1,3 +1,7 @@
+mod event;
+mod generator;
+mod ingest;
+
 use crate::{
     event::{Event, count, failure, timing},
     generator::{SampleRange, Window, sample_window},

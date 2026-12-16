@@ -3,8 +3,21 @@ use super::*;
 
 impl Server {
     pub(super) fn projects_affected_by_source(&self, source: SourceId) -> Option<HashSet<PathBuf>> {
-        let owner = self.project_for_source(source)?;
-        Some(HashSet::from([owner.root().to_path_buf()]))
+        let uri = &self.compilation.sources().source_file(source)?.name;
+        let mut affected = HashSet::new();
+        if let Some(path) = file_uri_to_path(uri) {
+            for project in &self.projects {
+                if project.contains_source_file(&path) {
+                    affected.insert(project.root().to_path_buf());
+                }
+            }
+        }
+        if affected.is_empty()
+            && let Some(owner) = self.project_for_source(source)
+        {
+            affected.insert(owner.root().to_path_buf());
+        }
+        (!affected.is_empty()).then_some(affected)
     }
 
     pub(super) fn reanalyze_documents(&mut self) {
@@ -32,7 +45,7 @@ impl Server {
                 capabilities,
             );
         }
-        self.rebuild_project_semantics(selected);
+        let mod_meta = self.rebuild_project_semantics(selected);
         let analyses = self
             .documents
             .values()
@@ -51,13 +64,31 @@ impl Server {
             .collect::<HashMap<_, _>>();
         for document in self.documents.values_mut() {
             if let Some(analysis) = analyses.get(&document.source_id) {
-                document.analysis = analysis.clone();
-                document.editor = Default::default();
+                let mut analysis = analysis.clone();
+                let mut editor = server_state::EditorCache::default();
+                if let Some(meta) = mod_meta.get(&document.source_id) {
+                    editor.mod_targets = meta.mod_targets.clone();
+                    if !meta.diagnostics.is_empty()
+                        && let Ok(doc_analysis) = &mut analysis
+                    {
+                        let mut merged = (**doc_analysis).clone();
+                        merged.diagnostics.extend(meta.diagnostics.iter().cloned());
+                        merged
+                            .diagnostics
+                            .sort_by_key(|d| (d.span.start, d.span.end));
+                        *doc_analysis = Arc::new(merged);
+                    }
+                }
+                document.analysis = analysis;
+                document.editor = editor;
             }
         }
     }
 
-    pub(super) fn rebuild_project_semantics(&mut self, selected: Option<&HashSet<PathBuf>>) {
+    pub(super) fn rebuild_project_semantics(
+        &mut self,
+        selected: Option<&HashSet<PathBuf>>,
+    ) -> HashMap<SourceId, mod_tree::SourceModTreeMeta> {
         if selected.is_none() {
             self.compilation.clear_projects();
         }
@@ -65,70 +96,43 @@ impl Server {
             self.compilation
                 .register_project(project_session_name(project));
         }
-        for project in &self.projects {
+        let mut all_meta: HashMap<SourceId, mod_tree::SourceModTreeMeta> = HashMap::new();
+        for project_idx in 0..self.projects.len() {
+            let project = self.projects[project_idx].clone();
             if selected.is_some_and(|selected| !selected.contains(project.root())) {
                 continue;
             }
             let project_id = self
                 .compilation
-                .register_project(project_session_name(project));
-            let mut index = ProjectSemanticIndex::default();
-            let mut programs = Vec::new();
-            let mut scripts = Vec::new();
-            for file in project.modules() {
-                if let Some(document) = self.documents.get(self.paths().uri(&file.path)) {
-                    let module = index.register(&file.module_path, document.source_id);
-                    if let Some(package) = &file.dependency {
-                        index.register_dependency_source(document.source_id, package);
-                    }
-                    if let Some(program) =
-                        self.parse_source(document.source_id).ok().or_else(|| {
-                            self.compilation
-                                .sources()
-                                .last_valid_parse(document.source_id)
-                        })
-                    {
-                        if rils_frontend::source_file::kind(&program)
-                            == rils_frontend::source_file::FileKind::Script
-                        {
-                            scripts.push((module, file, document.source_id, program));
-                            continue;
-                        }
-                        programs.push((module, program));
-                    }
+                .register_project(project_session_name(&project));
+            let built = self.build_project_mod_tree(&project);
+            for (source_id, meta) in built.meta {
+                let is_owner = self
+                    .project_for_source(source_id)
+                    .is_some_and(|owner| owner.root() == project.root());
+                if is_owner || !all_meta.contains_key(&source_id) {
+                    all_meta.insert(source_id, meta);
                 }
             }
-            let prelude_program = project.prelude().and_then(|path| {
-                self.documents
-                    .get(self.paths().uri(path))
-                    .and_then(|document| {
-                        index.set_entry_source(document.source_id);
-                        self.parse_source(document.source_id).ok().or_else(|| {
-                            self.compilation
-                                .sources()
-                                .last_valid_parse(document.source_id)
-                        })
-                    })
-            });
-            let module_ids = self.compilation.replace_project(project_id, index);
+            let module_ids = self.compilation.replace_project(project_id, built.index);
             let syntax = self
                 .compilation
                 .project_syntax_mut(project_id)
                 .expect("registered project must have syntax storage");
             *syntax = Default::default();
-            if let Some(program) = prelude_program {
+            for program in built.roots {
                 syntax.push_root(program);
             }
-            for (module, file, source, program) in scripts {
+            for (module, module_path, file_display, source, program) in built.scripts {
                 syntax.insert_script_file(
                     module_ids[&module],
-                    &file.module_path,
-                    file.path.display().to_string(),
+                    &module_path,
+                    file_display,
                     source,
                     program,
                 );
             }
-            for (module, program) in programs {
+            for (module, program) in built.modules {
                 syntax.insert_module(module_ids[&module], program);
             }
             self.compilation.prepare_project(project_id);
@@ -171,6 +175,7 @@ impl Server {
                 let _ = self.show_workspace_error(error.to_string());
             }
         }
+        all_meta
     }
 
     pub(super) fn project_semantics(&self, project: &Project) -> Option<&ProjectSemanticIndex> {

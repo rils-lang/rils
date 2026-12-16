@@ -63,6 +63,9 @@ pub(crate) fn compute_project_fingerprint(
 
     if project.manifest_path().is_some() {
         push_file(entry_path);
+        let skip_bin = (target == BuildTargetKind::LibraryProject)
+            .then(|| project.bin_root().map(canonical_key))
+            .flatten();
         if let Some(prelude) = project.prelude() {
             push_file(prelude);
         }
@@ -71,12 +74,22 @@ pub(crate) fn compute_project_fingerprint(
             if dependency_manifest.is_file() {
                 push_file(&dependency_manifest);
             }
+            push_file(&dependency.lib_root);
             if let Some(prelude) = dependency.prelude.as_deref() {
                 push_file(prelude);
             }
+            for file in &dependency.source_files {
+                push_file(file);
+            }
         }
-        for file in project.modules() {
-            push_file(&file.path);
+        for file in project.source_files() {
+            if skip_bin
+                .as_ref()
+                .is_some_and(|bin| canonical_key(file) == *bin)
+            {
+                continue;
+            }
+            push_file(file);
         }
     } else {
         collect_legacy_files(entry_path, &mut seen, &mut files)?;

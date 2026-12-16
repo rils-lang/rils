@@ -34,10 +34,8 @@ pub(super) fn project_entry(directory: &Path) -> Result<(PathBuf, Option<String>
         let project = Project::from_file(&manifest)
             .map_err(|error| format!("failed to load `{}`: {error}", manifest.display()))?;
         let entry = project
-            .source_roots()
-            .iter()
-            .map(|root| root.join("main.rils"))
-            .find(|entry| entry.is_file())
+            .bin_root()
+            .map(Path::to_path_buf)
             .ok_or_else(|| format!("project `{}` has no main.rils entry point", project.name()))?;
         return Ok((entry, Some(project.name().to_owned())));
     }

@@ -78,19 +78,19 @@ fn cross_file_inherent_methods_and_associated_functions_agree_across_backends() 
 fn cross_file_inherent_methods_enforce_bounds_mutability_and_moves_in_all_backends() {
     let cases = [
         (
-            "use crate::models::Boxed;\nlet b = Boxed::new(\"hi\".to_string());\nlet _ = b.dup();\n0\n",
+            "mod models;\nuse crate::models::Boxed;\nlet b = Boxed::new(\"hi\".to_string());\nlet _ = b.dup();\n0\n",
             "Copy",
         ),
         (
-            "use crate::models::Boxed;\nlet b = Boxed::new(\"hi\".to_string());\nlet _ = Boxed::dup(&b);\n0\n",
+            "mod models;\nuse crate::models::Boxed;\nlet b = Boxed::new(\"hi\".to_string());\nlet _ = Boxed::dup(&b);\n0\n",
             "Copy",
         ),
         (
-            "use crate::models::Counter;\nlet c = Counter::new(1);\nc.bump(2);\n0\n",
+            "mod models;\nuse crate::models::Counter;\nlet c = Counter::new(1);\nc.bump(2);\n0\n",
             "immutable",
         ),
         (
-            "use crate::models::Counter;\nlet c = Counter::new(1);\nlet _ = c.into_value();\nc.score()\n",
+            "mod models;\nuse crate::models::Counter;\nlet c = Counter::new(1);\nlet _ = c.into_value();\nc.score()\n",
             "moved",
         ),
     ];

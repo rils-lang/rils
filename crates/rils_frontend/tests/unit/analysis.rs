@@ -582,6 +582,7 @@ fn preserves_external_import_symbol_kinds() {
                 detail: Some("struct Event".into()),
                 module_path: "event".into(),
                 fields: Vec::new(),
+                is_prelude: false,
             },
             ExternalModuleExport {
                 canonical_path: "event::timing".into(),
@@ -597,6 +598,7 @@ fn preserves_external_import_symbol_kinds() {
                 detail: Some("fn timing(delay: i32) -> Event".into()),
                 module_path: "event".into(),
                 fields: Vec::new(),
+                is_prelude: false,
             },
         ],
     )]);

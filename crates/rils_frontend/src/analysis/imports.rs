@@ -20,6 +20,23 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
             analyzer.result.diagnostics.push(error);
             continue;
         }
+        if let Some(dep) = analyzer
+            .declaration_types
+            .packages
+            .external_package_via_crate_for_source(
+                &analyzer.module_path,
+                import.span.source,
+                &import.path,
+            )
+        {
+            analyzer.resolution_error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                import.name_span,
+            );
+            continue;
+        }
         let exported = imported_export(analyzer, import);
         let path = import.path.join("::");
         let local = analyzer
@@ -131,26 +148,39 @@ pub(super) fn analyze(analyzer: &mut Analyzer, imports: &[UseImport]) {
     }
 }
 
-fn imported_export(analyzer: &Analyzer, import: &UseImport) -> Option<ModuleExport> {
-    path_export(
-        &analyzer.module_exports,
-        &analyzer.module_path,
-        &import.path,
-    )
-}
-
 pub(super) fn path_export(
     exports: &HashMap<String, Vec<ModuleExport>>,
+    packages: &crate::exports::PackageScopes,
     prefix: &[String],
     path: &[String],
 ) -> Option<ModuleExport> {
-    crate::exports::resolve_export(exports, prefix, path).cloned()
+    crate::exports::resolve_export_in_package(
+        exports,
+        packages,
+        prefix,
+        crate::SourceId::UNKNOWN,
+        path,
+    )
+    .cloned()
+}
+
+fn imported_export(analyzer: &Analyzer, import: &UseImport) -> Option<ModuleExport> {
+    crate::exports::resolve_export_in_package(
+        &analyzer.module_exports,
+        &analyzer.declaration_types.packages,
+        &analyzer.module_path,
+        import.span.source,
+        &import.path,
+    )
+    .cloned()
 }
 
 fn import_glob(analyzer: &mut Analyzer, import: &UseImport) {
-    let module = crate::exports::resolve_module_path(
+    let module = crate::exports::resolve_module_path_in_package(
         &analyzer.module_exports,
+        &analyzer.declaration_types.packages,
         &analyzer.module_path,
+        import.span.source,
         &import.path,
     );
     let exports = module

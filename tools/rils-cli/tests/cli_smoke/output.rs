@@ -315,6 +315,7 @@ impl core::fmt::Debug for AppError {
     fs::write(
         project_dir.join("src/main.rils"),
         r#"
+mod errors;
 use crate::errors::AppError;
 
 fn run_task() -> Result<(), AppError> {

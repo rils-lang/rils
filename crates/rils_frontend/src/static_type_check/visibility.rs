@@ -108,6 +108,20 @@ impl Checker<'_> {
     }
 
     pub(super) fn check_type_path_visibility(&mut self, name: &str, span: Span) {
+        let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+        if let Some(dep) = self
+            .declaration_types
+            .packages
+            .external_package_via_crate(&self.module_path, &segments)
+        {
+            self.visibility_error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                span,
+            );
+            return;
+        }
         if let Some(path) = self
             .declaration_types
             .inaccessible_type_path(name, &self.module_path)
@@ -117,6 +131,15 @@ impl Checker<'_> {
     }
 
     pub(super) fn check_type_visibility(&mut self, ty: &Type, span: Span) {
+        if let Some(dep) = self.external_package_type_via_crate(ty) {
+            self.visibility_error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                span,
+            );
+            return;
+        }
         self.check_type_application(ty, span);
         if let Some(message) = self
             .declaration_types
@@ -131,6 +154,98 @@ impl Checker<'_> {
             .inaccessible_type(ty, &self.module_path)
         {
             self.visibility_error(format!("type path `{path}` is private"), span);
+        }
+    }
+
+    fn external_package_type_via_crate(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Named { name, arguments } => {
+                let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+                if let Some(dep) = self
+                    .declaration_types
+                    .packages
+                    .external_package_via_crate(&self.module_path, &segments)
+                {
+                    return Some(dep.to_owned());
+                }
+                arguments
+                    .iter()
+                    .find_map(|arg| self.external_package_type_via_crate(arg))
+            }
+            Type::Option(inner)
+            | Type::Slice(inner)
+            | Type::Array { element: inner, .. }
+            | Type::ArrayParameter { element: inner, .. }
+            | Type::Reference { inner, .. } => self.external_package_type_via_crate(inner),
+            Type::Result(ok, err) => self
+                .external_package_type_via_crate(ok)
+                .or_else(|| self.external_package_type_via_crate(err)),
+            Type::Tuple(items) => items
+                .iter()
+                .find_map(|item| self.external_package_type_via_crate(item)),
+            Type::Function {
+                parameters,
+                return_type,
+            } => parameters
+                .iter()
+                .flatten()
+                .find_map(|param| self.external_package_type_via_crate(param))
+                .or_else(|| self.external_package_type_via_crate(return_type)),
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => {
+                let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+                if let Some(dep) = self
+                    .declaration_types
+                    .packages
+                    .external_package_via_crate(&self.module_path, &segments)
+                {
+                    return Some(dep.to_owned());
+                }
+                arguments
+                    .iter()
+                    .find_map(|arg| self.external_package_type_via_crate(arg))
+                    .or_else(|| {
+                        bindings
+                            .iter()
+                            .find_map(|(_, ty)| self.external_package_type_via_crate(ty))
+                    })
+            }
+            Type::Associated {
+                base,
+                trait_name,
+                trait_arguments,
+                arguments,
+                ..
+            } => {
+                if let Some(trait_name) = trait_name {
+                    let segments = trait_name
+                        .split("::")
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    if let Some(dep) = self
+                        .declaration_types
+                        .packages
+                        .external_package_via_crate(&self.module_path, &segments)
+                    {
+                        return Some(dep.to_owned());
+                    }
+                }
+                self.external_package_type_via_crate(base)
+                    .or_else(|| {
+                        trait_arguments
+                            .iter()
+                            .find_map(|arg| self.external_package_type_via_crate(arg))
+                    })
+                    .or_else(|| {
+                        arguments
+                            .iter()
+                            .find_map(|arg| self.external_package_type_via_crate(arg))
+                    })
+            }
+            _ => None,
         }
     }
 

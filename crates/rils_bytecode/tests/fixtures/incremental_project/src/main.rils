@@ -1,3 +1,7 @@
+mod helpers;
+mod math;
+mod models;
+
 use crate::helpers::{apply_scale, sum_vec};
 use crate::math::{combine, scale};
 use crate::models::{eval_counter, new_counter, wrap_pair};

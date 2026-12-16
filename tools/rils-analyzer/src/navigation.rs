@@ -7,6 +7,20 @@ impl Server {
         builtin_documents: bool,
     ) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        if let Some((_, target_uri)) = document
+            .editor
+            .mod_targets
+            .iter()
+            .find(|(span, _)| span.start <= offset && offset <= span.end)
+        {
+            return Ok(json!({
+                "uri": target_uri,
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 0 }
+                }
+            }));
+        }
         let current_symbol = self.editor_analysis(document).and_then(|view| {
             view.symbols
                 .iter()
@@ -150,6 +164,20 @@ impl Server {
 
     pub(super) fn references(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        if let Some((_, target_uri)) = document
+            .editor
+            .mod_targets
+            .iter()
+            .find(|(span, _)| span.start <= offset && offset <= span.end)
+        {
+            return Ok(json!({
+                "uri": target_uri,
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 0 }
+                }
+            }));
+        }
         let Some(current_analysis) = analysis(document) else {
             return Ok(json!([]));
         };
@@ -279,15 +307,11 @@ impl Server {
 
     fn project_member_target(
         &self,
-        uri: &str,
+        _uri: &str,
         document: &Document,
         offset: usize,
     ) -> Option<(String, String)> {
-        let path = file_uri_to_path(uri)?;
-        let project = self
-            .projects
-            .iter()
-            .find(|project| project.module_for_file(&path).is_some())?;
+        let project = self.project_for_source(document.source_id)?;
         let qualified = qualified_path_at(&document.text, offset)
             .map(|qualified| resolve_path_alias_at(&document.text, &qualified, offset))
             .or_else(|| imported_path_at(self, document, offset))
@@ -313,19 +337,28 @@ impl Server {
                 paths.all(|other| other == path).then_some(path)
             })?;
         let (qualifier, member) = qualified.rsplit_once("::")?;
-        let target_uri = if let Some(index) = self.project_semantics(project) {
-            let module = index.resolve(document.source_id, qualifier)?;
-            self.document_uri_for_source(module.source?)?.to_owned()
-        } else {
-            let current = &project.module_for_file(&path)?.module_path;
-            let module_path = resolve_project_path(current, qualifier)?;
-            path_to_file_uri(&project.module(&module_path)?.path)
-        };
+        let index = self.project_semantics(project)?;
+        let module = index.resolve(document.source_id, qualifier)?;
+        let target_uri = self.document_uri_for_source(module.source?)?.to_owned();
         Some((target_uri, member.to_owned()))
     }
 
     pub(super) fn hover(&self, params: &Value) -> Result<Value, AnyError> {
-        let (uri, document, offset) = self.document_and_offset(params)?;
+        let (_uri, document, offset) = self.document_and_offset(params)?;
+        if let Some((_, target_uri)) = document
+            .editor
+            .mod_targets
+            .iter()
+            .find(|(span, _)| span.start <= offset && offset <= span.end)
+        {
+            return Ok(json!({
+                "uri": target_uri,
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 0 }
+                }
+            }));
+        }
         let Some(analysis) = self.editor_analysis(document) else {
             return Ok(Value::Null);
         };
@@ -466,7 +499,7 @@ impl Server {
         let context = if is_host_symbol {
             self.host_type_hover_path(document, offset)
         } else {
-            self.hover_path(&uri, symbol)
+            self.hover_path(document.source_id, symbol)
         };
         let source_docs;
         let documentation = if let Some(item) = declaration {
@@ -544,21 +577,14 @@ impl Server {
             .map(|_| owner.to_owned())
     }
 
-    fn hover_path(&self, uri: &str, symbol: &SymbolOccurrence) -> Option<String> {
-        let definition_uri = symbol
+    fn hover_path(&self, current_source: SourceId, symbol: &SymbolOccurrence) -> Option<String> {
+        let definition_source = symbol
             .definition_span
-            .and_then(|span| {
-                self.documents
-                    .iter()
-                    .find(|(_, document)| document.source_id == span.source)
-                    .map(|(uri, _)| uri.as_str())
-            })
-            .unwrap_or(uri);
-        let path = file_uri_to_path(definition_uri)?;
+            .map(|span| span.source)
+            .unwrap_or(current_source);
         let project = self
-            .projects
-            .iter()
-            .find(|project| project.module_for_file(&path).is_some());
+            .project_for_source(current_source)
+            .or_else(|| self.project_for_source(definition_source));
         let Some(project) = project else {
             return match &symbol.container {
                 Some(SymbolContainer::Module(module)) => Some(module.clone()),
@@ -566,38 +592,46 @@ impl Server {
                 None => None,
             };
         };
-        let file = project.module_for_file(&path)?;
-        let module_path = self
-            .documents
-            .get(definition_uri)
-            .and_then(|document| {
-                self.project_semantics(project)
-                    .and_then(|index| index.module(document.source_id))
+        let index = self.project_semantics(project);
+        let module_data = index.and_then(|index| index.module(definition_source));
+        let module_path = module_data.map(|module| module.path.as_str()).unwrap_or("");
+        let package_name = index
+            .zip(module_data)
+            .and_then(|(index, module)| index.module_graph().package_name(module.id));
+        let is_dependency_prefix = |path: &str| {
+            index.is_some_and(|index| {
+                path.split("::")
+                    .next()
+                    .is_some_and(|first| index.module_graph().is_dependency_package(first))
             })
-            .map(|module| module.path.as_str())
-            .unwrap_or(&file.module_path);
-        let module = match &symbol.container {
+        };
+        match &symbol.container {
             Some(SymbolContainer::Module(module)) => {
-                if module == "crate" {
-                    String::new()
+                if module.is_empty() || module == "crate" {
+                    Some(package_name.unwrap_or("crate").to_owned())
+                } else if let Some(pkg) = package_name {
+                    if module == pkg || module.starts_with(&format!("{pkg}::")) {
+                        Some(module.clone())
+                    } else {
+                        Some(format!("{pkg}::{module}"))
+                    }
+                } else if is_dependency_prefix(module) {
+                    Some(module.clone())
                 } else {
-                    module.clone()
+                    Some(format!("crate::{module}"))
                 }
             }
             Some(SymbolContainer::Type(owner)) => {
                 if module_path.is_empty() {
-                    owner.clone()
+                    Some(format!("crate::{owner}"))
+                } else if package_name.is_some() || is_dependency_prefix(module_path) {
+                    Some(format!("{module_path}::{owner}"))
                 } else {
-                    format!("{module_path}::{owner}")
+                    Some(format!("crate::{module_path}::{owner}"))
                 }
             }
-            None => return None,
-        };
-        Some(if module.is_empty() || module == "crate" {
-            "crate".to_owned()
-        } else {
-            format!("crate::{module}")
-        })
+            None => None,
+        }
     }
 }
 

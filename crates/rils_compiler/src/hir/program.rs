@@ -45,7 +45,10 @@ pub(crate) fn lower_project_with_host(
             source: module.source.unwrap_or(SourceId::UNKNOWN),
         })
     }));
-    let mut initializers = vec![("", &root)];
+    let mut initializers = Vec::new();
+    if !root.statements.is_empty() {
+        initializers.push(("", &root));
+    }
     for (id, program) in syntax.modules_in_initialization_order(modules) {
         let module = modules.module(id).ok_or_else(|| {
             CompileError::new(
@@ -99,7 +102,10 @@ pub(crate) fn lower_project_to_mir_with_cache(
             source: module.source.unwrap_or(SourceId::UNKNOWN),
         })
     }));
-    let mut initializers = vec![("", &root)];
+    let mut initializers = Vec::new();
+    if !root.statements.is_empty() {
+        initializers.push(("", &root));
+    }
     for (id, program) in syntax.modules_in_initialization_order(modules) {
         let module = modules.module(id).ok_or_else(|| {
             CompileError::new(
@@ -152,6 +158,7 @@ pub(super) struct ProgramLowerer {
     pub(super) trait_callables: TraitCallables,
     pub(super) shared_projections:
         HashMap<rils_frontend::BodyId, Vec<rils_frontend::SharedProjectionConstraint>>,
+    pub(super) has_module_graph: bool,
 }
 
 impl ProgramLowerer {
@@ -332,6 +339,9 @@ impl ProgramLowerer {
             })
             .collect();
         let mut public_symbols = HashSet::new();
+        for dependency in declaration_types.dependency_packages() {
+            public_symbols.insert(dependency.to_owned());
+        }
         for unit in units {
             collect_public_symbols(
                 &unit.program.statements,
@@ -339,21 +349,29 @@ impl ProgramLowerer {
                 &mut public_symbols,
             );
         }
-        for unit in units {
-            collect_use_aliases(
-                &unit.program.statements,
-                &mut unit.module_path.clone(),
-                &mut functions,
-                &mut types.names,
-                &public_symbols,
-                &analysis.module_imports,
-            );
+        for _ in 0..8 {
+            let before = functions.len() + types.names.len();
+            for unit in units {
+                collect_use_aliases(
+                    &unit.program.statements,
+                    &mut unit.module_path.clone(),
+                    &declaration_types,
+                    &mut functions,
+                    &mut types.names,
+                    &public_symbols,
+                    &analysis.module_imports,
+                );
+            }
+            if functions.len() + types.names.len() == before {
+                break;
+            }
         }
         let mut host_functions = host.function_overloads();
         for unit in units {
             collect_host_use_aliases(
                 &unit.program.statements,
                 &mut unit.module_path.clone(),
+                &declaration_types,
                 &mut host_functions,
             );
         }
@@ -397,6 +415,7 @@ impl ProgramLowerer {
             resolved_definitions,
             trait_callables,
             shared_projections: analysis.generic_shared_projections.clone(),
+            has_module_graph: graph.is_some(),
         })
     }
 
@@ -515,7 +534,7 @@ impl ProgramLowerer {
             &self.trait_callables,
             generated.clone(),
         )
-        .lower_entry(initializers.iter().copied())?;
+        .lower_entry(initializers.iter().copied(), self.has_module_graph)?;
         if let Some(entry) = entry {
             let function = self
                 .resolved_definitions

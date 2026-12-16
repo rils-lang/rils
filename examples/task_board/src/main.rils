@@ -1,3 +1,8 @@
+mod domain;
+mod kanban;
+mod limits;
+mod logbook;
+
 use crate::{
     domain::{complete_task, high_task, low_task, normal_task},
     kanban::{add_task, new_board, summarize_board},

@@ -897,7 +897,13 @@ fn collect_callable_aliases(
             }
             Stmt::Use { imports, .. } => {
                 for import in imports {
-                    let path = contextual_name(namespace, None, &import.path.join("::"));
+                    let path = contextual_name(
+                        &callables.declarations.packages,
+                        namespace,
+                        import.span.source,
+                        None,
+                        &import.path.join("::"),
+                    );
                     if import.kind == crate::ast::UseImportKind::Glob {
                         let prefix = format!("{path}::");
                         let aliases = callables

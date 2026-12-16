@@ -1,3 +1,6 @@
+mod consumer;
+mod provider;
+
 fn main() -> i32 {
     crate::consumer::result()
 }

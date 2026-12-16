@@ -1857,7 +1857,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     )
     .unwrap();
     let entry = scripts.join("main.rils");
-    let text = "use crate::math as math;\nfn main() { math::add(1, 2); }";
+    let text = "use crate::math as math;\nfn main() { math::add(1, 2); }\nmod math;\nmod other;";
     fs::write(&entry, text).unwrap();
     let project = Project::from_file(root.join("rils.toml")).unwrap();
     let (connection, _client) = Connection::memory();
@@ -1912,7 +1912,8 @@ fn completes_project_modules_public_items_and_crate_aliases() {
     let expected_uri = path_to_file_uri(&scripts.join("math.rils"));
     assert_eq!(definition["uri"].as_str(), Some(expected_uri.as_str()));
 
-    let type_import = "use crate::math::Sum;\nlet total: Sum = Sum { value: 3 };";
+    let type_import =
+        "use crate::math::Sum;\nlet total: Sum = Sum { value: 3 };\nmod math;\nmod other;";
     server
         .update_document(uri.clone(), type_import.into())
         .unwrap();
@@ -1929,7 +1930,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         );
     }
 
-    let typed_import = "use crate::math::{sum};\nfn main() { let total = sum(1, 2); total.value; }";
+    let typed_import = "use crate::math::{sum};\nfn main() { let total = sum(1, 2); total.value; }\nmod math;\nmod other;";
     server
         .update_document(uri.clone(), typed_import.into())
         .unwrap();
@@ -2011,7 +2012,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         Some(expected_uri.as_str())
     );
 
-    let multiple_globs = "use crate::other::*;\nuse crate::math::*;\nfn main() { add(1, 2); }";
+    let multiple_globs = "use crate::other::*;\nuse crate::math::*;\nfn main() { add(1, 2); }\nmod math;\nmod other;";
     server
         .update_document(uri.clone(), multiple_globs.into())
         .unwrap();
@@ -2089,7 +2090,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .unwrap();
     assert_eq!(definition["uri"].as_str(), Some(expected_uri.as_str()));
 
-    let glob = "use crate::math::*;\nfn main() { add(1, 2); }";
+    let glob = "use crate::math::*;\nfn main() { add(1, 2); }\nmod math;\nmod other;";
     server.update_document(uri.clone(), glob.into()).unwrap();
     let glob_analysis = server.documents[&uri].analysis.as_ref().unwrap();
     assert!(
@@ -2109,7 +2110,7 @@ fn completes_project_modules_public_items_and_crate_aliases() {
         .unwrap();
     assert_eq!(definition["uri"].as_str(), Some(expected_uri.as_str()));
 
-    let broken_glob = "use crate::math::*;\nfn main() { missing(1, 2); }";
+    let broken_glob = "use crate::math::*;\nfn main() { missing(1, 2); }\nmod math;\nmod other;";
     server
         .update_document(uri.clone(), broken_glob.into())
         .unwrap();
@@ -2203,7 +2204,7 @@ fn project_exports_are_scoped_to_their_own_project() {
         .exports();
     assert!(
         first_exports
-            .get("main")
+            .get("")
             .is_some_and(|items| items.iter().any(|item| item.name == "first_only"))
     );
     assert!(
@@ -2214,7 +2215,7 @@ fn project_exports_are_scoped_to_their_own_project() {
     );
     assert!(
         second_exports
-            .get("main")
+            .get("")
             .is_some_and(|items| items.iter().any(|item| item.name == "second_only"))
     );
     assert!(
@@ -2485,8 +2486,8 @@ fn bundled_examples_have_no_analyzer_errors() {
     let expected = server
         .projects
         .iter()
-        .flat_map(|project| project.modules())
-        .map(|module| path_to_file_uri(&module.path))
+        .flat_map(|project| project.all_source_files())
+        .map(path_to_file_uri)
         .collect::<HashSet<_>>();
 
     server.load_workspace().unwrap();

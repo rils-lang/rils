@@ -212,9 +212,12 @@ impl Analyzer {
                     let type_span = Span::in_source(span.source, start, start + type_name.len());
                     if path.len() == 1 {
                         self.reference(type_name, type_span);
-                    } else if let Some(export) =
-                        imports::path_export(&self.module_exports, &self.module_path, path)
-                    {
+                    } else if let Some(export) = imports::path_export(
+                        &self.module_exports,
+                        &self.declaration_types.packages,
+                        &self.module_path,
+                        path,
+                    ) {
                         self.result.symbols.push(SymbolOccurrence {
                             is_derive_generated: self.inside_derive,
                             external_function: None,

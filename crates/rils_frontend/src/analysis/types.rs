@@ -255,20 +255,26 @@ impl Analyzer {
             Type::Associated { .. } | Type::Unknown => false,
             ty => ty.is_concrete_type(),
         };
-        let export =
-            imports::path_export(&self.module_exports, module, &reference.path).or_else(|| {
-                let path = self
-                    .declaration_types
-                    .resolve(&Type::named(reference.path.join("::")), module);
-                let Type::Named { name, .. } = path else {
-                    return None;
-                };
-                imports::path_export(
-                    &self.module_exports,
-                    &[],
-                    &name.split("::").map(str::to_owned).collect::<Vec<_>>(),
-                )
-            });
+        let export = imports::path_export(
+            &self.module_exports,
+            &self.declaration_types.packages,
+            module,
+            &reference.path,
+        )
+        .or_else(|| {
+            let path = self
+                .declaration_types
+                .resolve(&Type::named(reference.path.join("::")), module);
+            let Type::Named { name, .. } = path else {
+                return None;
+            };
+            imports::path_export(
+                &self.module_exports,
+                &self.declaration_types.packages,
+                self.declaration_types.packages.package_root(module),
+                &name.split("::").map(str::to_owned).collect::<Vec<_>>(),
+            )
+        });
         let export = export.filter(|export| {
             matches!(export.kind, SymbolKind::Type | SymbolKind::Trait)
                 || reference.is_qualifier && export.kind == SymbolKind::Module

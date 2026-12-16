@@ -239,7 +239,7 @@ impl DeclarationTypeResolver {
     /// This checks source paths before transparent aliases are expanded.
     pub fn inaccessible_type_path(&self, name: &str, module: &[String]) -> Option<String> {
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        if crate::exports::resolve_export(&self.exports, module, &segments).is_some() {
+        if self.resolve_export(module, &segments).is_some() {
             return None;
         }
         let path = self.path(name, module, &mut HashSet::new()).or_else(|| {

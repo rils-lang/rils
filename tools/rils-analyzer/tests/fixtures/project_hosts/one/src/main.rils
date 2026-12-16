@@ -1,2 +1,3 @@
 use crate::api::select;
 fn main() -> i32 { select(41) }
+mod api;

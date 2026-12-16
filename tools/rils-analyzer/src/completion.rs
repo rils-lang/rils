@@ -613,6 +613,7 @@ impl Server {
         };
         crate::project_completion::add_project_completions(
             completion_exports,
+            decls,
             module_at(owner_end),
             &qualifier,
             &member_prefix,

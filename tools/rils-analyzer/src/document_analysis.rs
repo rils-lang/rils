@@ -96,12 +96,13 @@ impl Server {
     }
 
     pub(super) fn document_module(&self, source_id: SourceId) -> Vec<String> {
-        self.compilation
-            .sources()
-            .source_file(source_id)
-            .and_then(|file| self.paths().module(&file.name))
-            .map(|path| {
-                path.split("::")
+        self.project_for_source(source_id)
+            .and_then(|project| self.project_semantics(project))
+            .and_then(|index| index.module(source_id))
+            .map(|module| {
+                module
+                    .path
+                    .split("::")
                     .filter(|part| !part.is_empty())
                     .map(str::to_owned)
                     .collect::<Vec<_>>()
@@ -132,7 +133,12 @@ impl Server {
             return Some(&view.declarations);
         }
         let source = document.source_id;
-        let program = self.compilation.sources().parse_result(source)?.ok()?;
+        let Ok(program) = self.compilation.sources().parse_result(source)? else {
+            return self
+                .project_for_source(source)
+                .and_then(|project| self.project_snapshot(project))
+                .map(|snapshot| snapshot.declarations());
+        };
         if let Some(project) = self.project_for_source(source)
             && let Some(snapshot) = self.project_snapshot(project)
             && snapshot.document(source).is_some()
@@ -162,7 +168,8 @@ impl Server {
         // Substitute the current/recovered text for its older project snapshot.
         // Other modules may deliberately retain their last valid declarations.
         for root in syntax.roots() {
-            if index.entry_source() != Some(source) {
+            let root_source = root.statements.first().map(|stmt| stmt.span().source);
+            if index.entry_source() != Some(source) && root_source != Some(source) {
                 units.push((Vec::new(), root));
             }
         }

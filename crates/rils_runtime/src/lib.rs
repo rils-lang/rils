@@ -96,7 +96,9 @@ pub use rils_host::{
     HostContract, HostEnumDefinition, HostFunctionDeclaration, HostModuleDeclaration, HostReceiver,
     HostThreadAffinity, HostTypeDeclaration, HostTypeTransport, HostValueLayout,
 };
-pub use rils_project::{Project, ProjectDependency, ProjectError, ProjectFile, ProjectKind};
+pub use rils_project::{
+    ModuleFileLookup, ParentModuleKind, Project, ProjectDependency, ProjectError, ProjectKind,
+};
 
 #[macro_export]
 macro_rules! rils_forward_macro {

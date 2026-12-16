@@ -27,6 +27,7 @@ mod derive_field_bounds;
 mod derived_debug_matrix;
 mod enum_pattern_identities;
 mod exclusive_mut_borrow;
+mod explicit_mod_and_package_roots;
 mod exported_callback_functions;
 mod extension_package;
 mod external_function_exports;

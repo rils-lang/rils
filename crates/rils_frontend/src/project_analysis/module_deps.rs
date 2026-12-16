@@ -113,6 +113,18 @@ impl UnitDependencies {
             buf.push_str(seg);
             self.referenced_modules.insert(buf.clone());
         }
+        // Inside a dependency mounted at `<pkg>::...`, `crate::foo` refers to `<pkg>::foo`.
+        if segments.first().map(String::as_str) == Some("crate")
+            && let Some(pkg) = scope.first()
+        {
+            let mut pkg_buf = pkg.clone();
+            self.referenced_modules.insert(pkg_buf.clone());
+            for seg in &resolved {
+                pkg_buf.push_str("::");
+                pkg_buf.push_str(seg);
+                self.referenced_modules.insert(pkg_buf.clone());
+            }
+        }
     }
 
     fn visit_statements(

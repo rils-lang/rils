@@ -19,7 +19,8 @@ fn cli_compile_prune_and_library_prune_produce_smaller_verified_artifacts() {
     .unwrap();
     fs::write(
         src_dir.join("main.rils"),
-        r#"use crate::dead::dead_work;
+        r#"mod dead;
+use crate::dead::dead_work;
 pub fn kept_api(x: i32) -> i32 { x + 1 }
 pub fn unused_api() -> i32 { dead_work() }
 kept_api(41)
@@ -57,7 +58,7 @@ kept_api(41)
             pruned_out.to_str().unwrap(),
             "--prune",
             "--keep-export",
-            "main::kept_api",
+            "kept_api",
             "--cache-dir",
             cache_dir.to_str().unwrap(),
         ])

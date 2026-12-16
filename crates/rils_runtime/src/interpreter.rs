@@ -379,7 +379,14 @@ impl Interpreter {
             .chain(syntax.modules().map(|(id, program)| {
                 let path = graph
                     .module(id)
-                    .map(|module| module.path.split("::").map(str::to_owned).collect())
+                    .map(|module| {
+                        module
+                            .path
+                            .split("::")
+                            .filter(|segment| !segment.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
                     .unwrap_or_default();
                 (path, program)
             }))

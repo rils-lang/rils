@@ -63,3 +63,5 @@ fn main() {
     let copy = Clone::clone(&ticket);
     let another = ticket.clone();
 }
+mod consumer;
+mod readings;

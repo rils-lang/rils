@@ -13,7 +13,7 @@ fn declared_binding(
     span: Span,
 ) -> Option<Binding> {
     if let Some(ExternalFunction::Builtin(path)) = &entry.external_function {
-        return Environment::root(environment).borrow().binding(path);
+        return Environment::global_root(environment).borrow().binding(path);
     }
     match entry.kind {
         SymbolKind::Type | SymbolKind::Trait => environment
@@ -57,7 +57,8 @@ fn declared_binding(
             }
             // Standard modules are inherited by the script root from its prelude.
             if entry.kind == SymbolKind::Module {
-                return resolve_visible_path(&path, &Environment::root(environment), span).ok();
+                return resolve_visible_path(&path, &Environment::global_root(environment), span)
+                    .ok();
             }
             None
         }

@@ -8,8 +8,12 @@ mod project;
 mod types;
 
 pub use error::ProjectError;
+pub use files::{is_valid_module_identifier, resolve_child_module_file};
 pub use project::Project;
-pub use types::{LanguagePackageKind, ProjectDependency, ProjectFile, ProjectKind, ProjectOrigin};
+pub use types::{
+    LanguagePackageKind, ModuleFileLookup, ParentModuleKind, ProjectDependency, ProjectKind,
+    ProjectOrigin,
+};
 
 pub const PROJECT_FILE_NAME: &str = "rils.toml";
 pub const DEFAULT_HOST_MANIFEST_PATHS: &[&str] =

@@ -16,7 +16,7 @@ path = "Packages/com.rils-lang.rils-for-unity/Runtime/Rils"
 prelude = true
 ```
 
-依赖库自身可以提供项目配置：
+依赖库自身可以提供项目配置，并必须提供库根 `lib.rils`（或通过 `[lib].path` 显式指定）：
 
 ```toml
 [project]
@@ -24,20 +24,21 @@ name = "rils_for_unity"
 src = "src"
 
 [lib]
+path = "src/lib.rils"     # 可选，默认为源码根下的 lib.rils
 prelude = "src/prelude.rils"
 ```
 
-`rils_project` 负责解析依赖路径、校验依赖名称、收集源码根目录、建立带有依赖名称前缀的模块路径，并记录 prelude 文件。
+`rils_project` 负责解析依赖路径、校验依赖名称与库根、收集源码根目录与宿主 Manifest，并记录 prelude 文件。编译器与 Analyzer 从每个依赖的 `lib.rils` 沿显式 `mod` 树加载依赖模块，并将其挂载在 `<dep_name>` 包根下；依赖项目中的 `main.rils` 与未挂接脚本绝不会被导出或加载。消费方直接以 `<dep_name>::...` 访问依赖库根公开导出的项及 `pub mod` 子模块，而依赖库内部（包括依赖的 `prelude.rils`）中的 `crate::` 始终指向该依赖自身的包根。
 
 ## 项目模式
 
-项目默认根据源码布局判断模式：
+项目根据库根与可执行入口组合工作：
 
-- 源码根目录存在 `main.rils` 时，该文件提供默认执行入口，可以是 script，也可以是自行声明零参数 `fn main()` 的 lib；
-- 没有 `main.rils` 时，按库项目处理，不要求 `main`；
-- `[lib]` 可以显式声明库项目，并配置库的 prelude。
+- **仅可执行入口（`main.rils`）**：`main.rils` 位于根作用域，提供默认执行入口（script 或零参数 `fn main()`）；
+- **仅库项目（`lib.rils` 或 `[lib].path`）**：`lib.rils` 位于根作用域，可被其他项目作为路径依赖引用，也可通过 `rils library compile` 打包为 `.rilslib`；
+- **双目标项目（同时存在 `lib.rils` 与 `main.rils`）**：运行或编译 `main.rils` 时，本项目库根挂载为 `<project.name>`，供 `main.rils` 直接以 `<project.name>::...` 调用；执行 `rils library compile` 或被其他项目依赖时，仅加载 `lib.rils`，忽略 `main.rils`。
 
-库项目可以被其他项目作为依赖加载，整个库的模块都属于项目源码图的一部分。
+库项目被其他项目作为依赖加载时，其显式 `mod` 树会进入项目源码图并保持独立包边界与私有模块封装。
 
 ## Prelude
 
@@ -56,8 +57,8 @@ pub struct PlayerBehaviour;
 impl RilsBehaviour for PlayerBehaviour { /* lifecycle methods */ }
 ```
 
-公开声明仍保留完整库路径身份，例如
-`crate::rils_for_unity::behaviour::RilsBehaviour`，供显式引用、诊断和 Analyzer 定位定义使用。
+公开声明仍保留完整包路径身份，例如
+`rils_for_unity::behaviour::RilsBehaviour`，供显式引用、诊断和 Analyzer 定位定义使用；依赖的 `prelude.rils` 内部重导出自身模块时应书写 `pub use crate::...`。
 
 ## Unity 资产边界
 

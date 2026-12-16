@@ -109,13 +109,15 @@ fn format_host_candidates(candidates: &[HostFunctionDeclaration]) -> String {
 fn collect_host_use_aliases(
     statements: &[Stmt],
     prefix: &mut Vec<String>,
+    declarations: &rils_frontend::semantic::DeclarationTypeResolver,
     functions: &mut HashMap<String, Vec<HostFunctionDeclaration>>,
 ) {
     for statement in statements {
         match statement {
             Stmt::Use { imports, .. } => {
                 for import in imports {
-                    let candidates = use_resolution_candidates(prefix, &import.path);
+                    let pkg_root = declarations.package_root_for(prefix, import.span.source);
+                    let candidates = use_resolution_candidates(prefix, &pkg_root, &import.path);
                     if import.kind == crate::ast::UseImportKind::Glob {
                         let declarations = functions
                             .iter()
@@ -149,7 +151,7 @@ fn collect_host_use_aliases(
                 ..
             } => {
                 prefix.push(name.clone());
-                collect_host_use_aliases(module_statements, prefix, functions);
+                collect_host_use_aliases(module_statements, prefix, declarations, functions);
                 prefix.pop();
             }
             _ => {}
@@ -233,6 +235,7 @@ struct FunctionLowerer<'a> {
     mutable: Vec<bool>,
     local_types: Vec<Type>,
     in_function: bool,
+    has_module_graph: bool,
     capture_count: usize,
     generated: GeneratedFunctions<'a>,
     type_bindings: HashMap<String, Type>,

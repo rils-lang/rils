@@ -967,7 +967,8 @@ impl<'a> FunctionLowerer<'a> {
             .filter(|segment| !segment.is_empty())
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        resolve_anchored_path(&prefix, &path).unwrap_or_else(|| name.to_owned())
+        let pkg_root = self.declaration_types.package_root(&prefix);
+        resolve_anchored_path(&prefix, pkg_root, &path).unwrap_or_else(|| name.to_owned())
     }
 
     pub(super) fn resolve_self_path(&self, path: &[String]) -> Vec<String> {

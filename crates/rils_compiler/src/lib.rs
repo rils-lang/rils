@@ -280,11 +280,13 @@ pub fn compile_program_with_host_and_session(
             }
         }
         for (module, unit) in syntax.modules_mut() {
-            let source = semantics
-                .module_graph()
-                .module(module)
-                .and_then(|module| module.source)
-                .unwrap_or(SourceId::UNKNOWN);
+            let Some(data) = semantics.module_graph().module(module) else {
+                continue;
+            };
+            if data.path.is_empty() {
+                continue;
+            }
+            let source = data.source.unwrap_or(SourceId::UNKNOWN);
             if original_analysis.typeck_results.has_trait_default_calls() {
                 rils_frontend::append_bytecode_trait_defaults(unit, source);
             }
@@ -384,7 +386,7 @@ pub fn compile_program_with_host_and_session_incremental(
         }
     }
     if needs_trait_defaults {
-        let module_sources: Vec<(rils_frontend::ModuleId, SourceId)> = session
+        let module_sources: Vec<(rils_frontend::ModuleId, SourceId, bool)> = session
             .project(project)
             .ok_or_else(|| {
                 CompileError::new(
@@ -394,15 +396,26 @@ pub fn compile_program_with_host_and_session_incremental(
             })?
             .module_graph()
             .modules()
-            .map(|module| (module.id, module.source.unwrap_or(SourceId::UNKNOWN)))
+            .map(|module| {
+                (
+                    module.id,
+                    module.source.unwrap_or(SourceId::UNKNOWN),
+                    module.path.is_empty(),
+                )
+            })
             .collect();
-        let source_by_module: std::collections::HashMap<_, _> =
-            module_sources.into_iter().collect();
+        let source_by_module: std::collections::HashMap<_, _> = module_sources
+            .into_iter()
+            .map(|(id, source, is_root)| (id, (source, is_root)))
+            .collect();
         for (module, unit) in syntax.modules_mut() {
-            let source = source_by_module
+            let (source, is_root) = source_by_module
                 .get(&module)
                 .copied()
-                .unwrap_or(SourceId::UNKNOWN);
+                .unwrap_or((SourceId::UNKNOWN, false));
+            if is_root {
+                continue;
+            }
             let before_td = unit.statements.len();
             rils_frontend::append_bytecode_trait_defaults(unit, source);
             if unit.statements.len() != before_td {

@@ -36,13 +36,26 @@ impl Interpreter {
                 .next()
                 .expect("non-root module")
                 .to_owned();
+            let members = Environment::named_module_child(parent.clone(), &name);
+            let is_package_root = data
+                .parent
+                .and_then(|id| graph.module(id))
+                .is_some_and(|parent| parent.path.is_empty())
+                && graph.is_dependency_package(&data.path);
+            if is_package_root {
+                members.borrow_mut().set_root_boundary(true);
+            }
             let module = Rc::new(ModuleValue {
-                members: Environment::named_module_child(parent.clone(), &name),
+                members,
                 name,
                 public: RefCell::default(),
             });
-            // Registered file modules include namespaces synthesized for path dependencies.
-            if let Some(parent_module) = data.parent.and_then(|id| modules.get(&id)) {
+            // Only synthesize public membership when the parent module has no source file of its own
+            // (for example programmatic unit tests); loaded source files publish their own `pub mod`.
+            if let Some(parent_id) = data.parent
+                && let Some(parent_module) = modules.get(&parent_id)
+                && syntax.module(parent_id).is_none()
+            {
                 parent_module
                     .public
                     .borrow_mut()
@@ -64,6 +77,12 @@ impl Interpreter {
             bodies.push((program, globals, None, prepared));
         }
         for (id, program) in syntax.modules_in_initialization_order(graph) {
+            if graph.module(id).is_some_and(|data| data.path.is_empty()) {
+                let globals = self.globals.clone();
+                let prepared = self.prepare_module(&program.statements, &globals)?;
+                bodies.push((program, globals, None, prepared));
+                continue;
+            }
             let module = modules.get(&id).ok_or_else(|| {
                 RuntimeError::new("project module has no runtime environment", Span::default())
             })?;

@@ -479,8 +479,14 @@ pub(crate) fn build_inference_functions(
                     return_type: declaration_types.resolve(return_type, &declaration_module),
                 }
             };
+            let is_dep = module
+                .split("::")
+                .next()
+                .is_some_and(|first| declaration_types.packages.is_dependency(first));
             let paths = if module.is_empty() {
                 vec![export.name.clone(), format!("crate::{}", export.name)]
+            } else if is_dep {
+                vec![format!("{module}::{}", export.name)]
             } else {
                 vec![
                     format!("{module}::{}", export.name),
@@ -575,26 +581,25 @@ impl Analyzer {
                 &declaration_types.packages,
             );
             for (module, exports) in external_exports {
-                module_exports.entry(module.clone()).or_insert_with(|| {
-                    exports
-                        .iter()
-                        .map(|export| ModuleExport {
-                            canonical_path: export.canonical_path.clone(),
-                            visibility: export.visibility.clone(),
-                            declaration_visibility: export.declaration_visibility.clone(),
-                            name: export.name.clone(),
-                            target_module: export.target_module.clone(),
-                            span: export.span,
-                            external_function: export.external_function.clone(),
-                            definition_id: export.definition_id,
-                            kind: export.kind,
-                            inferred_type: export.inferred_type.clone(),
-                            detail: export.detail.clone(),
-                            module_path: export.module_path.clone(),
-                            fields: export.fields.clone(),
-                        })
-                        .collect()
-                });
+                let target = module_exports.entry(module.clone()).or_default();
+                if target.is_empty() && !module.is_empty() {
+                    target.extend(exports.iter().cloned());
+                    continue;
+                }
+                for export in exports {
+                    if export.kind != SymbolKind::Module
+                        && export.span.is_some_and(|span| span.source == source_id)
+                    {
+                        continue;
+                    }
+                    if !target.iter().any(|existing| {
+                        existing.name == export.name
+                            && existing.kind == export.kind
+                            && existing.canonical_path == export.canonical_path
+                    }) {
+                        target.push(export.clone());
+                    }
+                }
             }
             crate::exports::extend_external_declarations(
                 &mut module_exports,
@@ -691,10 +696,22 @@ impl Analyzer {
                 );
             }
         }
-        if !module_path.is_empty()
+        let own_pkg_root = declaration_types.packages.package_root(module_path);
+        if !declaration_types.packages.is_prelude_source(source_id)
             && let Some(exports) = external_exports.get("")
         {
             for export in exports {
+                if !export.is_prelude {
+                    continue;
+                }
+                if !own_pkg_root.is_empty()
+                    && export
+                        .span
+                        .and_then(|span| declaration_types.packages.package_for_source(span.source))
+                        == own_pkg_root.first().map(String::as_str)
+                {
+                    continue;
+                }
                 if export.target_module.is_some()
                     && export.span.is_none_or(|span| span.start == span.end)
                 {
@@ -747,6 +764,16 @@ impl Analyzer {
                     container: None,
                 },
             );
+        }
+        for dep in declaration_types.packages.dependencies() {
+            globals.entry(dep.clone()).or_insert(Definition {
+                canonical_path: Some(dep.clone()),
+                external_function: None,
+                span: None,
+                id: None,
+                kind: SymbolKind::Module,
+                container: None,
+            });
         }
         let prelude = globals;
         let mut globals = HashMap::new();

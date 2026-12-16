@@ -1,1 +1,1 @@
-pub use crate::ext_calc::wrapper::add_ten;
+pub use crate::wrapper::add_ten;

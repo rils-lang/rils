@@ -1,3 +1,5 @@
+mod consumer;
+mod z_provider;
 use crate::consumer::answer;
 fn main() -> i32 {
     println!("main");

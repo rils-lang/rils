@@ -34,6 +34,7 @@ mod host_contexts;
 mod host_manifests;
 use host_contexts::HostContexts;
 mod lifecycle;
+mod mod_tree;
 mod server_state;
 use server_state::{Document, Server};
 mod project_completion;
@@ -90,3 +91,7 @@ mod inherited_member_tests;
 #[cfg(test)]
 #[path = "../tests/unit/workspace_symbol_and_rename.rs"]
 mod workspace_symbol_and_rename_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/explicit_mod_and_package_roots.rs"]
+mod explicit_mod_and_package_roots_tests;
