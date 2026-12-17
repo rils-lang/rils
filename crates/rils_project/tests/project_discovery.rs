@@ -328,6 +328,7 @@ fn parses_and_validates_std_permissions_config_and_cli_lists() {
     assert!(default_project.std_permissions().allows("std::fs"));
     assert!(default_project.std_permissions().allows("std::env"));
     assert!(default_project.std_permissions().allows("std::process"));
+    assert!(default_project.std_permissions().allows("std::time"));
 
     // Allowlist accepts both short and full capability names.
     let allow_dir = root.join("allow_app");
@@ -389,15 +390,22 @@ fn parses_and_validates_std_permissions_config_and_cli_lists() {
     assert!(!cli_allow.allows("std::env"));
 
     let cli_none = StdPermissions::parse_cli_allow("none").unwrap();
-    for cap in ["std::io", "std::fs", "std::env", "std::process"] {
+    for cap in [
+        "std::io",
+        "std::fs",
+        "std::env",
+        "std::process",
+        "std::time",
+    ] {
         assert!(!cli_none.allows(cap));
     }
 
-    let cli_deny = StdPermissions::parse_cli_deny("fs,process").unwrap();
+    let cli_deny = StdPermissions::parse_cli_deny("fs,process,time").unwrap();
     assert!(cli_deny.allows("std::io"));
     assert!(cli_deny.allows("std::env"));
     assert!(!cli_deny.allows("std::fs"));
     assert!(!cli_deny.allows("std::process"));
+    assert!(!cli_deny.allows("std::time"));
 
     assert!(StdPermissions::parse_cli_allow("bogus").is_err());
     assert!(StdPermissions::parse_cli_deny("std::bogus").is_err());

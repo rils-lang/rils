@@ -295,8 +295,8 @@ use crate::model::{User, Role as UserRole, nested::{Config, Error}};
 当前内置模块骨架为：
 
 ```text
-core::{boxed, cell, clone, cmp, collections, convert, default, fmt, hash, iter, num, ops, option, rc, ref_cell, result, str, weak}
-std::{collections, convert, env, fs, io, iter, num, process, str}
+core::{boxed, cell, clone, cmp, collections, convert, default, fmt, hash, iter, num, ops, option, rc, ref_cell, result, str, time, weak}
+std::{collections, convert, env, fs, io, iter, num, process, str, time}
 prelude
 ```
 
@@ -406,9 +406,16 @@ fn load(path: &str) -> Result<string, Error> {
 
 配合 `Output.stdout` / `Output.stderr` 与 `Child::read_stdout` / `read_stderr` 返回的 `Vec<u8>`，`string` 提供 `string::from_utf8(bytes: Vec<u8>) -> Result<string, std::io::Error>`（非法 UTF-8 返回 `ErrorKind::InvalidData`）与 `string::from_utf8_lossy(bytes: &[u8]) -> string`。
 
+### 时间、时钟与休眠（`core::time` / `std::time`）
+
+- **`core::time::Duration`（同时重导出为 `std::time::Duration`，主机无关、不受权限限制）**：`Copy + Clone + PartialEq + Eq + PartialOrd + Ord + Hash + Debug + Default + Add<Duration>`，提供 `new(secs: u64, nanos: u32)`、`zero()`、`from_secs` / `from_millis` / `from_micros` / `from_nanos` / `from_secs_f64` / `from_secs_f32`、`is_zero`、`as_secs`、`subsec_millis` / `subsec_micros` / `subsec_nanos`、`as_millis` / `as_micros` / `as_nanos`（`u128`）、`as_secs_f64` / `as_secs_f32` 以及 `checked_{add,sub,mul,div}` 与 `saturating_{add,sub,mul}`。
+- **`std::time::Instant`（单调时钟，受 `"std::time"` 能力门控）**：`Copy + Clone + PartialEq + Eq + PartialOrd + Ord + Hash + Debug`，提供 `Instant::now()`、`elapsed()`、`duration_since`、`checked_duration_since`、`saturating_duration_since`、`checked_add` 与 `checked_sub`。
+- **`std::time::SystemTime` 与 `SystemTimeError`（系统墙钟，受 `"std::time"` 能力门控）**：`SystemTime`（`Copy + Clone + PartialEq + Eq + PartialOrd + Ord + Hash + Debug`）提供 `now()`、`unix_epoch()`、`duration_since`、`elapsed`、`checked_add`、`checked_sub`；`SystemTimeError`（`Copy + Clone + PartialEq + Eq + Hash + Display + Debug`）提供 `duration(&self) -> Duration`。
+- **`std::time::sleep(duration: Duration)`（受 `"std::time"` 能力门控）**：使当前执行线程至少休眠指定时长。
+
 ### 标准库能力权限控制
 
-所有带宿主副作用的标准库模块均对应显式 capability：`std::io`、`std::fs`、`std::env`、`std::process`（配置与 CLI 均同时接受短名 `io` / `fs` / `env` / `process`）：
+所有带宿主副作用的标准库模块均对应显式 capability：`std::io`、`std::fs`、`std::env`、`std::process`、`std::time`（配置与 CLI 均同时接受短名 `io` / `fs` / `env` / `process` / `time`）：
 
 - **CLI 默认开放且一致**：`rils run` 对 `.rils` 源码、项目目录和 `.rilsbc` 字节码默认开放全部 `std::*` 能力；可在 `rils.toml` 中通过 `[permissions]` 配置白名单 `allow = [...]` 或黑名单 `deny = [...]`（两者互斥），亦可通过 `rils run --allow-std <LIST>`（支持 `none`）或 `--deny-std <LIST>` 在运行时覆盖 `rils.toml` 配置。
 - **Rust 嵌入宿主**：`Engine::set_std_permissions(StdPermissions)`、`BytecodeHost::apply_std_permissions(&StdPermissions)` 与 `BytecodeHost::with_std_permissions(&StdPermissions)` 统一应用同一策略模型；`BytecodeHost::standard()` 保持默认沙箱化，供嵌入宿主按需显式授权。

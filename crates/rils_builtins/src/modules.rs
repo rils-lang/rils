@@ -355,6 +355,42 @@ pub(crate) const CATALOG_DECLARATIONS: &[BuiltinDeclaration] = &[
         backend: BuiltinBackend::Host("std::process"),
         documentation: "Aborts the current Rils program immediately with exit status code 134.",
     },
+    BuiltinDeclaration {
+        structural_sequence: None,
+        path: "std::time::sleep",
+        kind: BuiltinKind::Function,
+        opaque_native: false,
+        fundamental: false,
+        layout: None,
+        native_instances: &[],
+        entry: Some(BuiltinEntry {
+            macro_definition: None,
+            macro_signatures: &[],
+            min_arity: 1,
+            max_arity: 1,
+            format: None,
+            output: false,
+        }),
+        syntax_constructors: &[],
+        source: None,
+        supertraits: &[],
+        trait_impls: &[],
+        type_parameters: &[],
+        members: &[],
+        signature: Some(BuiltinSignature {
+            parameter_capabilities: &[],
+            parameter_names: &["duration"],
+            parameters: &[TypePattern::Named {
+                path: "Duration",
+                arguments: &[],
+            }],
+            result: TypePattern::Unit,
+            variadic: false,
+        }),
+        native_symbol: None,
+        backend: BuiltinBackend::Host("std::time"),
+        documentation: "Puts the current thread to sleep for at least the specified `Duration`.",
+    },
 ];
 
 /// Static standard-library module hierarchy and explicit re-export table.
@@ -394,6 +430,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "ref_cell",
             "result",
             "str",
+            "time",
             "weak",
         ],
         imports: &[
@@ -568,6 +605,11 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
         ],
     },
     BuiltinModule {
+        path: "core::time",
+        members: &["Duration"],
+        imports: &[("Duration", "Duration")],
+    },
+    BuiltinModule {
         path: "core::weak",
         members: &["Weak"],
         imports: &[("Weak", "Weak")],
@@ -667,6 +709,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "num",
             "process",
             "str",
+            "time",
         ],
         imports: &[],
     },
@@ -688,6 +731,17 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "id",
         ],
         imports: &[],
+    },
+    BuiltinModule {
+        path: "std::time",
+        members: &[
+            "Duration",
+            "Instant",
+            "SystemTime",
+            "SystemTimeError",
+            "sleep",
+        ],
+        imports: &[("Duration", "Duration")],
     },
     BuiltinModule {
         path: "std::convert",
@@ -803,6 +857,7 @@ pub fn builtin_module_documentation(path: &str) -> Option<&'static str> {
         "core::ref_cell" => Some("Dynamically checked interior mutability (`RefCell`)."),
         "core::result" => Some("Error handling with the `Result` type (`Result`, `Ok`, `Err`)."),
         "core::str" => Some("String slice parsing trait and error types (`FromStr`)."),
+        "core::time" => Some("Host-independent temporal quantification (`Duration`)."),
         "core::weak" => Some("Non-owning reference-counted pointer (`Weak`)."),
         "prelude" => Some("Names imported into every script."),
         "std" => Some("Host and platform APIs."),
@@ -823,6 +878,9 @@ pub fn builtin_module_documentation(path: &str) -> Option<&'static str> {
             "Process spawning, child I/O, and exit control (requires the `std::process` host capability).",
         ),
         "std::str" => Some("Re-exports of `core::str` parsing traits and error types."),
+        "std::time" => Some(
+            "Temporal measurement, clocks, and sleep (requires the `std::time` host capability for clocks and `sleep`; `Duration` is host-independent).",
+        ),
         _ => None,
     }
 }

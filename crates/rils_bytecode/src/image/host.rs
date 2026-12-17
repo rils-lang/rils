@@ -254,6 +254,10 @@ impl BytecodeHost {
         self.enable_standard_capability("std::process")
     }
 
+    pub fn enable_standard_time(&mut self) -> Result<(), String> {
+        self.enable_standard_capability("std::time")
+    }
+
     /// Synchronizes `std::*` host capabilities with `permissions`.
     ///
     /// Allowed standard capabilities are enabled (preserving any already-installed custom

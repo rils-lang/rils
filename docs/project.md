@@ -21,7 +21,7 @@ capabilities = ["game::time"]
 
 [permissions]
 # 可选：白名单 allow 与黑名单 deny 二选一；缺省表示开放全部 std::* 能力
-# 支持完整名（std::io / std::fs / std::env / std::process）或短名（io / fs / env / process）
+# 支持完整名（std::io / std::fs / std::env / std::process / std::time）或短名（io / fs / env / process / time）
 deny = ["process"]
 ```
 

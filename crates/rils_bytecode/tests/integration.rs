@@ -98,6 +98,7 @@ mod slot_projection;
 mod static_native_abi;
 mod std_env;
 mod std_process;
+mod std_time;
 mod strict_impl_matching;
 mod string_default;
 mod string_escapes_and_raw_strings;

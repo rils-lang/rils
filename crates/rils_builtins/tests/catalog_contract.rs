@@ -1958,3 +1958,144 @@ fn std_process_module_types_functions_and_utf8_helpers_contract() {
         );
     }
 }
+
+#[test]
+fn core_time_and_std_time_catalog_and_capability_contract() {
+    assert!(builtin_module_members("core").contains(&"time"));
+    assert!(builtin_module_members("std").contains(&"time"));
+    assert_eq!(builtin_module_members("core::time"), &["Duration"]);
+    assert_eq!(
+        builtin_module_members("std::time"),
+        &[
+            "Duration",
+            "Instant",
+            "SystemTime",
+            "SystemTimeError",
+            "sleep"
+        ]
+    );
+    assert!(rils_builtins::builtin_module_documentation("core::time").is_some());
+    assert!(rils_builtins::builtin_module_documentation("std::time").is_some());
+    assert!(rils_builtins::standard_host_capabilities().contains(&"std::time"));
+
+    // Duration is host-independent (`BuiltinBackend::Runtime`).
+    let duration = builtin("Duration").expect("missing `Duration`");
+    assert_eq!(duration.kind, BuiltinKind::Struct);
+    assert_eq!(duration.backend, BuiltinBackend::Runtime);
+    assert!(duration.opaque_native);
+    for method in [
+        "new",
+        "zero",
+        "from_secs",
+        "from_millis",
+        "from_micros",
+        "from_nanos",
+        "from_secs_f64",
+        "from_secs_f32",
+        "is_zero",
+        "as_secs",
+        "subsec_millis",
+        "subsec_micros",
+        "subsec_nanos",
+        "as_millis",
+        "as_micros",
+        "as_nanos",
+        "as_secs_f64",
+        "as_secs_f32",
+        "checked_add",
+        "checked_sub",
+        "checked_mul",
+        "checked_div",
+        "saturating_add",
+        "saturating_sub",
+        "saturating_mul",
+    ] {
+        let member = duration
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Duration::{method}`"));
+        let symbol = member.native_symbol.expect("Duration native symbol");
+        assert_eq!(rils_builtins::native_symbol_capability(symbol), None);
+    }
+    for trait_name in [
+        "Copy",
+        "Clone",
+        "PartialEq",
+        "Eq",
+        "PartialOrd",
+        "Ord",
+        "Hash",
+        "Default",
+        "Add",
+    ] {
+        assert!(
+            duration
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`Duration` must implement `{trait_name}`"
+        );
+    }
+
+    // Clocks and sleep require `std::time`.
+    let sleep = builtin("std::time::sleep").expect("missing `std::time::sleep`");
+    assert_eq!(sleep.kind, BuiltinKind::Function);
+    assert_eq!(sleep.backend, BuiltinBackend::Host("std::time"));
+    assert_eq!(
+        rils_builtins::native_symbol_capability("std::time::sleep"),
+        Some("std::time")
+    );
+
+    let instant = builtin("std::time::Instant").expect("missing `std::time::Instant`");
+    assert_eq!(instant.backend, BuiltinBackend::Host("std::time"));
+    for method in [
+        "now",
+        "elapsed",
+        "duration_since",
+        "checked_duration_since",
+        "saturating_duration_since",
+        "checked_add",
+        "checked_sub",
+    ] {
+        let symbol = instant
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Instant::{method}`"))
+            .native_symbol
+            .unwrap();
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::time")
+        );
+    }
+
+    let system_time = builtin("std::time::SystemTime").expect("missing `std::time::SystemTime`");
+    assert_eq!(system_time.backend, BuiltinBackend::Host("std::time"));
+    for method in [
+        "now",
+        "unix_epoch",
+        "duration_since",
+        "elapsed",
+        "checked_add",
+        "checked_sub",
+    ] {
+        let symbol = system_time
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `SystemTime::{method}`"))
+            .native_symbol
+            .unwrap();
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::time")
+        );
+    }
+
+    let sys_err =
+        builtin("std::time::SystemTimeError").expect("missing `std::time::SystemTimeError`");
+    assert!(sys_err.member("duration").is_some());
+
+    for name in ["Duration", "Instant", "SystemTime", "SystemTimeError"] {
+        assert!(
+            !builtin_module_members("prelude").contains(&name),
+            "`{name}` must not be injected into prelude"
+        );
+    }
+}

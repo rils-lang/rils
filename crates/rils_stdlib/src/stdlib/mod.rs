@@ -27,6 +27,7 @@ pub mod slice;
 pub mod str_slice;
 pub mod string;
 pub mod structural;
+pub mod time;
 pub mod traits;
 
 pub mod binary_heap {
