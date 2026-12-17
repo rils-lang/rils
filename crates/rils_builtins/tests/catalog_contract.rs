@@ -1815,3 +1815,146 @@ fn std_env_module_functions_and_var_error_contract() {
         "`VarError` must not be injected into prelude"
     );
 }
+
+#[test]
+fn std_process_module_types_functions_and_utf8_helpers_contract() {
+    let std_members = builtin_module_members("std");
+    assert!(
+        std_members.contains(&"process"),
+        "`std` module must expose `process`: {std_members:?}"
+    );
+    assert_eq!(
+        builtin_module_members("std::process"),
+        &[
+            "Child",
+            "Command",
+            "ExitStatus",
+            "Output",
+            "Stdio",
+            "abort",
+            "exit",
+            "id"
+        ]
+    );
+    assert!(
+        rils_builtins::builtin_module_documentation("std::process").is_some(),
+        "`std::process` must declare module documentation"
+    );
+    assert!(
+        rils_builtins::standard_host_capabilities().contains(&"std::process"),
+        "standard host capabilities must include `std::process`"
+    );
+
+    for name in ["id", "exit", "abort"] {
+        let path = format!("std::process::{name}");
+        let decl = builtin(&path).unwrap_or_else(|| panic!("missing `{path}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Host("std::process"));
+        assert!(decl.signature.is_some());
+        assert!(!decl.documentation.is_empty());
+        assert_eq!(
+            rils_builtins::native_symbol_capability(&path),
+            Some("std::process")
+        );
+    }
+
+    let command = builtin("std::process::Command").expect("missing `std::process::Command`");
+    assert_eq!(command.kind, BuiltinKind::Struct);
+    assert_eq!(command.backend, BuiltinBackend::Host("std::process"));
+    assert!(command.opaque_native);
+    for method in [
+        "new",
+        "arg",
+        "args",
+        "current_dir",
+        "env",
+        "env_remove",
+        "env_clear",
+        "stdin",
+        "stdout",
+        "stderr",
+        "get_program",
+        "spawn",
+        "status",
+        "output",
+    ] {
+        let member = command
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Command::{method}`"));
+        let symbol = member.native_symbol.expect("native symbol");
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::process")
+        );
+    }
+
+    let child = builtin("std::process::Child").expect("missing `std::process::Child`");
+    assert_eq!(child.kind, BuiltinKind::Struct);
+    assert_eq!(child.backend, BuiltinBackend::Host("std::process"));
+    assert!(child.opaque_native);
+    for method in [
+        "id",
+        "wait",
+        "try_wait",
+        "wait_with_output",
+        "kill",
+        "write_stdin",
+        "write_stdin_str",
+        "close_stdin",
+        "read_stdout",
+        "read_stderr",
+    ] {
+        let member = child
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Child::{method}`"));
+        let symbol = member.native_symbol.expect("native symbol");
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::process")
+        );
+    }
+
+    let exit_status =
+        builtin("std::process::ExitStatus").expect("missing `std::process::ExitStatus`");
+    assert_eq!(exit_status.kind, BuiltinKind::Struct);
+    assert!(exit_status.member("success").is_some());
+    assert!(exit_status.member("code").is_some());
+    for trait_name in ["Clone", "PartialEq", "Eq", "Hash"] {
+        assert!(
+            exit_status
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`std::process::ExitStatus` must implement `{trait_name}`"
+        );
+    }
+
+    let output = builtin("std::process::Output").expect("missing `std::process::Output`");
+    assert_eq!(output.kind, BuiltinKind::Struct);
+    for field in ["status", "stdout", "stderr"] {
+        let member = output
+            .member(field)
+            .unwrap_or_else(|| panic!("missing `Output.{field}`"));
+        assert_eq!(member.kind, BuiltinMemberKind::Field);
+    }
+
+    let stdio = builtin("std::process::Stdio").expect("missing `std::process::Stdio`");
+    assert_eq!(stdio.kind, BuiltinKind::Enum);
+    for variant in ["Inherit", "Piped", "Null"] {
+        let member = stdio
+            .member(variant)
+            .unwrap_or_else(|| panic!("missing `Stdio::{variant}`"));
+        assert_eq!(member.kind, BuiltinMemberKind::Variant);
+    }
+
+    let string_decl = builtin("string").expect("missing `string`");
+    assert!(string_decl.member("from_utf8").is_some());
+    assert!(string_decl.member("from_utf8_lossy").is_some());
+
+    for name in ["Command", "Child", "ExitStatus", "Output", "Stdio"] {
+        assert!(
+            !builtin_module_members("prelude").contains(&name),
+            "`{name}` must not be injected into prelude"
+        );
+    }
+}

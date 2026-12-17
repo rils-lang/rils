@@ -12,6 +12,7 @@ use crate::{
 pub struct Engine {
     interpreter: Interpreter,
     native_macros: Vec<macros::NativeMacroDefinition>,
+    std_permissions_overridden: bool,
 }
 
 impl Default for Engine {
@@ -25,6 +26,7 @@ impl Engine {
         Self {
             interpreter: Interpreter::new(),
             native_macros: macros::STANDARD_NATIVE_MACROS.to_vec(),
+            std_permissions_overridden: false,
         }
     }
 
@@ -92,6 +94,26 @@ impl Engine {
 
     pub fn clear_env_vars(&mut self) {
         self.interpreter.clear_env_vars();
+    }
+
+    /// Explicitly configures which `std::*` capabilities scripts executed by this engine may use.
+    ///
+    /// Explicit permissions override any `[permissions]` table declared in `rils.toml`.
+    pub fn set_std_permissions(&mut self, permissions: rils_project::StdPermissions) {
+        self.std_permissions_overridden = true;
+        self.interpreter.set_std_permissions(permissions);
+    }
+
+    /// Clears any explicit permission override, restoring the default (`AllowAll`, or the
+    /// project's `[permissions]` table when running via `eval_file`).
+    pub fn clear_std_permissions(&mut self) {
+        self.std_permissions_overridden = false;
+        self.interpreter
+            .set_std_permissions(rils_project::StdPermissions::AllowAll);
+    }
+
+    pub fn std_permissions(&self) -> &rils_project::StdPermissions {
+        self.interpreter.std_permissions()
     }
 
     pub fn register_module(&mut self, path: &str) -> Result<(), String> {
@@ -211,15 +233,27 @@ impl Engine {
         self.eval_value(source).map(rils_execution::RilsValue::new)
     }
 
+    fn map_runtime_error(&mut self, error: RuntimeError) -> RilsError {
+        if let Some(code) = self.interpreter.take_pending_exit_code() {
+            RilsError::Exit {
+                code,
+                span: error.span,
+            }
+        } else {
+            RilsError::Runtime(error)
+        }
+    }
+
     #[doc(hidden)]
     pub fn eval_value(&mut self, source: &str) -> Result<Value, RilsError> {
+        self.interpreter.take_pending_exit_code();
         let tokens = lexer::lex(source).map_err(RilsError::Lex)?;
         let program = parser::parse_with_native_macros(tokens, &self.native_macros)
             .map_err(RilsError::Parse)?;
         let analysis = self.interpreter.analyze_program(&program);
         self.interpreter
             .execute_with_analysis(&program, &analysis)
-            .map_err(RilsError::Runtime)
+            .map_err(|error| self.map_runtime_error(error))
     }
 
     pub fn eval_file(
@@ -275,15 +309,29 @@ impl Engine {
             true,
         )
         .map_err(driver_error_to_rils)?;
-        if project.manifest_path().is_some() {
-            execute_project(sources, &mut self.interpreter).map_err(RilsError::Runtime)
+        let previous_permissions = if !self.std_permissions_overridden {
+            let previous = self.interpreter.std_permissions().clone();
+            self.interpreter
+                .set_std_permissions(project.std_permissions().clone());
+            Some(previous)
+        } else {
+            None
+        };
+        self.interpreter.take_pending_exit_code();
+        let result = if project.manifest_path().is_some() {
+            execute_project(sources, &mut self.interpreter)
+                .map_err(|error| self.map_runtime_error(error))
         } else {
             let program = sources.prepared_root_program();
             let analysis = self.interpreter.analyze_program(&program);
             self.interpreter
                 .execute_with_analysis(&program, &analysis)
-                .map_err(RilsError::Runtime)
+                .map_err(|error| self.map_runtime_error(error))
+        };
+        if let Some(previous) = previous_permissions {
+            self.interpreter.set_std_permissions(previous);
         }
+        result
     }
 }
 

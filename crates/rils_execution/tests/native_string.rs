@@ -119,6 +119,9 @@ fn shared_receiver_str_methods_borrow_str_pattern_arguments() {
 fn all_string_and_str_members_have_native_bindings() {
     use rils_execution::{environment::StorageSlot, value::ReferenceValue};
     use std::{cell::RefCell, rc::Rc};
+    let env = rils_execution::environment::Environment::global();
+    rils_execution::standard_library::install(&env);
+    let declarations = runtime_builtins::NativeOwnedContext::from_environment(&env.borrow());
     for owner in ["string", "str"] {
         let declaration = builtin(owner).unwrap();
         for method in declaration.members {
@@ -169,16 +172,101 @@ fn all_string_and_str_members_have_native_bindings() {
                         )
                         .unwrap_or_else(|error| panic!("range for {range_ty}: {error}"))
                     }
+                    TypePattern::Named {
+                        path: "Vec",
+                        arguments: [TypePattern::U8],
+                    } => {
+                        let vec_ty = rils_execution::Type::Named {
+                            name: "Vec".into(),
+                            arguments: vec![rils_execution::Type::Integer(
+                                rils_execution::IntegerType::U8,
+                            )],
+                        };
+                        let ctx = runtime_builtins::NativeOwnedContext::default();
+                        let vec_new = builtin("Vec")
+                            .unwrap()
+                            .member("new")
+                            .unwrap()
+                            .native_symbol
+                            .unwrap();
+                        let vec_push = builtin("Vec")
+                            .unwrap()
+                            .member("push")
+                            .unwrap()
+                            .native_symbol
+                            .unwrap();
+                        let vec_val = runtime_builtins::call_native_symbol_with_callback(
+                            vec_new,
+                            Vec::new(),
+                            &ctx,
+                            Some(&vec_ty),
+                            &mut |_, _| -> Result<Value, String> { unreachable!() },
+                        )
+                        .expect("Vec::new")
+                        .unwrap();
+                        let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(true)));
+                        slot.borrow_mut().initialize(vec_val);
+                        let vec_ref = Value::from_reference(Rc::new(ReferenceValue::new_storage(
+                            slot.clone(),
+                            true,
+                        )));
+                        for byte in b"hi" {
+                            runtime_builtins::call_native_owned_symbol(
+                                vec_push,
+                                vec![
+                                    vec_ref.clone(),
+                                    Value::from(rils_execution::value::native_u8(*byte)),
+                                ],
+                                &ctx,
+                            )
+                            .expect("Vec::push")
+                            .unwrap();
+                        }
+                        drop(vec_ref);
+                        slot.borrow_mut().take().unwrap()
+                    }
+                    TypePattern::Reference {
+                        mutable: false,
+                        inner: TypePattern::Slice(TypePattern::U8),
+                    } => {
+                        let array_ty = rils_execution::Type::Array {
+                            element: Box::new(rils_execution::Type::Integer(
+                                rils_execution::IntegerType::U8,
+                            )),
+                            length: 2,
+                        };
+                        let storage =
+                            rils_execution::value::storage::TypedStorageContext::new(&[], &[]);
+                        let array = storage
+                            .construct_array(
+                                &array_ty,
+                                vec![
+                                    Value::from(rils_execution::value::native_u8(b'h')),
+                                    Value::from(rils_execution::value::native_u8(b'i')),
+                                ],
+                            )
+                            .unwrap();
+                        let slot = Rc::new(RefCell::new(StorageSlot::uninitialized(false)));
+                        slot.borrow_mut().initialize(array);
+                        Value::from_reference(Rc::new(ReferenceValue::new_storage(slot, false)))
+                    }
                     _ => Value::from_static_str("abc"),
                 });
             }
             let result = if runtime_builtins::requires_owned_native_call(symbol) {
-                runtime_builtins::call_native_owned_symbol(
-                    symbol,
-                    arguments,
-                    &runtime_builtins::NativeOwnedContext::default(),
-                )
-                .expect("exported owned string method")
+                runtime_builtins::call_native_owned_symbol(symbol, arguments, &declarations)
+                    .expect("exported owned string method")
+            } else if let Some(result) = runtime_builtins::call_native_context_symbol_with_services(
+                symbol,
+                &arguments,
+                &declarations,
+                Default::default(),
+                &mut |_, _, _, _| -> Result<Option<Value>, String> { Ok(None) },
+            ) {
+                result.map_err(|error| match error {
+                    runtime_builtins::NativeCallError::Bridge(message)
+                    | runtime_builtins::NativeCallError::Callback(message) => message,
+                })
             } else {
                 call(symbol, arguments)
             };

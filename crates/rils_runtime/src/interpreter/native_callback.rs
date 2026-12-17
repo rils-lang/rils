@@ -133,6 +133,7 @@ impl Interpreter {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        self.check_std_capability(symbol, span)?;
         let declarations =
             crate::runtime_builtins::NativeOwnedContext::from_environment(&self.globals.borrow());
         if crate::runtime_builtins::lazy_adapters::is_lazy_cursor_next_call(symbol, arguments) {
@@ -169,7 +170,7 @@ impl Interpreter {
         ) {
             return result.map_err(|error| match error {
                 crate::runtime_builtins::NativeCallError::Bridge(message) => {
-                    RuntimeError::new(message, span)
+                    self.native_error(symbol, message, span)
                 }
                 crate::runtime_builtins::NativeCallError::Callback(error) => error,
             });
@@ -178,7 +179,7 @@ impl Interpreter {
             .ok_or_else(|| {
                 RuntimeError::new(format!("native method `{symbol}` is unavailable"), span)
             })?
-            .map_err(|message| RuntimeError::new(message, span))
+            .map_err(|message| self.native_error(symbol, message, span))
     }
 
     pub(super) fn lookup_map_slot(
@@ -216,6 +217,7 @@ impl Interpreter {
         span: Span,
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
+        self.check_std_capability(symbol, span)?;
         let context =
             crate::runtime_builtins::NativeOwnedContext::from_environment(&environment.borrow());
         if crate::runtime_builtins::lazy_adapters::is_lazy_adapter_symbol(symbol) {

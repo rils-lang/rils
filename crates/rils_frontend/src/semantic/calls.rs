@@ -609,6 +609,19 @@ fn resolve_callee(
                 if !matches!(&owner, Type::Named { name, .. } if callables.declarations.is_declared_type(name))
                 {
                     let canonical_owner = callables.declarations.resolve_canonical(&owner);
+                    if let Some((implementation, method, _)) = callables
+                        .declarations
+                        .builtin_inherent_impl_match(&canonical_owner, member)
+                        && crate::builtin_impls::receiver_mode(method).is_none()
+                    {
+                        return Some(ResolvedCall::BuiltinImpl {
+                            implementation: implementation.id.into(),
+                            method: member.into(),
+                            receiver: None,
+                            target: canonical_owner,
+                            trait_type: None,
+                        });
+                    }
                     if let Some(owner_head) =
                         crate::standard_library::builtin_owner_name(&canonical_owner)
                         && let Some(first_arg) = arg_types.first()

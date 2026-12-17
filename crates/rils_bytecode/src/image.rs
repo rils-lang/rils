@@ -616,6 +616,20 @@ impl BytecodeModule {
         &self,
         host: &BytecodeHost,
     ) -> Result<Vec<host::HostBinding>, BytecodeError> {
+        for native_import in &self.native_imports {
+            if let Some(capability) = rils_builtins::native_symbol_capability(&native_import.symbol)
+                && capability.starts_with("std::")
+                && !host.capabilities.contains(capability)
+            {
+                return Err(BytecodeError::new(
+                    format!(
+                        "capability `{capability}` required by `{}` is not authorized",
+                        native_import.symbol
+                    ),
+                    Span::default(),
+                ));
+            }
+        }
         self.imports
             .iter()
             .map(|import| {

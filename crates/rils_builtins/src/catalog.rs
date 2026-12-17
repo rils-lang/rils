@@ -326,6 +326,18 @@ pub fn native_member(symbol: &str) -> Option<&'static BuiltinMember> {
     native_member_owner(symbol).map(|(_, member)| member)
 }
 
+/// Returns the host capability required by a native member or function symbol, if any.
+pub fn native_symbol_capability(symbol: &str) -> Option<&'static str> {
+    let owner = native_member_owner(symbol)
+        .map(|(owner, _)| owner)
+        .or_else(|| native_function(symbol))
+        .or_else(|| builtin(symbol))?;
+    match owner.backend {
+        BuiltinBackend::Host(capability) => Some(capability),
+        _ => None,
+    }
+}
+
 /// Signature and leading receiver count at a native invocation boundary.
 pub fn native_signature(symbol: &str) -> Option<(BuiltinSignature, usize)> {
     if let Some(member) = native_member(symbol) {

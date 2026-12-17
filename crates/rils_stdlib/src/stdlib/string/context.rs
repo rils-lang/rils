@@ -45,6 +45,46 @@ pub fn from<C: NativeCallContext>(
     publish_string(context, owned)
 }
 
+pub fn from_utf8<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [bytes] = arguments else {
+        return Err("string::from_utf8 expects 1 argument".to_owned().into());
+    };
+    let bytes =
+        crate::stdlib::process::context::read_byte_slice(context, bytes, "string::from_utf8")?;
+    let encoded = match std::string::String::from_utf8(bytes) {
+        Ok(text) => Ok(DynamicValue::from_rust(
+            context.layout(&Type::String)?,
+            <RilsString as From<std::string::String>>::from(text),
+        )?),
+        Err(error) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            error.to_string(),
+        )),
+    };
+    crate::stdlib::process::context::publish_io_result(context, Type::String, encoded)
+}
+
+pub fn from_utf8_lossy<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [bytes] = arguments else {
+        return Err("string::from_utf8_lossy expects 1 argument"
+            .to_owned()
+            .into());
+    };
+    let bytes = crate::stdlib::process::context::read_byte_slice(
+        context,
+        bytes,
+        "string::from_utf8_lossy",
+    )?;
+    let owned = std::string::String::from_utf8_lossy(&bytes).into_owned();
+    publish_string(context, owned)
+}
+
 pub fn as_str<C: NativeCallContext>(
     context: &mut C,
     arguments: &[C::Value],
