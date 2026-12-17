@@ -358,7 +358,7 @@
         },
         {
           "name": "entity.name.type.rils",
-          "match": "\\b(?:Range|Iter|Vec|VecDeque|BinaryHeap|HashMap|HashSet|BTreeMap|BTreeSet|Box|Rc|Weak|Cell|RefCell|Ordering|Copy|Clone|Default|Debug|Display|PartialEq|Eq|PartialOrd|Ord|Hash|Hasher|DefaultHasher|Iterator|IntoIterator|FromIterator|Extend|From|Into|TryFrom|TryInto|Add|Sub|Mul|Div|Rem|Neg|Not|Fn|FnMut|FnOnce|BitFlags|Formatter|FormatError|Error|ErrorKind|VarError|Command|Child|ExitStatus|Output|Stdio|TryFromIntError|TryFromFloatError|core|std|prelude|convert|iter|io|fs|env|process|collections|num)\\b"
+          "match": "\\b(?:Range|Iter|Vec|VecDeque|BinaryHeap|HashMap|HashSet|BTreeMap|BTreeSet|Box|Rc|Weak|Cell|RefCell|Ordering|Copy|Clone|Default|Debug|Display|PartialEq|Eq|PartialOrd|Ord|Hash|Hasher|DefaultHasher|Iterator|IntoIterator|FromIterator|Extend|From|Into|TryFrom|TryInto|Add|Sub|Mul|Div|Rem|Neg|Not|Fn|FnMut|FnOnce|BitFlags|Formatter|FormatError|Error|ErrorKind|VarError|Command|Child|ExitStatus|Output|Stdio|Duration|Instant|SystemTime|SystemTimeError|TryFromIntError|TryFromFloatError|core|std|prelude|convert|iter|io|fs|env|process|time|collections|num)\\b"
         },
         {
           "name": "entity.name.type.rils",

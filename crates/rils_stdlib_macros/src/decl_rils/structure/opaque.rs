@@ -149,6 +149,17 @@ pub(in crate::decl_rils) fn implementation(
     let (name, _) =
         super::super::declaration_identity(&definition.path, &definition.item.ident.to_string());
     let arity = storage::language_parameters(&definition.item)?.len();
+    let is_copy = definition.traits.iter().any(|path| path.is_ident("Copy"))
+        || definition.trait_impls.iter().any(|implementation| {
+            implementation.trait_name == "Copy" && implementation.requirements.is_empty()
+        });
+    let layout_method = is_copy.then(|| {
+        quote! {
+            fn make_layout(ty: rils_syntax::Type) -> std::rc::Rc<rils_value::DynamicLayout> {
+                rils_value::DynamicLayout::copy_of::<Self>(ty)
+            }
+        }
+    });
     let clone = definition.traits.iter().any(|path| path.is_ident("Clone"))
         || definition.trait_impls.iter().any(|implementation| {
             implementation.trait_name == "Clone" && implementation.requirements.is_empty()
@@ -165,6 +176,7 @@ pub(in crate::decl_rils) fn implementation(
         impl rils_native::OpaqueNative for #ty {
             const NAME: &'static str = #name;
             const PARAMETERS: usize = #arity;
+            #layout_method
             #clone_method
         }
     })

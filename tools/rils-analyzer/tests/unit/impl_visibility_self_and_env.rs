@@ -466,6 +466,93 @@ fn std_process_module_types_methods_and_utf8_helpers_complete_and_hover() {
 }
 
 #[test]
+fn std_time_and_core_time_complete_and_hover() {
+    let source = concat!(
+        "use core::time::Duration;\n",
+        "use std::time::{Instant, SystemTime};\n",
+        "fn probe() {\n",
+        "    let d = Duration::from_millis(10u64);\n",
+        "    let _ms = d.as_millis();\n",
+        "    let t = std::time::Instant::now();\n",
+        "    let _el = t.elapsed();\n",
+        "    let s = SystemTime::now();\n",
+        "    let _since = s.duration_since(SystemTime::unix_epoch());\n",
+        "    std::time::sleep(d);\n",
+        "}\n",
+    );
+    let uri = "file:///std-time-completion.rils".to_owned();
+    let server = test_server(&uri, source, HostContract::new());
+    let analysis = server.documents[&uri].analysis.as_ref().unwrap();
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        analysis.diagnostics
+    );
+
+    // `std::time::` completion.
+    let time_pos = source.find("std::time::Instant").unwrap() + "std::time::".len();
+    let [l1, c1] = position(source, time_pos);
+    let items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": l1, "character": c1 }
+        }))
+        .unwrap();
+    let arr = items.as_array().unwrap();
+    for expected in [
+        "Duration",
+        "Instant",
+        "SystemTime",
+        "SystemTimeError",
+        "sleep",
+    ] {
+        assert!(
+            arr.iter().any(|item| completion_named(item, expected)),
+            "missing `std::time::{expected}` in completion: {items}"
+        );
+    }
+
+    // `d.` member completion on Duration.
+    let dur_pos = source.find("d.as_millis").unwrap() + "d.".len();
+    let [l2, c2] = position(source, dur_pos);
+    let dur_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": l2, "character": c2 }
+        }))
+        .unwrap();
+    let dur_arr = dur_items.as_array().unwrap();
+    for expected in [
+        "as_secs",
+        "as_millis",
+        "as_nanos",
+        "as_secs_f64",
+        "checked_add",
+        "saturating_sub",
+    ] {
+        assert!(
+            dur_arr.iter().any(|item| completion_named(item, expected)),
+            "missing `Duration::{expected}` in completion: {dur_items}"
+        );
+    }
+
+    // Hover on `std::time` shows module documentation.
+    let mod_pos = source.find("std::time::sleep").unwrap() + "std::".len() + 1;
+    let [lm, cm] = position(source, mod_pos);
+    let hover = server
+        .hover(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": lm, "character": cm }
+        }))
+        .expect("hover on std::time");
+    let hover_text = hover["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        hover_text.contains("std::time"),
+        "expected `std::time` module hover, got: {hover}"
+    );
+}
+
+#[test]
 fn analyzer_diagnoses_forward_inferred_unit_return_in_match_arm() {
     let source = concat!(
         "struct Config { term: string }\n",

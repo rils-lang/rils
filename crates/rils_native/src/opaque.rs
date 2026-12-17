@@ -11,6 +11,11 @@ pub trait OpaqueNative: Sized + 'static {
     const NAME: &'static str;
     const PARAMETERS: usize;
 
+    /// Builds the concrete leaf layout; `Copy` opaque types override this with `DynamicLayout::copy_of`.
+    fn make_layout(ty: Type) -> Rc<DynamicLayout> {
+        DynamicLayout::of::<Self>(ty)
+    }
+
     /// Validate the complete language type without resolving its indirect children.
     fn layout(ty: &Type) -> Result<Rc<DynamicLayout>, String> {
         let Type::Named { name, arguments } = ty else {
@@ -31,7 +36,7 @@ pub trait OpaqueNative: Sized + 'static {
                 "opaque native storage requires a concrete type: {ty}"
             ));
         }
-        Ok(DynamicLayout::of::<Self>(ty.clone()))
+        Ok(Self::make_layout(ty.clone()))
     }
 
     /// Available only when the declaration exports a matching Rust Clone impl.

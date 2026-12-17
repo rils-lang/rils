@@ -5,7 +5,13 @@ use std::collections::BTreeSet;
 use crate::error::{ProjectError, project_error};
 
 /// All standard-library host capability names recognized by `[permissions]` and CLI flags.
-pub const KNOWN_STD_CAPABILITIES: &[&str] = &["std::io", "std::fs", "std::env", "std::process"];
+pub const KNOWN_STD_CAPABILITIES: &[&str] = &[
+    "std::io",
+    "std::fs",
+    "std::env",
+    "std::process",
+    "std::time",
+];
 
 /// Runtime permission policy controlling which `std::*` host capabilities a program may invoke.
 ///
@@ -100,6 +106,7 @@ pub(crate) fn normalize_std_capability(
         "std::fs" | "fs" => Ok("std::fs"),
         "std::env" | "env" => Ok("std::env"),
         "std::process" | "process" => Ok("std::process"),
+        "std::time" | "time" => Ok("std::time"),
         other => Err(project_error(format!(
             "unknown std capability `{other}` in {field}; expected one of: {}",
             KNOWN_STD_CAPABILITIES.join(", ")

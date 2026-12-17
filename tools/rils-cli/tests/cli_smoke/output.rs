@@ -565,3 +565,58 @@ fn main() {
 
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn run_supports_std_time_and_enforces_time_permission() {
+    let directory = temporary_directory();
+    let script = directory.join("timer.rils");
+    let image = directory.join("timer.rilsbc");
+    fs::write(
+        &script,
+        r#"
+use std::time::{Duration, Instant, sleep};
+
+fn main() {
+    let start = Instant::now();
+    sleep(Duration::from_millis(2u64));
+    let elapsed = start.elapsed();
+    println!("{}", elapsed.as_nanos() > 0u128);
+}
+"#,
+    )
+    .unwrap();
+    rils::compile_file(&script)
+        .unwrap()
+        .write_file(&image)
+        .unwrap();
+
+    // Default-open allows std::time across source and bytecode.
+    for target in [&script, &image] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+            .args(["run", target.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{target:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(std::str::from_utf8(&output.stdout).unwrap().trim(), "true");
+    }
+
+    // `--deny-std time` blocks std::time across both source and bytecode.
+    for target in [&script, &image] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+            .args(["run", "--deny-std", "time", target.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{target:?} should be denied");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("capability `std::time`") && stderr.contains("not authorized"),
+            "{target:?}: {stderr}"
+        );
+    }
+
+    fs::remove_dir_all(directory).unwrap();
+}
