@@ -263,3 +263,215 @@ pub fn version() -> i32 { 1 }
         "expected external-package migration diagnostic, got {bad_diags:?}"
     );
 }
+
+fn decode_semantic_tokens(value: &Value) -> Vec<(u32, u32, u32, u32, u32)> {
+    let raw = value["data"].as_array().expect("semantic tokens data");
+    let mut line = 0_u32;
+    let mut character = 0_u32;
+    let mut out = Vec::new();
+    for chunk in raw.chunks_exact(5) {
+        let delta_line = chunk[0].as_u64().unwrap() as u32;
+        let delta_start = chunk[1].as_u64().unwrap() as u32;
+        let length = chunk[2].as_u64().unwrap() as u32;
+        let token_type = chunk[3].as_u64().unwrap() as u32;
+        let modifiers = chunk[4].as_u64().unwrap() as u32;
+        line += delta_line;
+        character = if delta_line == 0 {
+            character + delta_start
+        } else {
+            delta_start
+        };
+        out.push((line, character, length, token_type, modifiers));
+    }
+    out
+}
+
+#[test]
+fn use_module_segments_support_goto_definition_and_crate_super_highlight_as_keywords() {
+    let ws = ScratchDir::new("mod-nav");
+    let color = ws.0.join("color");
+    let app = ws.0.join("app");
+    fs::create_dir_all(color.join("src")).unwrap();
+    fs::create_dir_all(app.join("src")).unwrap();
+
+    fs::write(
+        color.join("rils.toml"),
+        "[project]\nname = \"color\"\nsrc = \"src\"\n",
+    )
+    .unwrap();
+    let color_lib_text =
+        "mod internal;\npub mod gradient;\npub use crate::internal::{Rgba8, parse_color};\n";
+    fs::write(color.join("src/lib.rils"), color_lib_text).unwrap();
+    fs::write(
+        color.join("src/internal.rils"),
+        "pub struct Rgba8 { pub r: i32 }\npub fn parse_color(v: i32) -> Rgba8 { Rgba8 { r: v } }\n",
+    )
+    .unwrap();
+    let gradient_text = "use super::internal::Rgba8;\npub fn mix(c: Rgba8) -> i32 { c.r + 1 }\n";
+    fs::write(color.join("src/gradient.rils"), gradient_text).unwrap();
+
+    fs::write(
+        app.join("rils.toml"),
+        "[project]\nname = \"app\"\nsrc = \"src\"\n\n[dependencies]\ncolor = { path = \"../color\" }\n",
+    )
+    .unwrap();
+    let app_main_text = "mod inline_mod {\n    pub fn one() -> i32 { 1 }\n}\nuse crate::inline_mod::one;\nuse color::gradient;\nuse color::parse_color;\nfn main() -> i32 {\n    let c = parse_color(1);\n    color::gradient::mix(c) + gradient::mix(c) + one()\n}\n";
+    fs::write(app.join("src/main.rils"), app_main_text).unwrap();
+
+    let project = Project::from_file(app.join("rils.toml")).unwrap();
+    let (mut server, _client) = new_server(vec![project]);
+    server.load_workspace().unwrap();
+
+    let color_lib_uri = path_to_file_uri(&color.join("src/lib.rils"));
+    let internal_uri = path_to_file_uri(&color.join("src/internal.rils"));
+    let gradient_uri = path_to_file_uri(&color.join("src/gradient.rils"));
+    let app_main_uri = path_to_file_uri(&app.join("src/main.rils"));
+
+    let def_at = |server: &Server, uri: &str, text: &str, needle: &str, advance: usize| {
+        let [line, character] = position(text, text.find(needle).unwrap() + advance);
+        server
+            .definition(
+                &json!({
+                    "textDocument": { "uri": uri },
+                    "position": { "line": line, "character": character }
+                }),
+                true,
+            )
+            .unwrap()
+    };
+
+    // 1. `pub use crate::internal::{Rgba8, parse_color};` -> `internal` jumps to `internal.rils:0:0`.
+    let loc = def_at(
+        &server,
+        &color_lib_uri,
+        color_lib_text,
+        "crate::internal::",
+        "crate::".len() + 2,
+    );
+    assert_eq!(loc["uri"].as_str(), Some(internal_uri.as_str()));
+    assert_eq!(loc["range"]["start"]["line"], 0);
+    assert_eq!(loc["range"]["start"]["character"], 0);
+
+    // 2. Hover on `mod internal;` returns valid markdown hover (not a location object).
+    let [line, character] = position(
+        color_lib_text,
+        color_lib_text.find("internal;").unwrap() + 1,
+    );
+    let mod_hover = server
+        .hover(&json!({
+            "textDocument": { "uri": color_lib_uri },
+            "position": { "line": line, "character": character }
+        }))
+        .unwrap();
+    assert!(
+        mod_hover["contents"]["value"]
+            .as_str()
+            .is_some_and(|value| value.contains("internal")),
+        "expected markdown hover on `mod internal;`, got {mod_hover}"
+    );
+    assert!(mod_hover.get("uri").is_none());
+
+    // 3. `use super::internal::Rgba8;` -> `internal` jumps to `internal.rils:0:0`.
+    let loc = def_at(
+        &server,
+        &gradient_uri,
+        gradient_text,
+        "super::internal::",
+        "super::".len() + 2,
+    );
+    assert_eq!(loc["uri"].as_str(), Some(internal_uri.as_str()));
+    assert_eq!(loc["range"]["start"]["line"], 0);
+
+    // 4. `use color::gradient;`, `color::gradient::mix(c)`, and `gradient::mix(c)` jump to file roots.
+    for (needle, advance, expected_uri) in [
+        (
+            "use color::gradient;",
+            "use ".len() + 1,
+            color_lib_uri.as_str(),
+        ),
+        (
+            "use color::gradient;",
+            "use color::".len() + 2,
+            gradient_uri.as_str(),
+        ),
+        ("color::gradient::mix", 1, color_lib_uri.as_str()),
+        (
+            "color::gradient::mix",
+            "color::".len() + 2,
+            gradient_uri.as_str(),
+        ),
+        ("gradient::mix(c)", 2, gradient_uri.as_str()),
+    ] {
+        let loc = def_at(&server, &app_main_uri, app_main_text, needle, advance);
+        assert_eq!(
+            loc["uri"].as_str(),
+            Some(expected_uri),
+            "unexpected goto-definition target for `{needle}` (+{advance}): {loc}"
+        );
+        assert_eq!(loc["range"]["start"]["line"], 0);
+        assert_eq!(loc["range"]["start"]["character"], 0);
+    }
+
+    // 5. Inline `mod inline_mod { ... }` referenced in `use crate::inline_mod::one;` jumps to `mod inline_mod`.
+    let loc = def_at(
+        &server,
+        &app_main_uri,
+        app_main_text,
+        "crate::inline_mod::",
+        "crate::".len() + 2,
+    );
+    assert_eq!(loc["uri"].as_str(), Some(app_main_uri.as_str()));
+    assert_eq!(loc["range"]["start"]["line"], 0);
+    assert_eq!(loc["range"]["start"]["character"], "mod ".len() as u64);
+
+    // 6. Semantic tokens highlight `crate` and `super` as keyword (11), without duplicate/overlapping spans.
+    let lib_tokens = decode_semantic_tokens(
+        &server
+            .semantic_tokens(&json!({ "textDocument": { "uri": color_lib_uri } }))
+            .unwrap(),
+    );
+    let [crate_line, crate_col] = position(color_lib_text, color_lib_text.find("crate::").unwrap());
+    let crate_tokens: Vec<_> = lib_tokens
+        .iter()
+        .filter(|&&(l, c, _, _, _)| l == crate_line && c == crate_col)
+        .collect();
+    assert_eq!(
+        crate_tokens.len(),
+        1,
+        "expected exactly one deduplicated semantic token for `crate`: {lib_tokens:?}"
+    );
+    assert_eq!(
+        crate_tokens[0].3, 11,
+        "`crate` must be highlighted as keyword (11), got {:?}",
+        crate_tokens[0]
+    );
+    let [internal_line, internal_col] = position(
+        color_lib_text,
+        color_lib_text.find("crate::internal::").unwrap() + "crate::".len(),
+    );
+    let internal_tokens: Vec<_> = lib_tokens
+        .iter()
+        .filter(|&&(l, c, _, _, _)| l == internal_line && c == internal_col)
+        .collect();
+    assert_eq!(
+        internal_tokens.len(),
+        1,
+        "expected exactly one deduplicated semantic token for `internal`: {lib_tokens:?}"
+    );
+    assert_eq!(internal_tokens[0].3, 10);
+
+    let gradient_tokens = decode_semantic_tokens(
+        &server
+            .semantic_tokens(&json!({ "textDocument": { "uri": gradient_uri } }))
+            .unwrap(),
+    );
+    let [super_line, super_col] = position(gradient_text, gradient_text.find("super::").unwrap());
+    let super_token = gradient_tokens
+        .iter()
+        .find(|&&(l, c, _, _, _)| l == super_line && c == super_col)
+        .expect("semantic token for `super`");
+    assert_eq!(
+        super_token.3, 11,
+        "`super` must be highlighted as keyword (11), got {super_token:?}"
+    );
+}

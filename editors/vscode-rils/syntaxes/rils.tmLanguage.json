@@ -272,7 +272,7 @@
       "patterns": [
         {
           "name": "entity.name.namespace.rils",
-          "match": "(?<![_\\p{L}\\p{N}:])[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::)|(?<=::)[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::|$)"
+          "match": "(?<![_\\p{L}\\p{N}:])(?!(?:crate|super|self)\\b)[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::)|(?<=::)(?!(?:crate|super|self)\\b)[_\\p{Ll}][_\\p{L}\\p{N}]*(?=::|$)"
         },
         {
           "match": "\\b(\\p{Lu}[_\\p{L}\\p{N}]*)(::)(\\p{Lu}[_\\p{L}\\p{N}]*)(?=\\s*(?:\\(|\\{|,|\\}|\\||=>|=|\\bif\\b|$))",
