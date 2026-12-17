@@ -17,6 +17,7 @@ pub mod iterator;
 pub mod num;
 pub mod ops;
 pub mod option;
+pub mod path;
 pub mod prelude;
 pub mod primitives;
 pub mod process;

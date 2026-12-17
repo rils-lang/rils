@@ -553,6 +553,95 @@ fn std_time_and_core_time_complete_and_hover() {
 }
 
 #[test]
+fn std_path_and_core_path_complete_deref_and_hover() {
+    let source = concat!(
+        "use std::path::PathBuf;\n",
+        "fn probe() -> Result<string, std::io::Error> {\n",
+        "    let _sep = std::path::main_separator();\n",
+        "    let _ok = std::path::is_separator('/');\n",
+        "    let p = PathBuf::from(\"src\").join(\"main.rils\");\n",
+        "    let _ext = p.extension();\n",
+        "    let _has = p.contains(\"main\");\n",
+        "    let _is_f = std::fs::is_file(&p);\n",
+        "    let _is_d = std::fs::is_dir(&p);\n",
+        "    std::fs::canonicalize(&p)\n",
+        "}\n",
+    );
+    let uri = "file:///std-path-completion.rils".to_owned();
+    let server = test_server(&uri, source, HostContract::new());
+    let analysis = server.documents[&uri].analysis.as_ref().unwrap();
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        analysis.diagnostics
+    );
+
+    // `std::path::` completion.
+    let path_pos = source.find("std::path::main_separator").unwrap() + "std::path::".len();
+    let [l1, c1] = position(source, path_pos);
+    let items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": l1, "character": c1 }
+        }))
+        .unwrap();
+    let arr = items.as_array().unwrap();
+    for expected in ["PathBuf", "main_separator", "is_separator"] {
+        assert!(
+            arr.iter().any(|item| completion_named(item, expected)),
+            "missing `std::path::{expected}` in completion: {items}"
+        );
+    }
+
+    // `p.` member completion includes both PathBuf inherent methods and Deref<Target = str> methods.
+    let member_pos = source.find("p.extension").unwrap() + "p.".len();
+    let [l2, c2] = position(source, member_pos);
+    let member_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": l2, "character": c2 }
+        }))
+        .unwrap();
+    let member_arr = member_items.as_array().unwrap();
+    for expected in [
+        "as_str",
+        "push",
+        "pop",
+        "join",
+        "parent",
+        "file_name",
+        "file_stem",
+        "extension",
+        "strip_prefix",
+        "components",
+        "ancestors",
+        "contains",
+    ] {
+        assert!(
+            member_arr
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `PathBuf::{expected}` in completion: {member_items}"
+        );
+    }
+
+    // Hover on `std::path` shows module documentation.
+    let mod_pos = source.find("std::path::main_separator").unwrap() + "std::".len() + 1;
+    let [lm, cm] = position(source, mod_pos);
+    let hover = server
+        .hover(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": lm, "character": cm }
+        }))
+        .expect("hover on std::path");
+    let hover_text = hover["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        hover_text.contains("mod path") && hover_text.contains("PathBuf"),
+        "expected `std::path` module hover, got: {hover}"
+    );
+}
+
+#[test]
 fn analyzer_diagnoses_forward_inferred_unit_return_in_match_arm() {
     let source = concat!(
         "struct Config { term: string }\n",

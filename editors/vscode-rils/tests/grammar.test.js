@@ -155,6 +155,8 @@ test("TextMate rules highlight conversion/collection traits and method turbofish
     "Instant",
     "SystemTime",
     "SystemTimeError",
+    "path",
+    "PathBuf",
   ]) {
     assert.ok(typePattern.test(name), `builtin trait/module \`${name}\` should be highlighted`);
   }

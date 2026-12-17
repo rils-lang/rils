@@ -72,9 +72,7 @@ pub fn infer_generic_arguments(
                 inner,
             },
             Type::Reference { inner: actual, .. },
-        ) if matches!(inner.as_ref(), Type::Str) && matches!(actual.as_ref(), Type::String) => {
-            Ok(())
-        }
+        ) if matches!(inner.as_ref(), Type::Str) && super::is_str_coercible_owner(actual) => Ok(()),
         (
             Type::Reference { mutable, inner },
             Type::Reference {

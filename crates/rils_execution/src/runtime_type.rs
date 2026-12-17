@@ -74,7 +74,10 @@ fn accepts(expected: &Type, value: &Value) -> bool {
                 && (reference.accepts_referent(expected_inner).unwrap_or(false)
                     || (!*expected_mutable
                         && matches!(expected_inner.as_ref(), Type::Str)
-                        && reference.accepts_referent(&Type::String).unwrap_or(false)))
+                        && (reference.accepts_referent(&Type::String).unwrap_or(false)
+                            || reference
+                                .accepts_referent(&Type::named("PathBuf"))
+                                .unwrap_or(false))))
         }
         (_, Value::HostObject(object)) => accepts_host(expected, object),
         (expected, Value::Native(object)) => merge_types(

@@ -55,6 +55,32 @@ mod native {
         convert(path, std::path::Path::new(path).try_exists())
     }
 
+    /// Returns `true` if `path` exists on disk and points at a regular file (following symlinks).
+    #[rils_fn]
+    pub fn is_file(path: &str) -> bool {
+        std::path::Path::new(path).is_file()
+    }
+
+    /// Returns `true` if `path` exists on disk and points at a directory (following symlinks).
+    #[rils_fn]
+    pub fn is_dir(path: &str) -> bool {
+        std::path::Path::new(path).is_dir()
+    }
+
+    /// Returns the canonical, absolute form of `path` with all intermediate components normalized
+    /// and symbolic links resolved.
+    #[rils_fn]
+    pub fn canonicalize(path: &str) -> Result<String, rils_stdlib::stdlib::io::Error> {
+        let result = std::fs::canonicalize(path).and_then(|resolved| {
+            resolved
+                .into_os_string()
+                .into_string()
+                .map(Into::into)
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 path"))
+        });
+        convert(path, result)
+    }
+
     /// Creates a directory tree.
     #[rils_fn]
     pub fn create_dir_all(path: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
@@ -94,5 +120,6 @@ mod native {
 }
 
 pub use native::{
-    append, create_dir_all, read_dir, read_to_string, remove_dir, remove_file, try_exists, write,
+    append, canonicalize, create_dir_all, is_dir, is_file, read_dir, read_to_string, remove_dir,
+    remove_file, try_exists, write,
 };

@@ -97,6 +97,7 @@ mod shared_clone_permissions;
 mod slot_projection;
 mod static_native_abi;
 mod std_env;
+mod std_path;
 mod std_process;
 mod std_time;
 mod strict_impl_matching;

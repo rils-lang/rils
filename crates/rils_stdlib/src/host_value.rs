@@ -95,4 +95,19 @@ impl RilsHostType for str {
     fn with_str_slice<R>(value: &str, callback: impl FnOnce(&Self) -> R) -> Result<R, String> {
         Ok(callback(value))
     }
+
+    fn with_leaf_ref<R>(
+        leaf: &NativeLeafRef<'_>,
+        callback: impl FnOnce(&Self) -> R,
+    ) -> Result<R, String> {
+        let mut callback = Some(callback);
+        leaf.with_rust::<Self::Native, _>(|value| {
+            callback.take().unwrap()(Self::as_native_ref(value))
+        })
+        .or_else(|_| {
+            leaf.with_rust::<crate::stdlib::path::PathBuf, _>(|path| {
+                callback.take().unwrap()(path.as_str_raw())
+            })
+        })
+    }
 }
