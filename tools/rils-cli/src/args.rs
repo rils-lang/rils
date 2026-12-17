@@ -83,6 +83,16 @@ pub(crate) struct RunArgs {
     #[arg(long)]
     pub(crate) print_result: bool,
 
+    /// Allow only the listed standard-library capabilities (comma-separated, e.g. `std::io,std::fs` or `io,fs`, or `none`).
+    /// Overrides any `[permissions]` table in `rils.toml`.
+    #[arg(long = "allow-std", value_name = "LIST", conflicts_with = "deny_std")]
+    pub(crate) allow_std: Option<String>,
+
+    /// Deny the listed standard-library capabilities (comma-separated, e.g. `std::process,std::fs` or `process,fs`).
+    /// Overrides any `[permissions]` table in `rils.toml`.
+    #[arg(long = "deny-std", value_name = "LIST", conflicts_with = "allow_std")]
+    pub(crate) deny_std: Option<String>,
+
     /// Arguments forwarded to the script via `std::env::args()` (pass after `--`).
     #[arg(last = true, value_name = "ARG")]
     pub(crate) args: Vec<String>,

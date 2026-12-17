@@ -296,7 +296,7 @@ use crate::model::{User, Role as UserRole, nested::{Config, Error}};
 
 ```text
 core::{boxed, cell, clone, cmp, collections, convert, default, fmt, hash, iter, num, ops, option, rc, ref_cell, result, str, weak}
-std::{collections, convert, env, fs, io, iter, num, str}
+std::{collections, convert, env, fs, io, iter, num, process, str}
 prelude
 ```
 
@@ -377,7 +377,7 @@ fn load(path: &str) -> Result<string, Error> {
 
 ### 进程环境与命令行参数（`std::env`）
 
-`std::env` 提供只读的命令行参数、环境变量与工作目录查询，并受独立 `"std::env"` 宿主能力门控（预编译 `.rilsbc` 默认不授予该权限，Rust 宿主需调用 `BytecodeHost::enable_standard_env()`；`Engine` 与 `BytecodeHost` 另支持作用域隔离的 `set_args` / `set_env_vars` 注入）：
+`std::env` 提供只读的命令行参数、环境变量与工作目录查询，并受 `"std::env"` 宿主能力门控（CLI `rils run` 默认开放所有 `std::*` 能力，可通过 `rils.toml` `[permissions]` 或 `--allow-std` / `--deny-std` 限制；Rust 嵌入宿主 `BytecodeHost::standard()` 默认沙箱化，可调用 `enable_standard_env()` 或 `apply_std_permissions(&policy)` 授权；`Engine` 与 `BytecodeHost` 另支持作用域隔离的 `set_args` / `set_env_vars` 注入）：
 
 | 函数 | 返回类型 | 说明 |
 | --- | --- | --- |
@@ -388,6 +388,30 @@ fn load(path: &str) -> Result<string, Error> {
 | `temp_dir()` | `string` | 系统临时目录路径 |
 
 `std::env::VarError` 为 `Copy + Clone + PartialEq + Eq + Hash + Debug + Display` 枚举（不注入 prelude），包含 `NotPresent` 与 `NotUnicode` 两个变体。
+
+### 进程控制与子进程（`std::process`）
+
+`std::process` 提供 Rust 风格的子进程创建、标准流重定向、管道交互与当前进程退出控制，受 `"std::process"` 宿主能力门控（含自由函数与 `Command`/`Child` 原生方法；不注入 prelude）：
+
+| 项 | 签名 / 说明 |
+| --- | --- |
+| `id() -> u32` | 返回当前进程的 OS 进程 ID |
+| `exit(code: i32) -> ()` | 以指定退出码立即终止当前 Rils 程序（结构化退出，不强杀嵌入宿主进程；CLI 以 `code` 退出且不输出错误诊断） |
+| `abort() -> ()` | 以退出码 `134` 立即中止当前 Rils 程序（同样采用结构化退出信号） |
+| `Stdio` | `Copy + Clone + PartialEq + Eq + Hash + Debug` 枚举：`Inherit`、`Piped`、`Null`，并提供 `Stdio::inherit()` / `piped()` / `null()` 构造辅助方法 |
+| `ExitStatus` | `Clone + PartialEq + Eq + Hash + Display + Debug` 结构体：`success(&self) -> bool`、`code(&self) -> Option<i32>` |
+| `Output` | `Clone + PartialEq + Eq + Debug` 结构体，含公开字段 `pub status: ExitStatus`、`pub stdout: Vec<u8>`、`pub stderr: Vec<u8>` |
+| `Command` | 子进程构造器：`Command::new(&str)`、`arg(&mut self, &str) -> &mut Command`、`args(&mut self, &[&str]) -> &mut Command`、`current_dir(&mut self, &str)`、`env(&mut self, &str, &str)`、`env_remove(&mut self, &str)`、`env_clear(&mut self)`、`stdin/stdout/stderr(&mut self, Stdio)`、`get_program(&self) -> string`、`spawn(&mut self) -> Result<Child, std::io::Error>`、`status(&mut self) -> Result<ExitStatus, std::io::Error>`、`output(&mut self) -> Result<Output, std::io::Error>` |
+| `Child` | 子进程句柄：`id(&self) -> u32`、`wait(&mut self) -> Result<ExitStatus, std::io::Error>`、`try_wait(&mut self) -> Result<Option<ExitStatus>, std::io::Error>`、`wait_with_output(self) -> Result<Output, std::io::Error>`、`kill(&mut self) -> Result<(), std::io::Error>`、`write_stdin(&mut self, &[u8])`、`write_stdin_str(&mut self, &str)`、`close_stdin(&mut self)`、`read_stdout(&mut self) -> Result<Vec<u8>, std::io::Error>`、`read_stderr(&mut self) -> Result<Vec<u8>, std::io::Error>` |
+
+配合 `Output.stdout` / `Output.stderr` 与 `Child::read_stdout` / `read_stderr` 返回的 `Vec<u8>`，`string` 提供 `string::from_utf8(bytes: Vec<u8>) -> Result<string, std::io::Error>`（非法 UTF-8 返回 `ErrorKind::InvalidData`）与 `string::from_utf8_lossy(bytes: &[u8]) -> string`。
+
+### 标准库能力权限控制
+
+所有带宿主副作用的标准库模块均对应显式 capability：`std::io`、`std::fs`、`std::env`、`std::process`（配置与 CLI 均同时接受短名 `io` / `fs` / `env` / `process`）：
+
+- **CLI 默认开放且一致**：`rils run` 对 `.rils` 源码、项目目录和 `.rilsbc` 字节码默认开放全部 `std::*` 能力；可在 `rils.toml` 中通过 `[permissions]` 配置白名单 `allow = [...]` 或黑名单 `deny = [...]`（两者互斥），亦可通过 `rils run --allow-std <LIST>`（支持 `none`）或 `--deny-std <LIST>` 在运行时覆盖 `rils.toml` 配置。
+- **Rust 嵌入宿主**：`Engine::set_std_permissions(StdPermissions)`、`BytecodeHost::apply_std_permissions(&StdPermissions)` 与 `BytecodeHost::with_std_permissions(&StdPermissions)` 统一应用同一策略模型；`BytecodeHost::standard()` 保持默认沙箱化，供嵌入宿主按需显式授权。
 
 Rust 宿主可通过 `register_module`、`register_module_function` 注册多层模块和捕获状态的闭包。
 `register_native_type` 返回类型句柄；句柄能创建封装 Rust payload 的值并注册实例方法。Rils

@@ -92,3 +92,4 @@ pub use rils_host::{
     HostContract, HostEnumDefinition, HostFunctionDeclaration, HostModuleDeclaration, HostReceiver,
     HostThreadAffinity, HostTypeDeclaration, HostTypeTransport, HostValueLayout,
 };
+pub use rils_project::StdPermissions;

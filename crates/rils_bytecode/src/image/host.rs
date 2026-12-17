@@ -250,6 +250,37 @@ impl BytecodeHost {
         self.enable_standard_capability("std::env")
     }
 
+    pub fn enable_standard_process(&mut self) -> Result<(), String> {
+        self.enable_standard_capability("std::process")
+    }
+
+    /// Synchronizes `std::*` host capabilities with `permissions`.
+    ///
+    /// Allowed standard capabilities are enabled (preserving any already-installed custom
+    /// output handler); disallowed standard capabilities are revoked.
+    pub fn apply_std_permissions(
+        &mut self,
+        permissions: &rils_project::StdPermissions,
+    ) -> Result<(), String> {
+        for capability in Self::standard_library_capabilities() {
+            if permissions.allows(capability) {
+                self.enable_standard_capability(capability)?;
+            } else {
+                self.capabilities.remove(capability);
+            }
+        }
+        Ok(())
+    }
+
+    /// Creates a standard host configured with the supplied `std::*` permission policy.
+    pub fn with_std_permissions(
+        permissions: &rils_project::StdPermissions,
+    ) -> Result<Self, String> {
+        let mut host = Self::standard();
+        host.apply_std_permissions(permissions)?;
+        Ok(host)
+    }
+
     pub fn set_args<I, S>(&mut self, args: I)
     where
         I: IntoIterator<Item = S>,

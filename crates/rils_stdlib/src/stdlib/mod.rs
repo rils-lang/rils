@@ -19,6 +19,7 @@ pub mod ops;
 pub mod option;
 pub mod prelude;
 pub mod primitives;
+pub mod process;
 pub mod range;
 pub mod rc;
 pub mod result;

@@ -192,6 +192,7 @@ impl ProgramLowerer {
                 variants: declaration.variants.clone(),
             });
         }
+        let builtin_type_count = type_definitions.len();
         for declaration in host.types() {
             let Some(host_enum) = declaration.enum_definition.as_ref() else {
                 continue;
@@ -398,7 +399,10 @@ impl ProgramLowerer {
                 &mut trait_callables,
             );
         }
-        super::signatures::resolve_field_types(&mut type_definitions, &declaration_types);
+        super::signatures::resolve_field_types(
+            &mut type_definitions[builtin_type_count..],
+            &declaration_types,
+        );
         Ok(Self {
             functions,
             methods,

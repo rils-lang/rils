@@ -133,7 +133,24 @@ test("TextMate rules highlight conversion/collection traits and method turbofish
   );
   assert.ok(builtinTypesRule, "builtin type/trait rule must exist");
   const typePattern = new RegExp(builtinTypesRule.match, "u");
-  for (const name of ["From", "Into", "TryFrom", "TryInto", "FromIterator", "Extend", "convert", "iter"]) {
+  for (const name of [
+    "From",
+    "Into",
+    "TryFrom",
+    "TryInto",
+    "FromIterator",
+    "Extend",
+    "convert",
+    "iter",
+    "env",
+    "process",
+    "VarError",
+    "Command",
+    "Child",
+    "ExitStatus",
+    "Output",
+    "Stdio",
+  ]) {
     assert.ok(typePattern.test(name), `builtin trait/module \`${name}\` should be highlighted`);
   }
 

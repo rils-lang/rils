@@ -98,6 +98,7 @@ pub use rils_host::{
 };
 pub use rils_project::{
     ModuleFileLookup, ParentModuleKind, Project, ProjectDependency, ProjectError, ProjectKind,
+    StdPermissions,
 };
 
 #[macro_export]

@@ -18,9 +18,14 @@ prelude = true
 [host]
 manifest_dirs = [".rils/manifest"]
 capabilities = ["game::time"]
+
+[permissions]
+# 可选：白名单 allow 与黑名单 deny 二选一；缺省表示开放全部 std::* 能力
+# 支持完整名（std::io / std::fs / std::env / std::process）或短名（io / fs / env / process）
+deny = ["process"]
 ```
 
-`name` 是项目对外的逻辑名称；`src` 可以使用字符串指定一个脚本根目录，也可以使用字符串列表指定多个脚本根目录。可通过 `[lib]` 下的 `path = "..."` 指定自定义库根路径（默认为源码根下的 `lib.rils`）。项目采用 Rust 风格的显式 `mod` 树：`lib.rils` 与 `main.rils` 作为包根（顶层作用域，不产生 `lib` / `main` 子模块），子文件必须经父模块的 `mod name;` / `pub mod name;` 等声明才纳入模块树并由该声明控制可见性。未挂接的文件不会自动并入模块树（Analyzer 会对非 script 的未挂接文件发出提示告警）。
+`name` 是项目对外的逻辑名称；`src` 可以使用字符串指定一个脚本根目录，也可以使用字符串列表指定多个脚本根目录。可通过 `[lib]` 下的 `path = "..."` 指定自定义库根路径（默认为源码根下的 `lib.rils`）。`[permissions]` 可通过 `allow = [...]`（白名单）或 `deny = [...]`（黑名单）控制运行时允许访问的 `std::*` 模块（两者不可同时出现，缺省全部开放）；通过 `rils run --allow-std <LIST>` 或 `--deny-std <LIST>` 传入 CLI 权限选项时会覆盖 `rils.toml` 中的 `[permissions]` 配置。项目采用 Rust 风格的显式 `mod` 树：`lib.rils` 与 `main.rils` 作为包根（顶层作用域，不产生 `lib` / `main` 子模块），子文件必须经父模块的 `mod name;` / `pub mod name;` 等声明才纳入模块树并由该声明控制可见性。未挂接的文件不会自动并入模块树（Analyzer 会对非 script 的未挂接文件发出提示告警）。
 
 ## 入口与路径
 

@@ -265,3 +265,35 @@ fn parses_compile_and_library_prune_flags() {
     );
     assert!(Cli::try_parse_from(["rils", "compile", "a.rils", "--keep-export", "api"]).is_err());
 }
+
+#[test]
+fn parses_run_std_permission_flags_and_rejects_conflicts() {
+    let allow = Cli::try_parse_from(["rils", "run", "--allow-std", "io,fs", "app.rils"])
+        .expect("parse --allow-std");
+    assert!(matches!(
+        allow.command,
+        CliCommand::Run(run)
+            if run.allow_std.as_deref() == Some("io,fs") && run.deny_std.is_none()
+    ));
+
+    let deny = Cli::try_parse_from(["rils", "run", "app.rilsbc", "--deny-std", "std::process"])
+        .expect("parse --deny-std");
+    assert!(matches!(
+        deny.command,
+        CliCommand::Run(run)
+            if run.deny_std.as_deref() == Some("std::process") && run.allow_std.is_none()
+    ));
+
+    assert!(
+        Cli::try_parse_from([
+            "rils",
+            "run",
+            "--allow-std",
+            "io",
+            "--deny-std",
+            "process",
+            "app.rils"
+        ])
+        .is_err()
+    );
+}

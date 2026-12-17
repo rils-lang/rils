@@ -4,28 +4,65 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rils::{BytecodeHost, BytecodeModule, Engine, ExecutionLimits, Project, RilsValue};
+use rils::{
+    BytecodeHost, BytecodeModule, Engine, ExecutionLimits, Project, RilsValue, StdPermissions,
+};
 
 use crate::args::RunArgs;
 
-pub(super) fn run(options: RunArgs, limits: ExecutionLimits) -> Result<(), String> {
+pub(super) enum RunOutcome {
+    Completed,
+    Exit(i32),
+}
+
+enum ExecutionValue {
+    Value(RilsValue),
+    Exit(i32),
+}
+
+fn resolve_cli_permissions(options: &RunArgs) -> Result<Option<StdPermissions>, String> {
+    if let Some(raw) = options.allow_std.as_deref() {
+        return StdPermissions::parse_cli_allow(raw)
+            .map(Some)
+            .map_err(|error| error.to_string());
+    }
+    if let Some(raw) = options.deny_std.as_deref() {
+        return StdPermissions::parse_cli_deny(raw)
+            .map(Some)
+            .map_err(|error| error.to_string());
+    }
+    Ok(None)
+}
+
+pub(super) fn run(options: RunArgs, limits: ExecutionLimits) -> Result<RunOutcome, String> {
+    let cli_permissions = resolve_cli_permissions(&options)?;
     let path = options.path.as_deref().unwrap_or(Path::new("."));
-    let value = if path.is_dir() {
-        run_source(&project_entry(path)?.0, &options.args, limits)
+    let outcome = if path.is_dir() {
+        run_source(
+            &project_entry(path)?.0,
+            &options.args,
+            limits,
+            cli_permissions.as_ref(),
+        )
     } else if path
         .extension()
         .is_some_and(|extension| extension == "rils")
     {
-        run_source(path, &options.args, limits)
+        run_source(path, &options.args, limits, cli_permissions.as_ref())
     } else {
-        run_bytecode(path, &options.args, limits)
+        run_bytecode(path, &options.args, limits, cli_permissions.as_ref())
     }?;
+
+    let value = match outcome {
+        ExecutionValue::Exit(code) => return Ok(RunOutcome::Exit(code)),
+        ExecutionValue::Value(value) => value,
+    };
 
     if options.print_result && !value.is_unit() {
         writeln!(io::stdout().lock(), "{value}")
             .map_err(|error| format!("failed to print execution result: {error}"))?;
     }
-    Ok(())
+    Ok(RunOutcome::Completed)
 }
 
 pub(super) fn project_entry(directory: &Path) -> Result<(PathBuf, Option<String>), String> {
@@ -68,21 +105,36 @@ fn report_entry_result(
     Err(format!("Error: {rendered}"))
 }
 
-fn run_source(path: &Path, args: &[String], limits: ExecutionLimits) -> Result<RilsValue, String> {
+fn run_source(
+    path: &Path,
+    args: &[String],
+    limits: ExecutionLimits,
+    cli_permissions: Option<&StdPermissions>,
+) -> Result<ExecutionValue, String> {
     let source = fs::read_to_string(path)
         .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
     let mut engine = Engine::new();
     engine.set_execution_limits(limits);
+    if let Some(permissions) = cli_permissions {
+        engine.set_std_permissions(permissions.clone());
+    }
     engine
         .set_args(std::iter::once(path.to_string_lossy().into_owned()).chain(args.iter().cloned()));
-    let value = engine
-        .eval_file(path)
-        .map_err(|error| error.render(&path.to_string_lossy(), &source))?;
-    report_entry_result(value, |err| {
+    let value = match engine.eval_file(path) {
+        Ok(value) => value,
+        Err(error) => {
+            if let Some(code) = error.exit_code() {
+                return Ok(ExecutionValue::Exit(code));
+            }
+            return Err(error.render(&path.to_string_lossy(), &source));
+        }
+    };
+    let value = report_entry_result(value, |err| {
         engine
             .format_debug(err)
             .map_err(|error| error.render(&path.to_string_lossy(), &source))
-    })
+    })?;
+    Ok(ExecutionValue::Value(value))
 }
 
 fn format_bytecode_error(module: &BytecodeModule, error: &rils::BytecodeError) -> String {
@@ -93,11 +145,26 @@ fn format_bytecode_error(module: &BytecodeModule, error: &rils::BytecodeError) -
     }
 }
 
+fn resolve_bytecode_permissions(
+    path: &Path,
+    cli_permissions: Option<&StdPermissions>,
+) -> Result<StdPermissions, String> {
+    if let Some(permissions) = cli_permissions {
+        return Ok(permissions.clone());
+    }
+    match Project::discover_configured(path, None) {
+        Ok(Some(project)) => Ok(project.std_permissions().clone()),
+        Ok(None) => Ok(StdPermissions::AllowAll),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 fn run_bytecode(
     path: &Path,
     args: &[String],
     limits: ExecutionLimits,
-) -> Result<RilsValue, String> {
+    cli_permissions: Option<&StdPermissions>,
+) -> Result<ExecutionValue, String> {
     let module = BytecodeModule::read_file(path).map_err(|error| error.to_string())?;
     if !module.is_executable() {
         return Err(
@@ -105,8 +172,9 @@ fn run_bytecode(
                 .into(),
         );
     }
+    let permissions = resolve_bytecode_permissions(path, cli_permissions)?;
     let mut host = BytecodeHost::standard();
-    host.enable_standard_io()?;
+    host.apply_std_permissions(&permissions)?;
     host.set_args(std::iter::once(path.to_string_lossy().into_owned()).chain(args.iter().cloned()));
     let linked = module
         .link(&host)
@@ -114,12 +182,19 @@ fn run_bytecode(
     let mut instance = linked
         .instantiate_with_limits(limits)
         .map_err(|error| format_bytecode_error(&module, &error))?;
-    let value = instance
-        .execute()
-        .map_err(|error| format_bytecode_error(&module, &error))?;
-    report_entry_result(value, |err| {
+    let value = match instance.execute() {
+        Ok(value) => value,
+        Err(error) => {
+            if let Some(code) = error.exit_code() {
+                return Ok(ExecutionValue::Exit(code));
+            }
+            return Err(format_bytecode_error(&module, &error));
+        }
+    };
+    let value = report_entry_result(value, |err| {
         instance
             .format_debug(err)
             .map_err(|error| format_bytecode_error(&module, &error))
-    })
+    })?;
+    Ok(ExecutionValue::Value(value))
 }

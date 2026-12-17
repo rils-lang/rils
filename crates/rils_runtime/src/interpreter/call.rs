@@ -712,6 +712,14 @@ impl Interpreter {
                 );
             }
         }
+        if selector.trait_name == Type::Unknown
+            && let Some((implementation, None)) =
+                declarations.builtin_impl_method(&target, None, &selector.method_name)
+        {
+            let function =
+                self.builtin_impl_function(implementation, &target, None, &selector.method_name)?;
+            return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
         let arg_types = arguments
             .iter()
             .map(|value| Type::of_value(value).unwrap_or(Type::Unknown))

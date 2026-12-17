@@ -57,28 +57,43 @@ fn source_full_and_stripped_bytecode_agree_on_stdout_and_return_values() {
 }
 
 #[test]
-fn bytecode_terminal_io_does_not_grant_filesystem_access() {
+fn bytecode_run_is_default_open_and_respects_std_permission_flags() {
     let directory = temporary_directory();
     let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/standard_fs.rils");
     let image = directory.join("fs.rilsbc");
-    rils::compile_file(entry)
+    rils::compile_file(&entry)
         .unwrap()
         .write_file(&image)
         .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+
+    // Default-open: compiled bytecode can use std::fs just like source scripts.
+    let ok_output = Command::new(env!("CARGO_BIN_EXE_rils"))
         .current_dir(&directory)
         .arg("run")
-        .arg("--print-result")
-        .arg(image)
+        .arg(&image)
         .output()
         .unwrap();
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let error = String::from_utf8_lossy(&output.stderr);
     assert!(
-        error.contains("capability `std::fs`") && error.contains("not authorized"),
-        "{error}"
+        ok_output.status.success(),
+        "default-open bytecode run failed: {}",
+        String::from_utf8_lossy(&ok_output.stderr)
     );
+
+    // Explicit --deny-std fs blocks std::fs consistently across source and bytecode.
+    for target in [&entry, &image] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+            .current_dir(&directory)
+            .args(["run", "--deny-std", "fs"])
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{target:?} should be denied");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            error.contains("capability `std::fs`") && error.contains("not authorized"),
+            "{target:?}: {error}"
+        );
+    }
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -175,18 +190,43 @@ fn main() {
     );
     assert_eq!(&project_lines[1..], &["hello", "world"]);
 
-    // 3. Running a precompiled .rilsbc image does NOT grant `std::env` capability by default.
+    // 3. Running a precompiled .rilsbc image also grants `std::env` by default, and
+    // `--deny-std env` denies it cleanly.
     let image = directory.join("echo_args.rilsbc");
     rils::compile_file(&script)
         .unwrap()
         .write_file(&image)
         .unwrap();
-    let bytecode_output = Command::new(env!("CARGO_BIN_EXE_rils"))
+    let bytecode_ok = Command::new(env!("CARGO_BIN_EXE_rils"))
         .args(["run", image.to_str().unwrap(), "--", "alpha"])
         .output()
         .unwrap();
-    assert!(!bytecode_output.status.success());
-    let stderr = String::from_utf8_lossy(&bytecode_output.stderr);
+    assert!(
+        bytecode_ok.status.success(),
+        "default-open bytecode std::env failed: {}",
+        String::from_utf8_lossy(&bytecode_ok.stderr)
+    );
+    let bytecode_lines: Vec<&str> = std::str::from_utf8(&bytecode_ok.stdout)
+        .unwrap()
+        .lines()
+        .collect();
+    assert_eq!(bytecode_lines.len(), 3);
+    assert_eq!(bytecode_lines[0], "2");
+    assert_eq!(bytecode_lines[2], "alpha");
+
+    let bytecode_denied = Command::new(env!("CARGO_BIN_EXE_rils"))
+        .args([
+            "run",
+            "--deny-std",
+            "env",
+            image.to_str().unwrap(),
+            "--",
+            "alpha",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bytecode_denied.status.success());
+    let stderr = String::from_utf8_lossy(&bytecode_denied.stderr);
     assert!(
         stderr.contains("capability `std::env`") && stderr.contains("not authorized"),
         "expected std::env sandbox error, got: {stderr}"
@@ -400,6 +440,125 @@ fn main() -> Result<(), AppError> {
                     expected_stdout,
                     "{name} ({input:?}, flag={flag})"
                 );
+            }
+        }
+    }
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn run_respects_toml_permissions_cli_overrides_and_process_exit_codes() {
+    let directory = temporary_directory();
+    let project_dir = directory.join("perm_app");
+    fs::create_dir_all(project_dir.join("src")).unwrap();
+    fs::write(
+        project_dir.join("rils.toml"),
+        "[project]\nname = \"perm_app\"\nsrc = \"src\"\n\n[permissions]\ndeny = [\"process\"]\n",
+    )
+    .unwrap();
+    fs::write(
+        project_dir.join("src/main.rils"),
+        r#"
+fn main() {
+    let pid = std::process::id();
+    println!("{}", pid);
+}
+"#,
+    )
+    .unwrap();
+    let bytecode_in_project = project_dir.join("perm_app.rilsbc");
+    rils::compile_file(project_dir.join("src/main.rils"))
+        .unwrap()
+        .write_file(&bytecode_in_project)
+        .unwrap();
+
+    // 1. rils.toml `[permissions] deny = ["process"]` blocks both project source and bytecode inside project.
+    for target in [&project_dir, &bytecode_in_project] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+            .args(["run", target.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            !output.status.success(),
+            "{target:?} must be blocked by rils.toml"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("capability `std::process`") && stderr.contains("not authorized"),
+            "{target:?}: {stderr}"
+        );
+    }
+
+    // 2. CLI `--allow-std io,process` overrides rils.toml `[permissions]`.
+    for target in [&project_dir, &bytecode_in_project] {
+        let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+            .args(["run", "--allow-std", "io,process", target.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{target:?} CLI override should allow std::process: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = std::str::from_utf8(&output.stdout).unwrap().trim();
+        assert!(
+            stdout.parse::<u32>().is_ok_and(|pid| pid > 0),
+            "stdout: {stdout}"
+        );
+    }
+
+    // 3. CLI `--allow-std none` blocks even `println!` (`std::io`).
+    let io_script = directory.join("hello.rils");
+    fs::write(&io_script, "fn main() { println!(\"hi\"); }\n").unwrap();
+    let denied_io = Command::new(env!("CARGO_BIN_EXE_rils"))
+        .args(["run", "--allow-std", "none", io_script.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!denied_io.status.success());
+    let stderr = String::from_utf8_lossy(&denied_io.stderr);
+    assert!(
+        stderr.contains("capability `std::io`") && stderr.contains("not authorized"),
+        "{stderr}"
+    );
+
+    // 4. `std::process::exit(code)` and `std::process::abort()` propagate clean exit codes
+    // without printing runtime/bytecode error diagnostics across both source and bytecode.
+    for (name, body, expected_code) in [
+        (
+            "exit_zero",
+            "fn main() { println!(\"ok\"); std::process::exit(0); println!(\"unreachable\"); }\n",
+            0,
+        ),
+        ("exit_seven", "fn main() { std::process::exit(7); }\n", 7),
+        ("abort_proc", "fn main() { std::process::abort(); }\n", 134),
+    ] {
+        let script = directory.join(format!("{name}.rils"));
+        let image = directory.join(format!("{name}.rilsbc"));
+        fs::write(&script, body).unwrap();
+        rils::compile_file(&script)
+            .unwrap()
+            .write_file(&image)
+            .unwrap();
+
+        for target in [&script, &image] {
+            let output = Command::new(env!("CARGO_BIN_EXE_rils"))
+                .args(["run", target.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(expected_code),
+                "{name} ({target:?}) stderr: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.stderr.is_empty(),
+                "{name} ({target:?}) expected empty stderr, got: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            if expected_code == 0 {
+                assert_eq!(std::str::from_utf8(&output.stdout).unwrap(), "ok\n");
             }
         }
     }

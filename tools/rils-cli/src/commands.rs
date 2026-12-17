@@ -17,7 +17,8 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
     let limits = cli.execution_limits();
     match cli.command {
         CliCommand::Run(options) => match execution::run(options, limits) {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(execution::RunOutcome::Completed) => ExitCode::SUCCESS,
+            Ok(execution::RunOutcome::Exit(code)) => ExitCode::from(code as u8),
             Err(error) => {
                 eprintln!("{error}");
                 ExitCode::FAILURE

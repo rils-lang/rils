@@ -13,6 +13,7 @@ pub struct Project {
     pub(crate) source_files: Vec<PathBuf>,
     pub(crate) host_manifests: Vec<PathBuf>,
     pub(crate) required_capabilities: Vec<String>,
+    pub(crate) std_permissions: crate::StdPermissions,
     pub(crate) unity_binding_assemblies: Vec<String>,
     pub(crate) dependencies: BTreeMap<String, ProjectDependency>,
     pub(crate) origin: ProjectOrigin,

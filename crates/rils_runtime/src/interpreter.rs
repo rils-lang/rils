@@ -81,9 +81,11 @@ pub struct Interpreter {
     function_depth: usize,
     pending_return: Option<Value>,
     pending_loop_flow: Option<Flow>,
+    pending_exit_code: Option<i32>,
     output_handler: Rc<crate::OutputHandler>,
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     env: rils_execution::EnvConfig,
+    std_permissions: rils_project::StdPermissions,
     semantic_expression_ids: Option<Rc<rils_frontend::semantic::ExpressionIdentityMap>>,
     semantic_pattern_ids: Option<Rc<rils_frontend::semantic::PatternIdentityMap>>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
@@ -115,9 +117,11 @@ impl Interpreter {
             function_depth: 0,
             pending_return: None,
             pending_loop_flow: None,
+            pending_exit_code: None,
             output_handler: crate::output::default_output_handler(),
             host_value_formatter: None,
             env: rils_execution::EnvConfig::default(),
+            std_permissions: rils_project::StdPermissions::AllowAll,
             semantic_expression_ids: None,
             semantic_pattern_ids: None,
             typeck_results: None,
@@ -157,6 +161,50 @@ impl Interpreter {
 
     pub fn clear_env_vars(&mut self) {
         self.env.vars = None;
+    }
+
+    pub fn set_std_permissions(&mut self, permissions: rils_project::StdPermissions) {
+        self.std_permissions = permissions;
+    }
+
+    pub fn std_permissions(&self) -> &rils_project::StdPermissions {
+        &self.std_permissions
+    }
+
+    pub fn take_pending_exit_code(&mut self) -> Option<i32> {
+        self.pending_exit_code.take()
+    }
+
+    pub(super) fn native_error(
+        &mut self,
+        symbol: &str,
+        message: String,
+        span: Span,
+    ) -> RuntimeError {
+        if matches!(symbol, "std::process::exit" | "std::process::abort")
+            && let Some(code) = rils_execution::decode_exit_error(&message)
+        {
+            self.pending_exit_code = Some(code);
+            return RuntimeError::new(format!("process exited with status code {code}"), span);
+        }
+        RuntimeError::new(message, span)
+    }
+
+    pub(super) fn check_std_capability(
+        &self,
+        symbol: &str,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        let Some(capability) = rils_builtins::native_symbol_capability(symbol) else {
+            return Ok(());
+        };
+        if capability.starts_with("std::") && !self.std_permissions.allows(capability) {
+            return Err(RuntimeError::new(
+                format!("capability `{capability}` required by `{symbol}` is not authorized"),
+                span,
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn set_output_handler(&mut self, handler: Rc<crate::OutputHandler>) {

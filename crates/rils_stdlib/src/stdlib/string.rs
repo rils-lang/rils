@@ -69,6 +69,29 @@ mod native {
             Self(value.to_owned())
         }
 
+        /// Converts a vector of bytes to an owned UTF-8 `string`, returning a `std::io::Error`
+        /// with `ErrorKind::InvalidData` if the bytes are not valid UTF-8.
+        #[export_rils]
+        #[rils_return(Result<String, std::io::Error>)]
+        #[rils_context(rils_stdlib::stdlib::string::context::from_utf8)]
+        pub fn from_utf8(bytes: Vec<u8>) -> super::super::prelude::Result<String, std::io::Error> {
+            match std::string::String::from_utf8(bytes) {
+                Ok(text) => super::super::prelude::Result::Ok(Self(text)),
+                Err(error) => super::super::prelude::Result::Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    error.to_string(),
+                )),
+            }
+        }
+
+        /// Converts a slice of bytes to an owned `string`, replacing invalid UTF-8 sequences
+        /// with the Unicode replacement character (`U+FFFD`).
+        #[export_rils]
+        #[rils_context(rils_stdlib::stdlib::string::context::from_utf8_lossy)]
+        pub fn from_utf8_lossy(bytes: &[u8]) -> String {
+            Self(std::string::String::from_utf8_lossy(bytes).into_owned())
+        }
+
         /// Borrows the entire owned string as a `&str` slice.
         #[export_rils]
         #[rils_receiver_only_borrow]

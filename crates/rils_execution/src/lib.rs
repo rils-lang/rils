@@ -48,4 +48,6 @@ pub use output::{HostFormatKind, HostFormatSpec, HostValueFormatter, OutputHandl
 pub use rils_frontend::{FloatType, FunctionSignature, IntegerType, RuntimeValue, Type};
 #[doc(hidden)]
 pub use rils_stdlib::stdlib::env::{EnvConfig, with_env_config};
+#[doc(hidden)]
+pub use rils_stdlib::stdlib::process::decode_exit_error;
 pub use value::Value;

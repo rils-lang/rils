@@ -348,6 +348,124 @@ fn std_env_module_and_var_error_complete_and_hover() {
 }
 
 #[test]
+fn std_process_module_types_methods_and_utf8_helpers_complete_and_hover() {
+    let source = concat!(
+        "use std::process::{self, Command, Stdio};\n",
+        "fn probe() {\n",
+        "    let _pid = std::process::id();\n",
+        "    let mut cmd = Command::new(\"echo\");\n",
+        "    cmd.arg(\"hi\").stdout(Stdio::Piped);\n",
+        "    let _s = string::from_utf8_lossy(&[65u8]);\n",
+        "    if let Ok(out) = cmd.output() {\n",
+        "        let _ok = out.status.success();\n",
+        "        let _txt = string::from_utf8(out.stdout);\n",
+        "    }\n",
+        "    if let Ok(mut child) = cmd.spawn() {\n",
+        "        let _cid = child.id();\n",
+        "    }\n",
+        "}\n",
+    );
+    let uri = "file:///std-process-completion.rils".to_owned();
+    let server = test_server(&uri, source, HostContract::new());
+    let analysis = server.documents[&uri].analysis.as_ref().unwrap();
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        analysis.diagnostics
+    );
+
+    // `std::process::` completion.
+    let proc_pos = source.find("std::process::id").unwrap() + "std::process::".len();
+    let [l1, c1] = position(source, proc_pos);
+    let items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": l1, "character": c1 }
+        }))
+        .unwrap();
+    let arr = items.as_array().unwrap();
+    for expected in [
+        "id",
+        "exit",
+        "abort",
+        "Command",
+        "Child",
+        "ExitStatus",
+        "Output",
+        "Stdio",
+    ] {
+        assert!(
+            arr.iter().any(|item| completion_named(item, expected)),
+            "missing `std::process::{expected}` in completion: {items}"
+        );
+    }
+
+    // `cmd.` member completion.
+    let cmd_pos = source.find("cmd.arg").unwrap() + "cmd.".len();
+    let [l2, c2] = position(source, cmd_pos);
+    let cmd_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": l2, "character": c2 }
+        }))
+        .unwrap();
+    let cmd_arr = cmd_items.as_array().unwrap();
+    for expected in [
+        "arg", "args", "env", "stdin", "stdout", "stderr", "spawn", "status", "output",
+    ] {
+        assert!(
+            cmd_arr.iter().any(|item| completion_named(item, expected)),
+            "missing `Command::{expected}` in completion: {cmd_items}"
+        );
+    }
+
+    // `child.` member completion.
+    let child_pos = source.find("child.id").unwrap() + "child.".len();
+    let [l3, c3] = position(source, child_pos);
+    let child_items = server
+        .completion(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": l3, "character": c3 }
+        }))
+        .unwrap();
+    let child_arr = child_items.as_array().unwrap();
+    for expected in [
+        "id",
+        "wait",
+        "try_wait",
+        "wait_with_output",
+        "kill",
+        "write_stdin",
+        "write_stdin_str",
+        "close_stdin",
+        "read_stdout",
+        "read_stderr",
+    ] {
+        assert!(
+            child_arr
+                .iter()
+                .any(|item| completion_named(item, expected)),
+            "missing `Child::{expected}` in completion: {child_items}"
+        );
+    }
+
+    // Hover on `std::process` shows module documentation.
+    let mod_pos = source.find("std::process::id").unwrap() + "std::".len() + 2;
+    let [lm, cm] = position(source, mod_pos);
+    let hover = server
+        .hover(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": lm, "character": cm }
+        }))
+        .expect("hover on std::process");
+    let hover_text = hover["contents"]["value"].as_str().unwrap_or("");
+    assert!(
+        hover_text.contains("std::process"),
+        "expected `std::process` module hover, got: {hover}"
+    );
+}
+
+#[test]
 fn analyzer_diagnoses_forward_inferred_unit_return_in_match_arm() {
     let source = concat!(
         "struct Config { term: string }\n",
