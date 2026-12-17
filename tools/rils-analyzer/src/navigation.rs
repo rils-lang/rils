@@ -7,6 +7,12 @@ impl Server {
         builtin_documents: bool,
     ) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        if matches!(
+            identifier_at(&document.text, offset),
+            Some("crate" | "super")
+        ) {
+            return Ok(Value::Null);
+        }
         if let Some((_, target_uri)) = document
             .editor
             .mod_targets
@@ -174,6 +180,12 @@ impl Server {
 
     pub(super) fn references(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        if matches!(
+            identifier_at(&document.text, offset),
+            Some("crate" | "super")
+        ) {
+            return Ok(json!([]));
+        }
         let Some(current_analysis) = analysis(document) else {
             return Ok(json!([]));
         };
@@ -308,7 +320,7 @@ impl Server {
         offset: usize,
     ) -> Option<(String, String)> {
         let project = self.project_for_source(document.source_id)?;
-        let qualified = qualified_path_at(&document.text, offset)
+        let qualified = qualified_path_through_identifier_at(&document.text, offset)
             .map(|qualified| resolve_path_alias_at(&document.text, &qualified, offset))
             .or_else(|| imported_path_at(self, document, offset))
             .or_else(|| {

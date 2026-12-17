@@ -299,8 +299,7 @@ fn use_module_segments_support_goto_definition_and_crate_super_highlight_as_keyw
         "[project]\nname = \"color\"\nsrc = \"src\"\n",
     )
     .unwrap();
-    let color_lib_text =
-        "mod internal;\npub mod gradient;\npub use crate::internal::{Rgba8, parse_color};\n";
+    let color_lib_text = "mod internal;\npub mod gradient;\npub use crate::internal::{Rgba8, parse_color};\npub use crate::gradient::mix;\n";
     fs::write(color.join("src/lib.rils"), color_lib_text).unwrap();
     fs::write(
         color.join("src/internal.rils"),
@@ -340,7 +339,8 @@ fn use_module_segments_support_goto_definition_and_crate_super_highlight_as_keyw
             .unwrap()
     };
 
-    // 1. `pub use crate::internal::{Rgba8, parse_color};` -> `internal` jumps to `internal.rils:0:0`.
+    // 1. `pub use crate::internal::{Rgba8, parse_color};` and `pub use crate::gradient::mix;`:
+    //    `internal` / `gradient` jump to their module files, while `crate` and `super` do not jump.
     let loc = def_at(
         &server,
         &color_lib_uri,
@@ -351,6 +351,49 @@ fn use_module_segments_support_goto_definition_and_crate_super_highlight_as_keyw
     assert_eq!(loc["uri"].as_str(), Some(internal_uri.as_str()));
     assert_eq!(loc["range"]["start"]["line"], 0);
     assert_eq!(loc["range"]["start"]["character"], 0);
+    let loc = def_at(
+        &server,
+        &color_lib_uri,
+        color_lib_text,
+        "crate::gradient::mix;",
+        "crate::".len() + 2,
+    );
+    assert_eq!(loc["uri"].as_str(), Some(gradient_uri.as_str()));
+    assert_eq!(loc["range"]["start"]["line"], 0);
+    assert_eq!(loc["range"]["start"]["character"], 0);
+    assert!(
+        def_at(
+            &server,
+            &color_lib_uri,
+            color_lib_text,
+            "crate::gradient::mix;",
+            2
+        )
+        .is_null(),
+        "`crate` in single-path `use` must not jump to target item/module"
+    );
+    assert!(
+        def_at(
+            &server,
+            &color_lib_uri,
+            color_lib_text,
+            "crate::internal::",
+            2
+        )
+        .is_null(),
+        "`crate` in grouped `use` must not jump"
+    );
+    assert!(
+        def_at(
+            &server,
+            &gradient_uri,
+            gradient_text,
+            "super::internal::",
+            2
+        )
+        .is_null(),
+        "`super` in `use` must not jump"
+    );
 
     // 2. Hover on `mod internal;` returns valid markdown hover (not a location object).
     let [line, character] = position(

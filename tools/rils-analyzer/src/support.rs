@@ -239,28 +239,6 @@ pub(super) fn use_tree_completion_target(
     (!base.is_empty()).then(|| (base.join("::"), prefix))
 }
 
-pub(super) fn qualified_path_at(text: &str, byte_offset: usize) -> Option<String> {
-    let offset = floor_char_boundary(text, byte_offset.min(text.len()));
-    let allowed =
-        |character: char| character == ':' || character == '_' || character.is_alphanumeric();
-    let mut start = offset;
-    for (index, character) in text[..offset].char_indices().rev() {
-        if !allowed(character) {
-            break;
-        }
-        start = index;
-    }
-    let mut end = offset;
-    for (relative, character) in text[offset..].char_indices() {
-        if !allowed(character) {
-            break;
-        }
-        end = offset + relative + character.len_utf8();
-    }
-    let path = text[start..end].trim_matches(':');
-    path.contains("::").then(|| path.to_owned())
-}
-
 pub(super) fn resolve_path_alias_at(text: &str, qualifier: &str, offset: usize) -> String {
     let (root, suffix) = qualifier
         .split_once("::")
