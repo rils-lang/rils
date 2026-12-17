@@ -23,6 +23,7 @@ pub(crate) struct ProjectBuild {
     pub(crate) configured_manifests: Vec<PathBuf>,
     pub(crate) configured_manifest_dirs: Vec<PathBuf>,
     pub(crate) required_capabilities: Vec<String>,
+    pub(crate) std_permissions: crate::StdPermissions,
     pub(crate) unity_binding_assemblies: Vec<String>,
     pub(crate) dependencies: BTreeMap<String, ProjectDependency>,
 }
@@ -113,6 +114,7 @@ impl Project {
             source_files: Vec::new(),
             host_manifests,
             required_capabilities: Vec::new(),
+            std_permissions: crate::StdPermissions::AllowAll,
             unity_binding_assemblies: Vec::new(),
             dependencies: BTreeMap::new(),
             origin: ProjectOrigin::Workspace,
@@ -152,6 +154,7 @@ impl Project {
             configured_manifests: Vec::new(),
             configured_manifest_dirs: Vec::new(),
             required_capabilities: Vec::new(),
+            std_permissions: crate::StdPermissions::AllowAll,
             unity_binding_assemblies: Vec::new(),
             dependencies: BTreeMap::new(),
         })
@@ -186,6 +189,7 @@ impl Project {
             configured_manifests,
             configured_manifest_dirs,
             mut required_capabilities,
+            std_permissions,
             unity_binding_assemblies,
             dependencies,
         } = input;
@@ -223,6 +227,7 @@ impl Project {
             source_files,
             host_manifests,
             required_capabilities,
+            std_permissions,
             unity_binding_assemblies,
             dependencies,
             origin,
@@ -232,6 +237,10 @@ impl Project {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn std_permissions(&self) -> &crate::StdPermissions {
+        &self.std_permissions
     }
     pub fn manifest_path(&self) -> Option<&Path> {
         self.manifest_path.as_deref()

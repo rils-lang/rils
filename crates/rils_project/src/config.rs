@@ -22,6 +22,8 @@ struct ProjectConfig {
     project: Option<ProjectSection>,
     host: Option<HostSection>,
     #[serde(default)]
+    permissions: Option<PermissionsSection>,
+    #[serde(default)]
     dependencies: BTreeMap<String, DependencySection>,
     #[serde(default)]
     lib: Option<LibSection>,
@@ -74,6 +76,12 @@ struct HostSection {
     manifest_dirs: Vec<PathBuf>,
     #[serde(default)]
     capabilities: Vec<String>,
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PermissionsSection {
+    allow: Option<Vec<String>>,
+    deny: Option<Vec<String>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -143,6 +151,7 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         .and_then(|library| library.prelude)
         .map(|path| normalize_under_root(&root, &path, "library prelude"))
         .transpose()?;
+    let std_permissions = resolve_permissions(config.permissions)?;
     let unity_binding_assemblies = config
         .unity
         .and_then(|unity| unity.bindings)
@@ -160,9 +169,26 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         configured_manifests: host.manifests,
         configured_manifest_dirs: host.manifest_dirs,
         required_capabilities: host.capabilities,
+        std_permissions,
         unity_binding_assemblies,
         dependencies: load_dependencies(&root, config.dependencies)?,
     })
+}
+
+fn resolve_permissions(
+    section: Option<PermissionsSection>,
+) -> Result<crate::StdPermissions, ProjectError> {
+    let Some(section) = section else {
+        return Ok(crate::StdPermissions::AllowAll);
+    };
+    match (section.allow, section.deny) {
+        (Some(_), Some(_)) => Err(project_error(
+            "[permissions] cannot specify both `allow` and `deny`",
+        )),
+        (Some(allow), None) => crate::StdPermissions::allow(allow),
+        (None, Some(deny)) => crate::StdPermissions::deny(deny),
+        (None, None) => Ok(crate::StdPermissions::AllowAll),
+    }
 }
 
 fn read_config(path: &Path) -> Result<ProjectConfig, ProjectError> {

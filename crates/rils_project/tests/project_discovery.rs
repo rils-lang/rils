@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use rils_project::{
     LanguagePackageKind, ModuleFileLookup, PROJECT_FILE_NAME, ParentModuleKind, Project,
-    ProjectKind, ProjectOrigin, is_valid_module_identifier, resolve_child_module_file,
+    ProjectKind, ProjectOrigin, StdPermissions, is_valid_module_identifier,
+    resolve_child_module_file,
 };
 
 fn fixture(name: &str) -> PathBuf {
@@ -302,6 +303,104 @@ fn resolves_child_module_files_with_rust_2018_rules_and_skips_dependency_main() 
         "unexpected error: {}",
         error.message
     );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn parses_and_validates_std_permissions_config_and_cli_lists() {
+    let root =
+        std::env::temp_dir().join(format!("rils_project_permissions_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    // Default project without [permissions] is AllowAll.
+    let default_dir = root.join("default_app");
+    std::fs::create_dir_all(default_dir.join("src")).unwrap();
+    std::fs::write(
+        default_dir.join("rils.toml"),
+        "[project]\nname = \"default_app\"\nsrc = \"src\"\n",
+    )
+    .unwrap();
+    std::fs::write(default_dir.join("src/main.rils"), "fn main() {}\n").unwrap();
+    let default_project = Project::from_file(default_dir.join("rils.toml")).unwrap();
+    assert_eq!(default_project.std_permissions(), &StdPermissions::AllowAll);
+    assert!(default_project.std_permissions().allows("std::io"));
+    assert!(default_project.std_permissions().allows("std::fs"));
+    assert!(default_project.std_permissions().allows("std::env"));
+    assert!(default_project.std_permissions().allows("std::process"));
+
+    // Allowlist accepts both short and full capability names.
+    let allow_dir = root.join("allow_app");
+    std::fs::create_dir_all(allow_dir.join("src")).unwrap();
+    std::fs::write(
+        allow_dir.join("rils.toml"),
+        "[project]\nname = \"allow_app\"\nsrc = \"src\"\n\n[permissions]\nallow = [\"io\", \"std::env\"]\n",
+    )
+    .unwrap();
+    std::fs::write(allow_dir.join("src/main.rils"), "fn main() {}\n").unwrap();
+    let allow_project = Project::from_file(allow_dir.join("rils.toml")).unwrap();
+    assert!(allow_project.std_permissions().allows("std::io"));
+    assert!(allow_project.std_permissions().allows("std::env"));
+    assert!(!allow_project.std_permissions().allows("std::fs"));
+    assert!(!allow_project.std_permissions().allows("std::process"));
+
+    // Denylist blocks listed capabilities while keeping others open.
+    let deny_dir = root.join("deny_app");
+    std::fs::create_dir_all(deny_dir.join("src")).unwrap();
+    std::fs::write(
+        deny_dir.join("rils.toml"),
+        "[project]\nname = \"deny_app\"\nsrc = \"src\"\n\n[permissions]\ndeny = [\"process\", \"std::fs\"]\n",
+    )
+    .unwrap();
+    std::fs::write(deny_dir.join("src/main.rils"), "fn main() {}\n").unwrap();
+    let deny_project = Project::from_file(deny_dir.join("rils.toml")).unwrap();
+    assert!(deny_project.std_permissions().allows("std::io"));
+    assert!(deny_project.std_permissions().allows("std::env"));
+    assert!(!deny_project.std_permissions().allows("std::fs"));
+    assert!(!deny_project.std_permissions().allows("std::process"));
+
+    // Rejects specifying both allow and deny together.
+    let both_dir = root.join("both_app");
+    std::fs::create_dir_all(both_dir.join("src")).unwrap();
+    std::fs::write(
+        both_dir.join("rils.toml"),
+        "[project]\nname = \"both_app\"\nsrc = \"src\"\n\n[permissions]\nallow = [\"io\"]\ndeny = [\"process\"]\n",
+    )
+    .unwrap();
+    let both_err = Project::from_file(both_dir.join("rils.toml")).unwrap_err();
+    assert!(both_err.message.contains("cannot specify both"));
+
+    // Rejects unknown capability names.
+    let unknown_dir = root.join("unknown_app");
+    std::fs::create_dir_all(unknown_dir.join("src")).unwrap();
+    std::fs::write(
+        unknown_dir.join("rils.toml"),
+        "[project]\nname = \"unknown_app\"\nsrc = \"src\"\n\n[permissions]\ndeny = [\"std::net\"]\n",
+    )
+    .unwrap();
+    let unknown_err = Project::from_file(unknown_dir.join("rils.toml")).unwrap_err();
+    assert!(unknown_err.message.contains("unknown std capability"));
+
+    // CLI parsers handle short names, canonical names, `none`, and reject invalid items.
+    let cli_allow = StdPermissions::parse_cli_allow("io, std::process").unwrap();
+    assert!(cli_allow.allows("std::io"));
+    assert!(cli_allow.allows("std::process"));
+    assert!(!cli_allow.allows("std::fs"));
+    assert!(!cli_allow.allows("std::env"));
+
+    let cli_none = StdPermissions::parse_cli_allow("none").unwrap();
+    for cap in ["std::io", "std::fs", "std::env", "std::process"] {
+        assert!(!cli_none.allows(cap));
+    }
+
+    let cli_deny = StdPermissions::parse_cli_deny("fs,process").unwrap();
+    assert!(cli_deny.allows("std::io"));
+    assert!(cli_deny.allows("std::env"));
+    assert!(!cli_deny.allows("std::fs"));
+    assert!(!cli_deny.allows("std::process"));
+
+    assert!(StdPermissions::parse_cli_allow("bogus").is_err());
+    assert!(StdPermissions::parse_cli_deny("std::bogus").is_err());
 
     let _ = std::fs::remove_dir_all(&root);
 }
