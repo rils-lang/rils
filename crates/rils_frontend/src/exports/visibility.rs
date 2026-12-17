@@ -10,6 +10,7 @@ use std::{
 pub struct PackageScopes {
     pub(crate) sources: Arc<HashMap<SourceId, String>>,
     dependencies: Arc<HashSet<String>>,
+    root_lib_package: Option<String>,
     prelude_sources: Arc<HashSet<SourceId>>,
 }
 
@@ -18,6 +19,7 @@ impl PackageScopes {
         Self {
             dependencies: Arc::new(graph.source_packages.values().cloned().collect()),
             sources: graph.source_packages.clone(),
+            root_lib_package: graph.root_lib_package.clone(),
             prelude_sources: Arc::default(),
         }
     }
@@ -74,18 +76,37 @@ impl PackageScopes {
         self.external_package_via_crate_for_source(module, SourceId::UNKNOWN, path)
     }
 
+    pub(crate) fn can_access_root_package(&self, pkg_root: &[String], segment: &str) -> bool {
+        if pkg_root.is_empty() || pkg_root.first().map(String::as_str) == Some(segment) {
+            return true;
+        }
+        self.root_lib_package.as_deref() == pkg_root.first().map(String::as_str)
+            && self.dependencies.contains(segment)
+    }
+
+    pub(crate) fn is_root_package(&self, module: &[String]) -> bool {
+        let pkg_root = self.package_root(module);
+        pkg_root.is_empty()
+            || self.root_lib_package.as_deref() == pkg_root.first().map(String::as_str)
+    }
+
     pub(crate) fn external_package_via_crate_for_source<'a>(
         &self,
         module: &[String],
         source: SourceId,
         path: &'a [String],
     ) -> Option<&'a str> {
-        if !self.package_root_for(module, source).is_empty() {
+        let pkg_root = self.package_root_for(module, source);
+        let is_root_bin = pkg_root.is_empty();
+        let is_root_lib = !is_root_bin
+            && self.root_lib_package.as_deref() == pkg_root.first().map(String::as_str);
+        if !is_root_bin && !is_root_lib {
             return None;
         }
         if path.first().map(String::as_str) == Some("crate")
             && let Some(dep) = path.get(1).map(String::as_str)
             && self.dependencies.contains(dep)
+            && (is_root_bin || Some(dep) != self.root_lib_package.as_deref())
         {
             return Some(dep);
         }

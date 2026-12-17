@@ -86,7 +86,14 @@ impl ProjectSources {
             .project(project_id)
             .and_then(|semantics| semantics.entry_source());
 
+        let expected_root_lib = desired_modules
+            .iter()
+            .any(|(_, _, dep)| *dep == Some(project_name))
+            .then_some(project_name);
         let topology_matches = self.session.project(project_id).is_some_and(|existing| {
+            if existing.module_graph().root_lib_package() != expected_root_lib {
+                return false;
+            }
             let mut existing_modules: Vec<(&str, Option<SourceId>)> = existing
                 .modules()
                 .filter(|m| m.source.is_some())
@@ -128,6 +135,9 @@ impl ProjectSources {
         }
 
         let mut index = rils_frontend::ProjectSemanticIndex::default();
+        if let Some(root_lib) = expected_root_lib {
+            index.set_root_lib_package(root_lib);
+        }
         if let Some(entry) = previous_entry {
             index.set_entry_source(entry);
         }

@@ -26,6 +26,7 @@ pub struct ModuleData {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleGraph {
     pub(crate) source_packages: std::sync::Arc<HashMap<SourceId, String>>,
+    pub(crate) root_lib_package: Option<String>,
     modules: BTreeMap<ModuleId, ModuleData>,
     next: u32,
     by_path: HashMap<String, ModuleId>,
@@ -49,6 +50,12 @@ impl ProjectSemanticIndex {
     pub fn register_dependency_source(&mut self, source: SourceId, dependency: &str) {
         std::sync::Arc::make_mut(&mut self.modules.source_packages)
             .insert(source, dependency.to_owned());
+    }
+
+    /// Marks `package` as the root project's own library target mounted alongside `main.rils`
+    /// in a dual-target project, so its `lib.rils` tree can access the project's `[dependencies]`.
+    pub fn set_root_lib_package(&mut self, package: &str) {
+        self.modules.root_lib_package = Some(package.to_owned());
     }
 
     pub fn register(&mut self, path: &str, source: SourceId) -> ModuleId {
@@ -237,6 +244,18 @@ impl ModuleGraph {
         self.source_packages.values().any(|pkg| pkg == name)
     }
 
+    pub fn root_lib_package(&self) -> Option<&str> {
+        self.root_lib_package.as_deref()
+    }
+
+    pub fn can_access_package(&self, pkg_root: &[String], target: &str) -> bool {
+        if pkg_root.is_empty() || pkg_root.first().map(String::as_str) == Some(target) {
+            return true;
+        }
+        self.root_lib_package.as_deref() == pkg_root.first().map(String::as_str)
+            && self.is_dependency_package(target)
+    }
+
     pub fn resolve(&self, current: ModuleId, qualifier: &str) -> Option<&ModuleData> {
         let mut segments = qualifier.split("::").filter(|segment| !segment.is_empty());
         let first = segments.next()?;
@@ -274,7 +293,9 @@ impl ModuleGraph {
                     if let Some(found) = self.module_by_path(&full.join("::")) {
                         return Some(found);
                     }
-                    return None;
+                    if !self.can_access_package(&pkg_root, name) {
+                        return None;
+                    }
                 }
                 vec![name.to_owned()]
             }

@@ -105,6 +105,7 @@ impl AnalyzerTreeBuilder<'_> {
             (Some(lib_path), Some(bin_path)) => {
                 // Dual-target project: mount own `lib.rils` under `<project.name>` and
                 // `main.rils` at root `""`, matching `rils_driver` and Cargo semantics.
+                self.index.set_root_lib_package(&project_name);
                 let mut lib_loading = HashSet::new();
                 self.expand_root_file(
                     &lib_path,

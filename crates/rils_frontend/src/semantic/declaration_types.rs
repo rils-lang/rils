@@ -931,13 +931,16 @@ impl DeclarationTypeResolver {
             return self.declaration_path(name, &module[..module.len() - 1], visiting, namespace);
         }
         if candidates.is_empty() && !pkg_root.is_empty() {
+            let can_access_first = segments
+                .first()
+                .is_some_and(|first| self.packages.can_access_root_package(pkg_root, first));
             if namespace != DeclarationNamespace::Function
-                && pkg_root.first() == segments.first()
+                && can_access_first
                 && let Some(canonical) = self.exposed_types.get(name)
             {
                 return Some(canonical.clone());
             }
-            if pkg_root.first() == segments.first()
+            if can_access_first
                 && match namespace {
                     DeclarationNamespace::Function => self.functions.contains_key(name),
                     DeclarationNamespace::Type => self.types.contains(name),
@@ -945,6 +948,15 @@ impl DeclarationTypeResolver {
                 }
             {
                 return Some(name.to_owned());
+            }
+            if can_access_first
+                && segments.first() != pkg_root.first()
+                && segments
+                    .first()
+                    .is_some_and(|first| self.packages.is_dependency(first))
+                && let Some(resolved) = self.declaration_path(name, &[], visiting, namespace)
+            {
+                return Some(resolved);
             }
             if namespace == DeclarationNamespace::Type && self.host_types.contains(name) {
                 return Some(name.to_owned());

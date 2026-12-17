@@ -238,7 +238,7 @@ impl DeclarationTypeResolver {
             if anchored || scope.len() <= pkg_root.len() {
                 if !anchored
                     && !pkg_root.is_empty()
-                    && (pkg_root.first().map(String::as_str) == Some(first)
+                    && (self.packages.can_access_root_package(pkg_root, first)
                         || self.external_symbols.contains_key(first))
                     && let Some(resolved) = self.access_member(&[], first, caller, visiting)
                 {

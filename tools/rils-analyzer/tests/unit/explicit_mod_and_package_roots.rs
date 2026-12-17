@@ -518,3 +518,91 @@ fn use_module_segments_support_goto_definition_and_crate_super_highlight_as_keyw
         "`super` must be highlighted as keyword (11), got {super_token:?}"
     );
 }
+
+#[test]
+fn dual_target_lib_resolves_and_completes_direct_dependencies() {
+    let ws = ScratchDir::new("dual-lib-dep");
+    let color = ws.0.join("color");
+    let app = ws.0.join("app");
+    fs::create_dir_all(color.join("src")).unwrap();
+    fs::create_dir_all(app.join("src")).unwrap();
+
+    fs::write(
+        color.join("rils.toml"),
+        "[project]\nname = \"color\"\nsrc = \"src\"\n",
+    )
+    .unwrap();
+    fs::write(color.join("src/lib.rils"), "pub mod palette;\n").unwrap();
+    fs::write(
+        color.join("src/palette.rils"),
+        "pub fn crimson() -> i32 { 220 }\n",
+    )
+    .unwrap();
+
+    fs::write(
+        app.join("rils.toml"),
+        "[project]\nname = \"app\"\nsrc = \"src\"\n\n[dependencies]\ncolor = { path = \"../color\" }\n",
+    )
+    .unwrap();
+    let app_lib_path = app.join("src/lib.rils");
+    let app_main_path = app.join("src/main.rils");
+    fs::write(
+        &app_lib_path,
+        "use color::palette;\npub fn run() -> i32 { palette::crimson() }\n",
+    )
+    .unwrap();
+    fs::write(
+        &app_main_path,
+        "use app::run;\nfn main() -> i32 { run() }\n",
+    )
+    .unwrap();
+
+    let project = Project::from_file(app.join("rils.toml")).unwrap();
+    let (mut server, _client) = new_server(vec![project]);
+    server.load_workspace().unwrap();
+
+    let app_lib_uri = path_to_file_uri(&app_lib_path);
+    let app_main_uri = path_to_file_uri(&app_main_path);
+    assert!(
+        server.documents[&app_lib_uri]
+            .analysis
+            .as_ref()
+            .unwrap()
+            .diagnostics
+            .is_empty(),
+        "unexpected diagnostics in dual-target lib.rils: {:?}",
+        server.documents[&app_lib_uri].analysis
+    );
+    assert!(
+        server.documents[&app_main_uri]
+            .analysis
+            .as_ref()
+            .unwrap()
+            .diagnostics
+            .is_empty(),
+        "unexpected diagnostics in dual-target main.rils: {:?}",
+        server.documents[&app_main_uri].analysis
+    );
+
+    // `color::` completion inside dual-target `lib.rils` shows `palette`.
+    let with_color_dot = "pub fn run() {\n    color::\n}\n";
+    server
+        .update_document(app_lib_uri.clone(), with_color_dot.into())
+        .unwrap();
+    let [line, character] = position(
+        with_color_dot,
+        with_color_dot.find("color::").unwrap() + "color::".len(),
+    );
+    let color_items = completion_labels(
+        &server
+            .completion(&json!({
+                "textDocument": { "uri": app_lib_uri },
+                "position": { "line": line, "character": character }
+            }))
+            .unwrap(),
+    );
+    assert!(
+        color_items.iter().any(|name| name == "palette"),
+        "expected `palette` in color:: completions inside dual-target lib.rils, got {color_items:?}"
+    );
+}

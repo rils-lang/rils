@@ -236,7 +236,7 @@ impl DeclarationTypeResolver {
     }
 
     fn is_visible_prelude_type_or_trait(&self, module: &[String], segments: &[String]) -> bool {
-        if segments.len() != 1 || !self.packages.package_root(module).is_empty() {
+        if segments.len() != 1 || !self.packages.is_root_package(module) {
             return false;
         }
         let owner = module.join("::");

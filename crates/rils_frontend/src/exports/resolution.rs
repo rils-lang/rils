@@ -81,8 +81,9 @@ pub(crate) fn module_candidates_in_package_for_source(
             candidates.push(pkg_candidate);
         }
         // Inside a dependency package, bare `<own_pkg>::...`, `core::...`, `std::...`,
-        // or host roots may resolve directly at `""`, but sibling dependencies do not.
-        if (!packages.is_dependency(first) || pkg_root.first().map(String::as_str) == Some(first))
+        // or host roots may resolve directly at `""`, but sibling dependencies do not
+        // (except from the root project's own dual-target `lib.rils`).
+        if (!packages.is_dependency(first) || packages.can_access_root_package(&pkg_root, first))
             && !candidates.contains(&joined)
         {
             candidates.push(joined);
@@ -141,7 +142,7 @@ pub(crate) fn resolve_module_path_in_package(
             // Inside a dependency package, never resolve consumer source modules mounted at `""`.
             if index == 0
                 && !pkg_root.is_empty()
-                && pkg_root.first().map(String::as_str) != Some(segment)
+                && !packages.can_access_root_package(&pkg_root, segment)
                 && bindings.iter().any(|export| export.span.is_some())
             {
                 valid = false;
@@ -151,7 +152,7 @@ pub(crate) fn resolve_module_path_in_package(
             if bindings.is_empty() && exports.contains_key(&direct) {
                 if index == 0
                     && !pkg_root.is_empty()
-                    && pkg_root.first().map(String::as_str) != Some(segment)
+                    && !packages.can_access_root_package(&pkg_root, segment)
                 {
                     valid = false;
                     break;
@@ -164,7 +165,7 @@ pub(crate) fn resolve_module_path_in_package(
                     && export.target_module.is_some()
                     && !(index == 0
                         && !pkg_root.is_empty()
-                        && pkg_root.first().map(String::as_str) != Some(segment)
+                        && !packages.can_access_root_package(&pkg_root, segment)
                         && export.span.is_some())
             })) else {
                 valid = false;
@@ -195,7 +196,10 @@ fn candidates_in_package<'a>(
     } else {
         prefix
     };
-    if path.len() == 2 && path[0] == "crate" && pkg_root.is_empty() && packages.is_dependency(name)
+    if path.len() == 2
+        && packages
+            .external_package_via_crate_for_source(prefix, source, path)
+            .is_some()
     {
         return Vec::new();
     }
@@ -213,7 +217,7 @@ fn candidates_in_package<'a>(
                 && export.visibility.visible_from(visibility_caller)
                 && !(module.is_empty()
                     && !pkg_root.is_empty()
-                    && pkg_root.first().map(String::as_str) != Some(name.as_str())
+                    && !packages.can_access_root_package(&pkg_root, name.as_str())
                     && export.span.is_some())
         })
         .collect()

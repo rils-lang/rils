@@ -546,3 +546,85 @@ fn main() -> i32 {
         );
     }
 }
+
+#[test]
+fn dual_target_lib_can_use_project_dependencies_and_bin_imports_own_lib() {
+    let ws = TempDir::new("dual-target-dep");
+    let color = ws.root.join("color");
+    let app = ws.root.join("app");
+    fs::create_dir_all(color.join("src")).unwrap();
+    fs::create_dir_all(app.join("src")).unwrap();
+
+    fs::write(
+        color.join("rils.toml"),
+        "[project]\nname = \"color\"\nsrc = \"src\"\n",
+    )
+    .unwrap();
+    fs::write(
+        color.join("src/lib.rils"),
+        "pub mod palette;\nmod rgba8;\npub use crate::rgba8::Rgba8;\n",
+    )
+    .unwrap();
+    fs::write(
+        color.join("src/rgba8.rils"),
+        "pub struct Rgba8 { pub r: i32, pub g: i32, pub b: i32 }\n",
+    )
+    .unwrap();
+    fs::write(
+        color.join("src/palette.rils"),
+        "use super::rgba8::Rgba8;\npub fn crimson() -> Rgba8 { Rgba8 { r: 220, g: 20, b: 60 } }\n",
+    )
+    .unwrap();
+
+    fs::write(
+        app.join("rils.toml"),
+        "[project]\nname = \"app\"\nsrc = \"src\"\n\n[dependencies]\ncolor = { path = \"../color\" }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("src/lib.rils"),
+        r#"
+use color::{Rgba8, palette};
+
+pub fn sum_crimson() -> i32 {
+    let rgb: Rgba8 = palette::crimson();
+    rgb.r + rgb.g + rgb.b
+}
+"#,
+    )
+    .unwrap();
+    let app_main = app.join("src/main.rils");
+    fs::write(
+        &app_main,
+        r#"
+use app::*;
+
+fn main() -> i32 {
+    sum_crimson()
+}
+"#,
+    )
+    .unwrap();
+
+    // 220 + 20 + 60 = 300 across interpreter, VM, and reloaded `.rilsbc`.
+    assert_eq!(eval_all_backends(&app_main), 300);
+
+    // `crate::color` inside dual-target `lib.rils` is still rejected with the migration diagnostic.
+    fs::write(
+        app.join("src/lib.rils"),
+        "use crate::color::palette;\npub fn sum_crimson() -> i32 { palette::crimson().r }\n",
+    )
+    .unwrap();
+    for err in [
+        Engine::new()
+            .eval_file_value(&app_main)
+            .unwrap_err()
+            .to_string(),
+        compile_file(&app_main).err().unwrap().to_string(),
+    ] {
+        assert!(
+            err.contains("external package `color` cannot be referenced via `crate::color`"),
+            "{err}"
+        );
+    }
+}
