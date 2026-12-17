@@ -26,6 +26,16 @@ impl Server {
                 .iter()
                 .find(|symbol| symbol.span.start <= offset && offset <= symbol.span.end)
         });
+        if current_symbol.is_none()
+            && let Some(location) = self.qualified_module_definition(document, offset, false)
+        {
+            return Ok(location);
+        }
+        if current_symbol.is_some_and(|symbol| symbol.kind == SymbolKind::Module)
+            && let Some(location) = self.qualified_module_definition(document, offset, true)
+        {
+            return Ok(location);
+        }
         if builtin_documents
             && current_symbol.is_none()
             && let Some((decl, _)) = self.qualified_builtin_owner(document, offset)
@@ -164,20 +174,6 @@ impl Server {
 
     pub(super) fn references(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
-        if let Some((_, target_uri)) = document
-            .editor
-            .mod_targets
-            .iter()
-            .find(|(span, _)| span.start <= offset && offset <= span.end)
-        {
-            return Ok(json!({
-                "uri": target_uri,
-                "range": {
-                    "start": { "line": 0, "character": 0 },
-                    "end": { "line": 0, "character": 0 }
-                }
-            }));
-        }
         let Some(current_analysis) = analysis(document) else {
             return Ok(json!([]));
         };
@@ -345,20 +341,6 @@ impl Server {
 
     pub(super) fn hover(&self, params: &Value) -> Result<Value, AnyError> {
         let (_uri, document, offset) = self.document_and_offset(params)?;
-        if let Some((_, target_uri)) = document
-            .editor
-            .mod_targets
-            .iter()
-            .find(|(span, _)| span.start <= offset && offset <= span.end)
-        {
-            return Ok(json!({
-                "uri": target_uri,
-                "range": {
-                    "start": { "line": 0, "character": 0 },
-                    "end": { "line": 0, "character": 0 }
-                }
-            }));
-        }
         let Some(analysis) = self.editor_analysis(document) else {
             return Ok(Value::Null);
         };

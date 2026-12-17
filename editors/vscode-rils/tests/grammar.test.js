@@ -196,3 +196,36 @@ test("TextMate number rules highlight hex, octal, binary, and underscore-separat
     assert.ok(float.test(sample), `float rule should accept \`${sample}\``);
   }
 });
+
+test("TextMate path rules leave crate, super, and self to keyword highlighting", () => {
+  const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
+  const namespaceRule = grammar.repository["qualified-paths"].patterns.find(
+    rule => rule.name === "entity.name.namespace.rils"
+  );
+  assert.ok(namespaceRule, "namespace rule must exist");
+  const namespacePattern = new RegExp(namespaceRule.match, "gu");
+
+  const matchAll = sample => Array.from(sample.matchAll(namespacePattern), m => m[0]);
+  assert.deepEqual(
+    matchAll("pub use crate::alpha_color::{AlphaColor, OpaqueColor, PremulColor};"),
+    ["alpha_color"]
+  );
+  assert.deepEqual(matchAll("use super::color_space::Srgb;"), ["color_space"]);
+  assert.deepEqual(matchAll("use self::deep::from_deep;"), ["deep"]);
+  assert.deepEqual(matchAll("use crate_util::super_mod::self_ref::Item;"), [
+    "crate_util",
+    "super_mod",
+    "self_ref",
+  ]);
+
+  const keywordRule = grammar.repository.keywords.patterns.find(
+    rule => rule.name === "keyword.control.rils"
+  );
+  const selfRule = grammar.repository.keywords.patterns.find(
+    rule => rule.name === "keyword.other.self.rils"
+  );
+  assert.ok(new RegExp(keywordRule.match, "u").test("crate"));
+  assert.ok(new RegExp(keywordRule.match, "u").test("super"));
+  assert.ok(new RegExp(selfRule.match, "u").test("self"));
+});
