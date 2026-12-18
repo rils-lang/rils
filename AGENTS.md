@@ -87,7 +87,7 @@
 # 测试与文档
 
 - 语言语义、编译后端或 Analyzer 改动完成后，至少运行 `cargo fmt --check`、`cargo test --workspace` 和 `cargo clippy --workspace --all-targets -- -D warnings`。
-- VS Code 插件改动后运行其 `npm run check`；需要生成安装包时，从仓库根目录运行 `python tools/release-vscode.py`。
+- VS Code 插件改动后运行其 `npm run check`；需要生成安装包时，从仓库根目录运行 `rils run tools/rils-scripts -- release-vscode`。
 - 用户可见语法或语义同步更新 `docs/language/` 中对应章节；其他能力、接口和实现细节更新 `docs/` 下对应专题或所属 crate/工具文档，新增专题同步更新 `docs/README.md`。未来优化和新需求统一记录在根目录 `TODO.md`；字节码边界和格式设计同步更新 `docs/bytecode.md`。
 - 根 `README.md` 保持简洁，只承担基础介绍、最小使用方式与主要文档入口；只有这些内容变化才更新，不因每次新增能力或修复而追加细节。不要堆积 API 清单、迁移进展、测试结果和性能数据；详细内容通过链接引到专题文档。内容分工见 `docs/documentation.md`。
 - 纯文案、链接和导航整理检查路径、链接、示例及当前状态即可，复用已有有效的代码验证，不重新构建整个工作区；涉及未验证的示例或行为变化时，再运行相应检查。

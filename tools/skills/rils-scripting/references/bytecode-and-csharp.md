@@ -71,6 +71,6 @@ the explicit host APIs that document their lifetime and thread rules.
 
 ## Repository layout for C API, C#, and Unity tooling
 
-`rils_capi` and `Rils.CSharp` are maintained in the separate repository `rils-lang/rils-capi`, and the Unity package is maintained in `rils-lang/RilsForUnity`. The main `rils` repository stays host-agnostic and only maintains the core compiler/runtime, Host Contract/Manifest model (`.rilshm` v5), and `tools/generate-unity-bindings.py --project <path-to-RilsForUnity> [--check]`.
+`rils_capi` and `Rils.CSharp` are maintained in the separate repository `rils-lang/rils-capi`, and the Unity package is maintained in `rils-lang/RilsForUnity`. The main `rils` repository stays host-agnostic and only maintains the core compiler/runtime and Host Contract/Manifest model (`.rilshm` v5); Unity binding generation and checks live in `RilsForUnity` (`python Tools/rils_for_unity.py bindings [--check]`).
 
 When modifying C API or C# facade code inside `rils-lang/rils-capi`, use its binding generator (`--check`), native/C# build, and managed/native smoke test scripts. Never bump crate, analyzer, or plugin versions merely to rebuild local artifacts.

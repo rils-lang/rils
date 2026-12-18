@@ -67,7 +67,7 @@ AssetDatabase；后者由 Unity 编译为 Mono/IL2CPP 可直接调用的静态 C
 生成 manifest 不执行 handler，也不创建假的 Unity 对象表。
 
 菜单 `Rils > Generate Unity Bindings` 会同步两类输出并清理各自拥有目录内的过期生成文件；
-`Rils > Check Generated Unity Bindings` 只比较内容，不修改输出。由于 `RilsForUnity` 已在独立仓库维护，从主仓库根目录运行 `python tools/generate-unity-bindings.py --project <path-to-RilsForUnity> [--check]` 时需显式指定 Unity 工程路径。
+`Rils > Check Generated Unity Bindings` 只比较内容，不修改输出。由于 `RilsForUnity` 已在独立仓库维护，命令行生成与校验请直接在该仓库运行其绑定脚本（`python Tools/rils_for_unity.py bindings [--check]`）。
 导入器会用这些 fragment 校验带有 `unity_engine::*` 调用的脚本，并把合并后的 manifest 字节保存到对应的
 `RilsScriptAsset` 主资产。其 `RilsEntryAsset` 子资产共享这些数据，不重复存储。多个 fragment 会按路径排序后合并。这样 Player 运行时只依赖导入资产，不需要访问
 工程根目录的 `.rils` 文件；`.rils/manifest/*.rilshm` 作为动态生成物由集成项目的
