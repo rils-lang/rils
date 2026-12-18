@@ -1,46 +1,42 @@
 use std::env;
 
-fn print_usage() {
-    println!(r#"Rils workspace automation scripts.
+use cli::App;
 
-Usage:
-  rils run tools/rils-scripts -- <SCRIPT> [ARGS...]
-
-Scripts:
-  release-rils    build release artifacts and optionally publish crates
-  release-vscode  validate, package, and optionally publish the VS Code extension
-
-Run `rils run tools/rils-scripts -- <SCRIPT> --help` for script-specific options."#);
+fn root_app() -> App {
+    App::new("rils run tools/rils-scripts --")
+        .about("Rils workspace automation scripts.")
+        .subcommand(
+            "release-rils",
+            "build release artifacts and optionally publish crates",
+        )
+        .subcommand(
+            "release-vscode",
+            "validate, package, and optionally publish the VS Code extension",
+        )
+        .footer("Run `rils run tools/rils-scripts -- <COMMAND> --help` for script-specific options.")
 }
 
 fn main() -> Result<(), string> {
     let args = env::args();
-    if args.len() <= 1usize {
-        print_usage();
+    if args.len() <= 1 || args[1] == "-h" || args[1] == "--help" {
+        println!("{}", root_app().render_help());
         return Ok(());
     }
 
     let command = args[1].as_str();
-    if command == "-h" || command == "--help" {
-        print_usage();
-        return Ok(());
-    }
-
     let mut forwarded: Vec<string> = Vec::new();
-    let mut i = 2usize;
+    let mut i = 2;
     while i < args.len() {
         forwarded.push(args[i].clone());
-        i = i + 1usize;
+        i = i + 1;
     }
 
-    if command == "release-rils" {
-        rils_scripts::release_rils::run(&forwarded)
-    } else if command == "release-vscode" {
-        rils_scripts::release_vscode::run(&forwarded)
-    } else {
-        Err(format!(
+    match command {
+        "release-rils" => rils_scripts::release_rils::run(&forwarded),
+        "release-vscode" => rils_scripts::release_vscode::run(&forwarded),
+        _ => Err(format!(
             "unknown script `{}` (run with `--help` to list available scripts)",
             command
-        ))
+        )),
     }
 }
