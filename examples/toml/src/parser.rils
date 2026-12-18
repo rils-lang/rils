@@ -1,0 +1,516 @@
+use std::collections::HashMap;
+
+use crate::dom::{TomlDoc, TomlNode};
+
+struct Parser {
+    bytes: Vec<u8>,
+    pos: usize,
+    nodes: Vec<TomlNode>,
+    root_id: usize,
+}
+
+fn is_bare_key_byte(b: u8) -> bool {
+    (b >= 0x30u8 && b <= 0x39u8)
+        || (b >= 0x41u8 && b <= 0x5Au8)
+        || (b >= 0x61u8 && b <= 0x7Au8)
+        || b == 0x5Fu8
+        || b == 0x2Du8
+}
+
+impl Parser {
+    fn new(input: &str) -> Parser {
+        let mut bytes: Vec<u8> = Vec::new();
+        for b in input.bytes() {
+            bytes.push(b);
+        }
+        let mut nodes: Vec<TomlNode> = Vec::new();
+        nodes.push(TomlNode::Table(HashMap::new()));
+        Parser {
+            bytes,
+            pos: 0,
+            nodes,
+            root_id: 0,
+        }
+    }
+
+    fn push_node(&mut self, node: TomlNode) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(node);
+        id
+    }
+
+    fn peek(&self) -> Option<u8> {
+        if self.pos < self.bytes.len() {
+            Some(self.bytes[self.pos])
+        } else {
+            None
+        }
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<u8> {
+        let idx = self.pos + offset;
+        if idx < self.bytes.len() {
+            Some(self.bytes[idx])
+        } else {
+            None
+        }
+    }
+
+    fn skip_inline_ws(&mut self) {
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == 0x20u8 || b == 0x09u8 {
+                self.pos = self.pos + 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn skip_comment(&mut self) {
+        if self.peek() == Some(0x23u8) {
+            while self.pos < self.bytes.len() && self.bytes[self.pos] != 0x0Au8 {
+                self.pos = self.pos + 1;
+            }
+        }
+    }
+
+    fn skip_ws_and_comments(&mut self) {
+        loop {
+            while self.pos < self.bytes.len() {
+                let b = self.bytes[self.pos];
+                if b == 0x20u8 || b == 0x09u8 || b == 0x0Au8 || b == 0x0Du8 {
+                    self.pos = self.pos + 1;
+                } else {
+                    break;
+                }
+            }
+            if self.peek() == Some(0x23u8) {
+                self.skip_comment();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn expect_line_end(&mut self) -> Result<(), string> {
+        self.skip_inline_ws();
+        self.skip_comment();
+        match self.peek() {
+            None => Ok(()),
+            Some(0x0Au8) => {
+                self.pos = self.pos + 1;
+                Ok(())
+            }
+            Some(0x0Du8) => {
+                self.pos = self.pos + 1;
+                if self.peek() == Some(0x0Au8) {
+                    self.pos = self.pos + 1;
+                }
+                Ok(())
+            }
+            Some(_) => Err(format!("expected end of line at byte {}", self.pos)),
+        }
+    }
+
+    fn parse_basic_string(&mut self) -> Result<string, string> {
+        let is_multiline = self.peek_at(1) == Some(0x22u8) && self.peek_at(2) == Some(0x22u8);
+        if is_multiline {
+            self.pos = self.pos + 3;
+            if self.peek() == Some(0x0Du8) && self.peek_at(1) == Some(0x0Au8) {
+                self.pos = self.pos + 2;
+            } else if self.peek() == Some(0x0Au8) {
+                self.pos = self.pos + 1;
+            }
+        } else {
+            self.pos = self.pos + 1;
+        }
+        let mut out: Vec<u8> = Vec::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if is_multiline {
+                if b == 0x22u8 && self.peek_at(1) == Some(0x22u8) && self.peek_at(2) == Some(0x22u8)
+                {
+                    self.pos = self.pos + 3;
+                    return Ok(string::from_utf8(out)?);
+                }
+            } else if b == 0x22u8 {
+                self.pos = self.pos + 1;
+                return Ok(string::from_utf8(out)?);
+            } else if b == 0x0Au8 || b == 0x0Du8 {
+                return Err(format!("unterminated TOML string at byte {}", self.pos));
+            }
+            self.pos = self.pos + 1;
+            if b == 0x5Cu8 {
+                if self.pos >= self.bytes.len() {
+                    return Err("unterminated escape sequence in TOML string".to_string());
+                }
+                let esc = self.bytes[self.pos];
+                self.pos = self.pos + 1;
+                if esc == 0x22u8 || esc == 0x5Cu8 {
+                    out.push(esc);
+                } else if esc == 0x62u8 {
+                    out.push(0x08u8);
+                } else if esc == 0x66u8 {
+                    out.push(0x0Cu8);
+                } else if esc == 0x6Eu8 {
+                    out.push(0x0Au8);
+                } else if esc == 0x72u8 {
+                    out.push(0x0Du8);
+                } else if esc == 0x74u8 {
+                    out.push(0x09u8);
+                } else if is_multiline && (esc == 0x0Au8 || esc == 0x0Du8 || esc == 0x20u8 || esc == 0x09u8) {
+                    while self.pos < self.bytes.len() {
+                        let ws = self.bytes[self.pos];
+                        if ws == 0x20u8 || ws == 0x09u8 || ws == 0x0Au8 || ws == 0x0Du8 {
+                            self.pos = self.pos + 1;
+                        } else {
+                            break;
+                        }
+                    }
+                } else {
+                    return Err(format!("unknown TOML escape byte {} at {}", esc, self.pos));
+                }
+            } else {
+                out.push(b);
+            }
+        }
+        Err("unterminated TOML string".to_string())
+    }
+
+    fn parse_literal_string(&mut self) -> Result<string, string> {
+        let is_multiline = self.peek_at(1) == Some(0x27u8) && self.peek_at(2) == Some(0x27u8);
+        if is_multiline {
+            self.pos = self.pos + 3;
+            if self.peek() == Some(0x0Du8) && self.peek_at(1) == Some(0x0Au8) {
+                self.pos = self.pos + 2;
+            } else if self.peek() == Some(0x0Au8) {
+                self.pos = self.pos + 1;
+            }
+        } else {
+            self.pos = self.pos + 1;
+        }
+        let mut out: Vec<u8> = Vec::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if is_multiline {
+                if b == 0x27u8 && self.peek_at(1) == Some(0x27u8) && self.peek_at(2) == Some(0x27u8)
+                {
+                    self.pos = self.pos + 3;
+                    return Ok(string::from_utf8(out)?);
+                }
+            } else if b == 0x27u8 {
+                self.pos = self.pos + 1;
+                return Ok(string::from_utf8(out)?);
+            } else if b == 0x0Au8 || b == 0x0Du8 {
+                return Err(format!("unterminated TOML literal string at byte {}", self.pos));
+            }
+            out.push(b);
+            self.pos = self.pos + 1;
+        }
+        Err("unterminated TOML literal string".to_string())
+    }
+
+    fn parse_key_segment(&mut self) -> Result<string, string> {
+        self.skip_inline_ws();
+        let Some(b) = self.peek() else {
+            return Err("unexpected end of TOML while reading key".to_string());
+        };
+        if b == 0x22u8 {
+            self.parse_basic_string()
+        } else if b == 0x27u8 {
+            self.parse_literal_string()
+        } else if is_bare_key_byte(b) {
+            let mut out: Vec<u8> = Vec::new();
+            while self.pos < self.bytes.len() && is_bare_key_byte(self.bytes[self.pos]) {
+                out.push(self.bytes[self.pos]);
+                self.pos = self.pos + 1;
+            }
+            Ok(string::from_utf8(out)?)
+        } else {
+            Err(format!("invalid TOML key byte {} at offset {}", b, self.pos))
+        }
+    }
+
+    fn parse_key_path(&mut self) -> Result<Vec<string>, string> {
+        let mut path = vec![self.parse_key_segment()?];
+        loop {
+            self.skip_inline_ws();
+            if self.peek() == Some(0x2Eu8) {
+                self.pos = self.pos + 1;
+                path.push(self.parse_key_segment()?);
+            } else {
+                break;
+            }
+        }
+        Ok(path)
+    }
+
+    fn ensure_subtable(&mut self, table_id: usize, key: &str) -> Result<usize, string> {
+        let existing = match &self.nodes[table_id] {
+            TomlNode::Table(map) => map.get_cloned(key),
+            _ => return Err(format!("cannot index `{}` into non-table TOML node", key)),
+        };
+        if let Some(child_id) = existing {
+            match &self.nodes[child_id] {
+                TomlNode::Table(_) => return Ok(child_id),
+                TomlNode::Array(items) => {
+                    if let Some(last) = items.last() {
+                        if matches!(&self.nodes[*last], TomlNode::Table(_)) {
+                            return Ok(*last);
+                        }
+                    }
+                    return Err(format!("TOML key `{}` is not a table", key));
+                }
+                _ => return Err(format!("TOML key `{}` is already defined as a non-table", key)),
+            }
+        }
+        let new_id = self.push_node(TomlNode::Table(HashMap::new()));
+        if let TomlNode::Table(map) = &mut self.nodes[table_id] {
+            map.insert(key.to_string(), new_id);
+        }
+        Ok(new_id)
+    }
+
+    fn navigate_table_path(&mut self, start_table: usize, path: &Vec<string>) -> Result<usize, string> {
+        let mut current = start_table;
+        for segment in path {
+            current = self.ensure_subtable(current, segment.as_str())?;
+        }
+        Ok(current)
+    }
+
+    fn append_array_table(&mut self, path: &Vec<string>) -> Result<usize, string> {
+        let mut current = self.root_id;
+        let mut idx = 0;
+        while idx + 1 < path.len() {
+            current = self.ensure_subtable(current, path[idx].as_str())?;
+            idx = idx + 1;
+        }
+        let leaf = path[path.len() - 1].as_str();
+        let existing = match &self.nodes[current] {
+            TomlNode::Table(map) => map.get_cloned(leaf),
+            _ => return Err(format!("cannot create [[{}]] inside non-table", leaf)),
+        };
+        let array_id = match existing {
+            Some(id) => {
+                if !matches!(&self.nodes[id], TomlNode::Array(_)) {
+                    return Err(format!("TOML key `{}` is not an array of tables", leaf));
+                }
+                id
+            }
+            None => {
+                let id = self.push_node(TomlNode::Array(Vec::new()));
+                if let TomlNode::Table(map) = &mut self.nodes[current] {
+                    map.insert(leaf.to_string(), id);
+                }
+                id
+            }
+        };
+        let entry_id = self.push_node(TomlNode::Table(HashMap::new()));
+        if let TomlNode::Array(items) = &mut self.nodes[array_id] {
+            items.push(entry_id);
+        }
+        Ok(entry_id)
+    }
+
+    fn insert_key_path(&mut self, table_id: usize, path: &Vec<string>, value_id: usize) -> Result<(), string> {
+        let mut current = table_id;
+        let mut idx = 0;
+        while idx + 1 < path.len() {
+            current = self.ensure_subtable(current, path[idx].as_str())?;
+            idx = idx + 1;
+        }
+        let leaf = path[path.len() - 1].as_str();
+        match &mut self.nodes[current] {
+            TomlNode::Table(map) => {
+                map.insert(leaf.to_string(), value_id);
+                Ok(())
+            }
+            _ => Err(format!("cannot assign `{}` on non-table TOML node", leaf)),
+        }
+    }
+
+    fn parse_value(&mut self) -> Result<usize, string> {
+        self.skip_inline_ws();
+        let Some(b) = self.peek() else {
+            return Err("unexpected end of TOML while reading value".to_string());
+        };
+        if b == 0x22u8 {
+            let text = self.parse_basic_string()?;
+            Ok(self.push_node(TomlNode::Str(text)))
+        } else if b == 0x27u8 {
+            let text = self.parse_literal_string()?;
+            Ok(self.push_node(TomlNode::Str(text)))
+        } else if b == 0x5Bu8 {
+            self.parse_array()
+        } else if b == 0x7Bu8 {
+            self.parse_inline_table()
+        } else {
+            self.parse_scalar()
+        }
+    }
+
+    fn parse_array(&mut self) -> Result<usize, string> {
+        self.pos = self.pos + 1; // '['
+        let mut items: Vec<usize> = Vec::new();
+        loop {
+            self.skip_ws_and_comments();
+            if self.peek() == Some(0x5Du8) {
+                self.pos = self.pos + 1;
+                break;
+            }
+            let item = self.parse_value()?;
+            items.push(item);
+            self.skip_ws_and_comments();
+            match self.peek() {
+                Some(0x2Cu8) => {
+                    self.pos = self.pos + 1;
+                }
+                Some(0x5Du8) => {
+                    self.pos = self.pos + 1;
+                    break;
+                }
+                _ => return Err(format!("expected `,` or `]` in TOML array at byte {}", self.pos)),
+            }
+        }
+        Ok(self.push_node(TomlNode::Array(items)))
+    }
+
+    fn parse_inline_table(&mut self) -> Result<usize, string> {
+        self.pos = self.pos + 1; // '{'
+        let table_id = self.push_node(TomlNode::Table(HashMap::new()));
+        self.skip_inline_ws();
+        if self.peek() == Some(0x7Du8) {
+            self.pos = self.pos + 1;
+            return Ok(table_id);
+        }
+        loop {
+            self.skip_inline_ws();
+            if self.peek() == Some(0x7Du8) {
+                self.pos = self.pos + 1;
+                break;
+            }
+            let key_path = self.parse_key_path()?;
+            self.skip_inline_ws();
+            if self.peek() != Some(0x3Du8) {
+                return Err(format!("expected `=` in inline table at byte {}", self.pos));
+            }
+            self.pos = self.pos + 1;
+            let value_id = self.parse_value()?;
+            self.insert_key_path(table_id, &key_path, value_id)?;
+            self.skip_inline_ws();
+            match self.peek() {
+                Some(0x2Cu8) => {
+                    self.pos = self.pos + 1;
+                }
+                Some(0x7Du8) => {
+                    self.pos = self.pos + 1;
+                    break;
+                }
+                _ => {
+                    return Err(format!(
+                        "expected `,` or `}}` in inline table at byte {}",
+                        self.pos
+                    ));
+                }
+            }
+        }
+        Ok(table_id)
+    }
+
+    fn parse_scalar(&mut self) -> Result<usize, string> {
+        let mut raw_bytes: Vec<u8> = Vec::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == 0x20u8
+                || b == 0x09u8
+                || b == 0x0Au8
+                || b == 0x0Du8
+                || b == 0x2Cu8
+                || b == 0x5Du8
+                || b == 0x7Du8
+                || b == 0x23u8
+            {
+                break;
+            }
+            raw_bytes.push(b);
+            self.pos = self.pos + 1;
+        }
+        if raw_bytes.is_empty() {
+            return Err(format!("expected TOML value at byte {}", self.pos));
+        }
+        let raw = string::from_utf8(raw_bytes)?;
+        if raw == "true" {
+            return Ok(self.push_node(TomlNode::Bool(true)));
+        }
+        if raw == "false" {
+            return Ok(self.push_node(TomlNode::Bool(false)));
+        }
+        let cleaned = raw.replace("_", "");
+        if cleaned.contains(".") || cleaned.contains("e") || cleaned.contains("E") {
+            return Ok(self.push_node(TomlNode::Float(cleaned)));
+        }
+        match cleaned.parse::<i64>() {
+            Ok(n) => Ok(self.push_node(TomlNode::Int(n))),
+            Err(_) => Err(format!("invalid TOML scalar `{}` at byte {}", raw, self.pos)),
+        }
+    }
+
+    fn parse_document(&mut self) -> Result<(), string> {
+        let mut current_table = self.root_id;
+        loop {
+            self.skip_ws_and_comments();
+            let Some(b) = self.peek() else {
+                break;
+            };
+            if b == 0x5Bu8 {
+                if self.peek_at(1) == Some(0x5Bu8) {
+                    self.pos = self.pos + 2;
+                    let path = self.parse_key_path()?;
+                    self.skip_inline_ws();
+                    if self.peek() != Some(0x5Du8) || self.peek_at(1) != Some(0x5Du8) {
+                        return Err(format!(
+                            "expected `]]` after array-of-tables header at byte {}",
+                            self.pos
+                        ));
+                    }
+                    self.pos = self.pos + 2;
+                    self.expect_line_end()?;
+                    current_table = self.append_array_table(&path)?;
+                } else {
+                    self.pos = self.pos + 1;
+                    let path = self.parse_key_path()?;
+                    self.skip_inline_ws();
+                    if self.peek() != Some(0x5Du8) {
+                        return Err(format!(
+                            "expected `]` after table header at byte {}",
+                            self.pos
+                        ));
+                    }
+                    self.pos = self.pos + 1;
+                    self.expect_line_end()?;
+                    let root_id = self.root_id;
+                    current_table = self.navigate_table_path(root_id, &path)?;
+                }
+            } else {
+                let key_path = self.parse_key_path()?;
+                self.skip_inline_ws();
+                if self.peek() != Some(0x3Du8) {
+                    return Err(format!("expected `=` after TOML key at byte {}", self.pos));
+                }
+                self.pos = self.pos + 1;
+                let value_id = self.parse_value()?;
+                self.expect_line_end()?;
+                self.insert_key_path(current_table, &key_path, value_id)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn parse(input: &str) -> Result<TomlDoc, string> {
+    let mut parser = Parser::new(input);
+    parser.parse_document()?;
+    Ok(TomlDoc::new(parser.nodes, parser.root_id))
+}

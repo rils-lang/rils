@@ -73,7 +73,7 @@ rils host-manifest compile host-contract.json -o rils-host.rilshm
 To validate and package the extension into `dist/` from the repository root:
 
 ```console
-python tools/release-vscode.py
+rils run tools/rils-scripts -- release-vscode
 ```
 
 The script detects the current platform by default. Pass a supported VS Code
@@ -88,7 +88,7 @@ metadata in a temporary directory, does not publish the package, and writes the
 VSIX to `dist/` as usual:
 
 ```console
-python tools/release-vscode.py --allow-dirty --skip-install --preview-version 0.5.0-preview.0
+rils run tools/rils-scripts -- release-vscode --allow-dirty --skip-install --preview-version 0.5.0-preview.0
 ```
 
 Use a numeric preview suffix when publishing several local builds so VS Code can

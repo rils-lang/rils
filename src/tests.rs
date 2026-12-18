@@ -3436,6 +3436,10 @@ fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
             "telemetry_pipeline/src/main.rils",
             Value::from(crate::value::native_i32(7703)),
         ),
+        (
+            "toml/src/main.rils",
+            Value::from(crate::value::native_i32(23)),
+        ),
     ]
 }
 

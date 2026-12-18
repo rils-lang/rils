@@ -288,11 +288,10 @@ pub fn run(args: &Vec<string>) -> Result<(), string> {
     }
     fs::create_dir_all(&artifact_dir)?;
 
-    let suite_script = root.join("tools").join("generate-test-suites.py");
     let package_script = root.join("tools").join("package-rils.py");
 
     run_command(&root, &cargo, &["fmt", "--check"], false)?;
-    run_command(&root, &python, &[&suite_script, "--check"], false)?;
+    crate::generate_test_suites::run(&vec!["--check".to_string()])?;
     run_command(&root, &cargo, &["test", "--workspace"], false)?;
     run_command(
         &root,
