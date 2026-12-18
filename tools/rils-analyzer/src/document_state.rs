@@ -41,14 +41,44 @@ impl Server {
         version: Option<i32>,
     ) -> Result<(), AnyError> {
         let uri = normalize_document_uri(&uri);
-        let discovered = match self.discover_document_project(&uri) {
-            Ok(discovered) => discovered,
+        let loaded = match self.ensure_project_loaded_for_uri(&uri) {
+            Ok(loaded) => loaded,
             Err(error) => {
                 self.show_workspace_error(error.to_string())?;
                 false
             }
         };
-        self.analyze_document_update(uri, text, version, discovered)
+        let discovered = if loaded {
+            false
+        } else {
+            match self.discover_document_project(&uri) {
+                Ok(discovered) => discovered,
+                Err(error) => {
+                    self.show_workspace_error(error.to_string())?;
+                    false
+                }
+            }
+        };
+        if let Some(doc) = self.documents.get_mut(&uri) {
+            doc.editor.is_open = true;
+        }
+        let project_changed = loaded || discovered;
+        let unchanged =
+            !project_changed && self.documents.get(&uri).is_some_and(|doc| doc.text == text);
+        self.analyze_document_update(uri.clone(), text, version, project_changed)?;
+        if let Some(doc) = self.documents.get_mut(&uri) {
+            doc.editor.is_open = true;
+        }
+        // If this workspace file was already analyzed without method hovers while unopened,
+        // upgrade its cached analysis from the current project snapshot without reanalyzing.
+        if unchanged
+            && let Some(source_id) = self.documents.get(&uri).map(|doc| doc.source_id)
+            && let Ok(prepared) = self.analyze_source(source_id, None)
+            && let Some(doc) = self.documents.get_mut(&uri)
+        {
+            doc.analysis = Ok(prepared);
+        }
+        Ok(())
     }
 
     pub(super) fn update_document(&mut self, uri: String, text: String) -> Result<(), AnyError> {
@@ -70,6 +100,9 @@ impl Server {
     pub(super) fn close_document(&mut self, uri: String) -> Result<(), AnyError> {
         let uri = normalize_document_uri(&uri);
         if self.workspace_documents.contains(&uri) {
+            if let Some(doc) = self.documents.get_mut(&uri) {
+                doc.editor.is_open = false;
+            }
             let path = file_uri_to_path(&uri)
                 .ok_or_else(|| invalid_data("workspace document must have a file URI"))?;
             match fs::read_to_string(&path) {

@@ -177,10 +177,15 @@ fn analyze_project_snapshot(
             },
         )
     };
+    let has_prelude = syntax.roots().len() != 0;
     let mut first_pass = cache.as_deref_mut().map(|cache| {
-        cache
-            .first
-            .for_exports(&pass1_shared.exports, &units, &cache.unit_deps)
+        cache.first.for_exports(
+            &pass1_shared.exports,
+            &units,
+            &cache.unit_deps,
+            modules,
+            has_prelude,
+        )
     });
     let mut resolved_exports = inherited_exports.clone();
     let mut inferred_signatures = Vec::new();
@@ -263,9 +268,13 @@ fn analyze_project_snapshot(
     };
     let mut documents = HashMap::new();
     let mut second_pass = cache.as_deref_mut().map(|cache| {
-        cache
-            .second
-            .for_exports(&pass2_shared.exports, &units, &cache.unit_deps)
+        cache.second.for_exports(
+            &pass2_shared.exports,
+            &units,
+            &cache.unit_deps,
+            modules,
+            has_prelude,
+        )
     });
     for (index, unit @ (source, _, program)) in units.iter().enumerate() {
         let analysis = Pass::analyze(second_pass.as_deref_mut(), index, || {

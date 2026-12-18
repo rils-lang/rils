@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 #[derive(Debug)]
 struct LazyDocument {
-    raw: DocumentAnalysis,
+    raw: Arc<DocumentAnalysis>,
     prepared: OnceLock<Arc<DocumentAnalysis>>,
 }
 
@@ -16,7 +16,7 @@ impl Clone for LazyDocument {
             let _ = prepared.set(Arc::clone(doc));
         }
         Self {
-            raw: self.raw.clone(),
+            raw: Arc::clone(&self.raw),
             prepared,
         }
     }
@@ -90,14 +90,8 @@ impl ProjectSemanticSnapshot {
     pub fn analysis(&self) -> &DocumentAnalysis {
         &self.analysis
     }
-    /// Final project semantics belonging to occurrences in this source. Parse
-    /// errors for the current text must be checked separately by the caller.
-    pub fn document(&self, source: SourceId) -> Option<&Arc<DocumentAnalysis>> {
-        // Compiler-only consumers need the aggregate and do not pay for views.
-        // Method hover preparation runs lazily per requested source document so
-        // editing one file never pays to resolve hovers across unchanged modules.
-        let entry = self
-            .documents
+    fn lazy_document(&self, source: SourceId) -> Option<&LazyDocument> {
+        self.documents
             .get_or_init(|| {
                 self.analysis
                     .clone()
@@ -107,16 +101,32 @@ impl ProjectSemanticSnapshot {
                         (
                             source,
                             LazyDocument {
-                                raw,
+                                raw: Arc::new(raw),
                                 prepared: OnceLock::new(),
                             },
                         )
                     })
                     .collect()
             })
-            .get(&source)?;
+            .get(&source)
+    }
+
+    /// Final project semantics belonging to occurrences in this source, without running
+    /// method-hover preparation. Suitable for background diagnostics on unopened files.
+    pub fn document_raw(&self, source: SourceId) -> Option<&Arc<DocumentAnalysis>> {
+        let entry = self.lazy_document(source)?;
+        Some(entry.prepared.get().unwrap_or(&entry.raw))
+    }
+
+    /// Final project semantics belonging to occurrences in this source. Parse
+    /// errors for the current text must be checked separately by the caller.
+    pub fn document(&self, source: SourceId) -> Option<&Arc<DocumentAnalysis>> {
+        // Compiler-only consumers need the aggregate and do not pay for views.
+        // Method hover preparation runs lazily per requested source document so
+        // editing one file never pays to resolve hovers across unchanged modules.
+        let entry = self.lazy_document(source)?;
         Some(entry.prepared.get_or_init(|| {
-            let mut analysis = entry.raw.clone();
+            let mut analysis = (*entry.raw).clone();
             if !source.is_generated() {
                 analysis.prepare_method_hovers(&self.declarations);
             }

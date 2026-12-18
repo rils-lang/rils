@@ -223,3 +223,95 @@ fn workspace_loads_dependency_contributed_host_manifests() {
 
     let _ = fs::remove_dir_all(&temp_root);
 }
+
+#[test]
+fn monorepo_loads_lazily_and_loose_file_edits_stay_single_file() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .unwrap();
+    let root_uri = path_to_file_uri(repository);
+    let (connection, client) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: HashMap::new(),
+        workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+    let initialization = json!({ "rootUri": root_uri });
+    server.load_projects(&initialization).unwrap();
+    server.load_host_manifests(&initialization).unwrap();
+    server.load_workspace().unwrap();
+
+    // Large multi-project repositories must NOT eagerly load every fixture project or loose file.
+    assert!(
+        server.documents.is_empty(),
+        "monorepo startup should defer loading unopened projects, loaded {} docs",
+        server.documents.len()
+    );
+
+    // Opening and editing a loose file (`examples/hello.rils`) must analyze only that file.
+    let hello_path = repository.join("examples/hello.rils");
+    let hello_uri = path_to_file_uri(&hello_path);
+    let hello_text = fs::read_to_string(&hello_path).unwrap();
+    server
+        .handle_notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({
+                "textDocument": { "uri": hello_uri, "version": 1, "text": hello_text }
+            }),
+        ))
+        .unwrap();
+    assert_eq!(server.documents.len(), 1);
+    while client.receiver.try_recv().is_ok() {}
+
+    server
+        .handle_notification(Notification::new(
+            "textDocument/didChange".into(),
+            json!({
+                "textDocument": { "uri": hello_uri, "version": 2 },
+                "contentChanges": [{ "text": format!("{hello_text}\n// single-file edit\n") }]
+            }),
+        ))
+        .unwrap();
+    let mut diag_uris = Vec::new();
+    while let Ok(Message::Notification(note)) = client.receiver.try_recv() {
+        if note.method == "textDocument/publishDiagnostics"
+            && let Some(uri) = note.params["uri"].as_str()
+        {
+            diag_uris.push(uri.to_owned());
+        }
+    }
+    assert_eq!(
+        diag_uris,
+        vec![hello_uri.clone()],
+        "loose file edit must publish diagnostics only for the edited file"
+    );
+
+    // Opening a nested configured project (`examples/base64`) lazily loads only that project.
+    let codec_path = repository.join("examples/base64/src/codec.rils");
+    let codec_uri = path_to_file_uri(&codec_path);
+    let codec_text = fs::read_to_string(&codec_path).unwrap();
+    server
+        .handle_notification(Notification::new(
+            "textDocument/didOpen".into(),
+            json!({
+                "textDocument": { "uri": codec_uri, "version": 1, "text": codec_text }
+            }),
+        ))
+        .unwrap();
+    // hello.rils + base64's 3 files (main, codec, vectors)
+    assert_eq!(server.documents.len(), 4);
+    assert!(
+        server.documents[&codec_uri]
+            .analysis
+            .as_ref()
+            .unwrap()
+            .diagnostics
+            .is_empty()
+    );
+}

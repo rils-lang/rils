@@ -2,26 +2,85 @@
 use super::*;
 
 impl Server {
+    pub(super) fn is_project_loaded(&self, project: &Project) -> bool {
+        self.compilation
+            .project_id(&project_session_name(project))
+            .and_then(|id| self.compilation.project_syntax(id))
+            .is_some_and(|syntax| syntax.modules().len() > 0 || syntax.roots().len() > 0)
+    }
+
     pub(super) fn projects_affected_by_source(&self, source: SourceId) -> Option<HashSet<PathBuf>> {
         let uri = &self.compilation.sources().source_file(source)?.name;
+        let owner = self
+            .project_for_source(source)
+            .map(|p| p.root().to_path_buf());
         let mut affected = HashSet::new();
         if let Some(path) = file_uri_to_path(uri) {
             for project in &self.projects {
-                if project.contains_source_file(&path) {
+                if workspace_loading::is_loose_legacy_project(project) {
+                    continue;
+                }
+                let is_owner = owner.as_deref() == Some(project.root());
+                if (is_owner || self.is_project_loaded(project))
+                    && project.contains_source_file(&path)
+                {
                     affected.insert(project.root().to_path_buf());
                 }
             }
         }
         if affected.is_empty()
             && let Some(owner) = self.project_for_source(source)
+            && !workspace_loading::is_loose_legacy_project(owner)
         {
             affected.insert(owner.root().to_path_buf());
         }
         (!affected.is_empty()).then_some(affected)
     }
 
+    #[cfg(test)]
     pub(super) fn reanalyze_documents(&mut self) {
-        self.reanalyze_selected_projects(None);
+        let selected: HashSet<PathBuf> = self
+            .projects
+            .iter()
+            .filter(|project| !workspace_loading::is_loose_legacy_project(project))
+            .map(|project| project.root().to_path_buf())
+            .collect();
+        self.reanalyze_selected_projects(Some(&selected));
+    }
+
+    pub(super) fn reanalyze_loaded_projects(&mut self) {
+        let loaded: HashSet<PathBuf> = self
+            .projects
+            .iter()
+            .filter(|project| {
+                !workspace_loading::is_loose_legacy_project(project)
+                    && self.is_project_loaded(project)
+            })
+            .map(|project| project.root().to_path_buf())
+            .collect();
+        if !loaded.is_empty() {
+            self.reanalyze_selected_projects(Some(&loaded));
+        }
+        // Reanalyze any open loose documents that do not belong to a structured project.
+        let loose_open: Vec<(String, SourceId)> = self
+            .documents
+            .iter()
+            .filter(|(_, doc)| {
+                doc.editor.is_open
+                    && self
+                        .project_for_source(doc.source_id)
+                        .is_none_or(workspace_loading::is_loose_legacy_project)
+            })
+            .map(|(uri, doc)| (uri.clone(), doc.source_id))
+            .collect();
+        for (uri, source_id) in loose_open {
+            let analysis = self.analyze_source(source_id, Some(&HashMap::new()));
+            let mod_targets = self.standalone_mod_targets(&uri, source_id);
+            if let Some(doc) = self.documents.get_mut(&uri) {
+                doc.analysis = analysis;
+                doc.editor.mod_targets = mod_targets;
+            }
+        }
     }
 
     pub(super) fn reanalyze_selected_projects(&mut self, selected: Option<&HashSet<PathBuf>>) {
@@ -31,6 +90,14 @@ impl Server {
                     .project_for_source(document.source_id)
                     .is_some_and(|project| selected.contains(project.root()))
             }) {
+                continue;
+            }
+            if self
+                .compilation
+                .sources()
+                .source_text(document.source_id)
+                .is_some_and(|existing| existing == document.text)
+            {
                 continue;
             }
             let capabilities = self
@@ -46,6 +113,7 @@ impl Server {
             );
         }
         let mod_meta = self.rebuild_project_semantics(selected);
+        let any_open = self.documents.values().any(|doc| doc.editor.is_open);
         let analyses = self
             .documents
             .values()
@@ -56,9 +124,10 @@ impl Server {
                 })
             })
             .map(|document| {
+                let prepare_hovers = document.editor.is_open || !any_open;
                 (
                     document.source_id,
-                    self.analyze_source(document.source_id, None),
+                    self.analyze_source_with_hovers(document.source_id, None, prepare_hovers),
                 )
             })
             .collect::<HashMap<_, _>>();
@@ -66,6 +135,7 @@ impl Server {
             if let Some(analysis) = analyses.get(&document.source_id) {
                 let mut analysis = analysis.clone();
                 let mut editor = server_state::EditorCache::default();
+                editor.is_open = document.editor.is_open;
                 if let Some(meta) = mod_meta.get(&document.source_id) {
                     editor.mod_targets = meta.mod_targets.clone();
                     if !meta.diagnostics.is_empty()
@@ -92,13 +162,12 @@ impl Server {
         if selected.is_none() {
             self.compilation.clear_projects();
         }
-        for project in &self.projects {
-            self.compilation
-                .register_project(project_session_name(project));
-        }
         let mut all_meta: HashMap<SourceId, mod_tree::SourceModTreeMeta> = HashMap::new();
         for project_idx in 0..self.projects.len() {
             let project = self.projects[project_idx].clone();
+            if workspace_loading::is_loose_legacy_project(&project) {
+                continue;
+            }
             if selected.is_some_and(|selected| !selected.contains(project.root())) {
                 continue;
             }
@@ -141,7 +210,10 @@ impl Server {
         let mut pending = self
             .projects
             .iter()
-            .filter(|project| selected.is_none_or(|selected| selected.contains(project.root())))
+            .filter(|project| {
+                !workspace_loading::is_loose_legacy_project(project)
+                    && selected.is_none_or(|selected| selected.contains(project.root()))
+            })
             .collect::<Vec<_>>();
         while !pending.is_empty() {
             let ready = pending.iter().position(|project| {

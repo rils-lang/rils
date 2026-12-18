@@ -333,3 +333,60 @@ fn project_cache_tracks_root_syntax_sources_without_a_module_registration() {
         assert!(session.project_snapshot(id, &host).is_none());
     }
 }
+
+#[test]
+fn root_crate_edits_keep_external_dependency_valid_and_support_raw_document_views() {
+    let mut session = CompilationSession::default();
+    let app = session.register_project("app");
+    let dep_source = session
+        .sources_mut()
+        .set_source("dep/lib.rils", "pub fn answer() -> i32 { 42 }");
+    let main_source = session
+        .sources_mut()
+        .set_source("src/main.rils", "fn main() -> i32 { dep::answer() }");
+    let dep_mod = {
+        let project = session.project_mut(app).unwrap();
+        let id = project.register("dep", dep_source);
+        project.register_dependency_source(dep_source, "dep");
+        id
+    };
+    let main_mod = session.project_mut(app).unwrap().register("", main_source);
+    let dep_program = session.sources().parse(dep_source).unwrap();
+    let main_program = session.sources().parse(main_source).unwrap();
+    {
+        let syntax = session.project_syntax_mut(app).unwrap();
+        syntax.insert_module(dep_mod, dep_program.clone());
+        syntax.insert_module(main_mod, main_program);
+    }
+
+    let host = HostContract::new();
+    let first = session.analyze_project_cached(app, &host).unwrap();
+    assert!(first.analysis().diagnostics.is_empty());
+    assert!(first.document_raw(dep_source).is_some());
+    assert!(first.document(main_source).is_some());
+
+    // Add a new function at root `""` (`main.rils`) — must reanalyze root without erroring
+    // or breaking the external dependency package `dep`.
+    session.update_source(
+        main_source,
+        "src/main.rils",
+        "fn helper(x: i32) -> i32 { x + 1 }\nfn main() -> i32 { helper(dep::answer()) }",
+        ParseCapabilities::USER,
+    );
+    let updated_main = session.sources().parse(main_source).unwrap();
+    {
+        let syntax = session.project_syntax_mut(app).unwrap();
+        syntax.insert_module(dep_mod, dep_program);
+        syntax.insert_module(main_mod, updated_main);
+    }
+    let second = session.analyze_project_cached(app, &host).unwrap();
+    assert!(second.analysis().diagnostics.is_empty());
+    assert!(
+        second
+            .document_raw(dep_source)
+            .unwrap()
+            .diagnostics
+            .is_empty()
+    );
+    assert!(second.document(main_source).unwrap().diagnostics.is_empty());
+}

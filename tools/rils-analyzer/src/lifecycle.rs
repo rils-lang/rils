@@ -170,7 +170,7 @@ impl Server {
                             }),
                         )))?;
                 }
-                self.reanalyze_documents();
+                self.reanalyze_loaded_projects();
                 self.publish_all_diagnostics()?;
             }
             _ => {}

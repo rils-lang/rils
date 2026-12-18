@@ -35,9 +35,27 @@ impl ModuleCache {
         graph: &ModuleGraph,
         host: String,
     ) {
+        let has_prelude = syntax.roots().len() != 0;
+        let unit_is_prelude: Vec<bool> = (0..units.len()).map(|i| has_prelude && i == 0).collect();
+        let unit_packages: Vec<Option<&str>> = units
+            .iter()
+            .enumerate()
+            .map(|(i, (source, _, _))| {
+                if unit_is_prelude[i] {
+                    None
+                } else {
+                    graph
+                        .module_for_source(*source)
+                        .and_then(|module| graph.package_name(module.id))
+                }
+            })
+            .collect();
         let new_deps: Vec<UnitDependencies> = units
             .iter()
-            .map(|(_, path, program)| UnitDependencies::extract(path, program))
+            .enumerate()
+            .map(|(i, (_, path, program))| {
+                UnitDependencies::extract(path, unit_is_prelude[i], program)
+            })
             .collect();
 
         let structurally_same = self.graph == *graph
@@ -69,7 +87,14 @@ impl ModuleCache {
             let affected = if changed_decl_indices.is_empty() {
                 HashSet::new()
             } else {
-                compute_affected_units(units, &self.units, &new_deps, &changed_decl_indices)
+                compute_affected_units(
+                    units,
+                    &self.units,
+                    &new_deps,
+                    &unit_packages,
+                    &unit_is_prelude,
+                    &changed_decl_indices,
+                )
             };
             for (i, (_, _, program)) in units.iter().enumerate() {
                 if affected.contains(&i) || self.units[i].2 != *program {
@@ -229,6 +254,8 @@ impl Pass {
         exports: &ExportTable,
         units: &[Unit],
         unit_deps: &[UnitDependencies],
+        graph: &ModuleGraph,
+        has_prelude: bool,
     ) -> &mut Self {
         if self.exports != *exports {
             let mut changed_keys: HashSet<&str> = HashSet::new();
@@ -242,19 +269,27 @@ impl Pass {
                     changed_keys.insert(key.as_str());
                 }
             }
-            if changed_keys.contains("") {
-                self.units.fill(None);
-            } else {
-                for (i, ((_, path, _), deps)) in units.iter().zip(unit_deps).enumerate() {
-                    if self.units[i].is_none() {
-                        continue;
-                    }
-                    let own_path = path.join("::");
-                    if changed_keys.contains(own_path.as_str())
-                        || changed_keys.iter().any(|k| deps.depends_on_module(k))
-                    {
-                        self.units[i] = None;
-                    }
+            let root_changed = changed_keys.contains("");
+            for (i, ((source, path, _), deps)) in units.iter().zip(unit_deps).enumerate() {
+                if self.units[i].is_none() {
+                    continue;
+                }
+                let is_external_dep = !(has_prelude && i == 0)
+                    && graph
+                        .module_for_source(*source)
+                        .and_then(|module| graph.package_name(module.id))
+                        .is_some();
+                if root_changed && !is_external_dep {
+                    self.units[i] = None;
+                    continue;
+                }
+                let own_path = path.join("::");
+                if changed_keys.contains(own_path.as_str())
+                    || changed_keys
+                        .iter()
+                        .any(|k| (!k.is_empty() || !is_external_dep) && deps.depends_on_module(k))
+                {
+                    self.units[i] = None;
                 }
             }
             self.exports.clone_from(exports);
