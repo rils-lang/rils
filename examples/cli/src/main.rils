@@ -1,0 +1,78 @@
+use cli::{App, ParseOutcome};
+
+fn to_args(items: &[&str]) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new();
+    for item in items {
+        out.push(item.to_string());
+    }
+    out
+}
+
+fn build_demo_app() -> App {
+    App::new("deploy")
+        .about("Package and deploy a service artifact.")
+        .flag("dry-run", "n", "print actions without executing")
+        .flag("verbose", "v", "enable verbose logging")
+        .option_choices(
+            "env",
+            "e",
+            "ENV",
+            "target deployment environment",
+            &["dev", "staging", "prod"],
+        )
+        .option_default("region", "r", "REGION", "us-east-1", "cloud region")
+        .multi_option("tag", "t", "TAG", "attach metadata tag (repeatable)")
+        .positional("artifact", "path to the artifact archive", true)
+}
+
+fn verify_happy_paths(app: &App) -> i32 {
+    let parsed = app
+        .parse(&to_args(&[
+            "-nv",
+            "--env=prod",
+            "-t",
+            "v1",
+            "--tag",
+            "canary",
+            "build/app.tar.gz",
+        ]))
+        .unwrap();
+    let ParseOutcome::Matched(matches) = parsed else {
+        assert!(false);
+        return -1;
+    };
+    assert!(matches.flag("dry-run"));
+    assert!(matches.flag("verbose"));
+    assert!(matches.value("env") == Some("prod"));
+    assert!(matches.value("region") == Some("us-east-1"));
+    assert!(matches.values("tag").join(",") == "v1,canary");
+    assert!(matches.positional("artifact") == Some("build/app.tar.gz"));
+    assert!(matches.positionals().len() == 1);
+
+    let ParseOutcome::Help(help) = app.parse(&to_args(&["--help"])).unwrap() else {
+        assert!(false);
+        return -1;
+    };
+    assert!(help.contains("Usage:"));
+    assert!(help.contains("--env <ENV>"));
+    assert!(help.contains("[possible: dev, staging, prod]"));
+    assert!(help.contains("[default: us-east-1]"));
+
+    println!("cli demo ok: env=prod, region=us-east-1, tags=v1,canary");
+    42
+}
+
+fn verify_error_paths(app: &App) {
+    assert!(app.parse(&to_args(&[])).is_err());
+    assert!(app.parse(&to_args(&["--unknown", "a"])).is_err());
+    assert!(app.parse(&to_args(&["--env", "invalid", "a"])).is_err());
+    assert!(app.parse(&to_args(&["--env"])).is_err());
+    assert!(app.parse(&to_args(&["--dry-run=true", "a"])).is_err());
+    assert!(app.parse(&to_args(&["a", "extra"])).is_err());
+}
+
+fn main() -> i32 {
+    let app = build_demo_app();
+    verify_error_paths(&app);
+    verify_happy_paths(&app)
+}

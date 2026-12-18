@@ -3405,6 +3405,10 @@ fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
             Value::from(crate::value::native_string("-_8A-g")),
         ),
         (
+            "cli/src/main.rils",
+            Value::from(crate::value::native_i32(42)),
+        ),
+        (
             "collections_and_closures.rils",
             Value::from(crate::value::native_i32(42)),
         ),

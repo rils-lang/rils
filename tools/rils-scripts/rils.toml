@@ -2,5 +2,8 @@
 name = "rils_scripts"
 src = "src"
 
+[dependencies.cli]
+path = "../../examples/cli"
+
 [dependencies.json]
 path = "../../examples/json"

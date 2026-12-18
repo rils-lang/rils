@@ -1,6 +1,6 @@
 # rils-scripts
 
-使用 Rils 编写的仓库辅助工具脚本集合，集中在一个 Rils 项目中以便复用公共辅助模块与本地依赖包（例如 `examples/json`）。
+使用 Rils 编写的仓库辅助工具脚本集合，集中在一个 Rils 项目中以便复用公共辅助模块与本地依赖包（例如 `examples/cli`、`examples/json`）。
 
 ## 运行方式
 

@@ -1,0 +1,331 @@
+use crate::parser::{ParseOutcome, parse_args};
+
+pub enum ArgKind {
+    Flag,
+    SingleOption,
+    MultiOption,
+}
+
+pub struct OptionSpec {
+    pub kind: ArgKind,
+    pub long_name: string,
+    pub short_name: string,
+    pub value_name: string,
+    pub help: string,
+    pub default_value: Option<string>,
+    pub required: bool,
+    pub choices: Vec<string>,
+}
+
+pub struct PositionalSpec {
+    pub name: string,
+    pub help: string,
+    pub required: bool,
+}
+
+pub struct SubcommandSpec {
+    pub name: string,
+    pub help: string,
+}
+
+pub struct App {
+    pub name: string,
+    pub about_text: string,
+    pub footer_text: string,
+    pub options: Vec<OptionSpec>,
+    pub positionals: Vec<PositionalSpec>,
+    pub subcommands: Vec<SubcommandSpec>,
+    pub allow_extra: bool,
+}
+
+fn pad_right(text: &str, width: usize) -> string {
+    let mut out = text.to_string();
+    let mut len = text.len();
+    while len < width {
+        out.push(' ');
+        len = len + 1;
+    }
+    out
+}
+
+impl App {
+    pub fn new(name: &str) -> App {
+        App {
+            name: name.to_string(),
+            about_text: string::new(),
+            footer_text: string::new(),
+            options: Vec::new(),
+            positionals: Vec::new(),
+            subcommands: Vec::new(),
+            allow_extra: false,
+        }
+    }
+
+    pub fn about(mut self, text: &str) -> App {
+        self.about_text = text.to_string();
+        self
+    }
+
+    pub fn footer(mut self, text: &str) -> App {
+        self.footer_text = text.to_string();
+        self
+    }
+
+    pub fn flag(mut self, long_name: &str, short_name: &str, help: &str) -> App {
+        self.options.push(OptionSpec {
+            kind: ArgKind::Flag,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: string::new(),
+            help: help.to_string(),
+            default_value: None,
+            required: false,
+            choices: Vec::new(),
+        });
+        self
+    }
+
+    pub fn option(
+        mut self,
+        long_name: &str,
+        short_name: &str,
+        value_name: &str,
+        help: &str,
+    ) -> App {
+        self.options.push(OptionSpec {
+            kind: ArgKind::SingleOption,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: value_name.to_string(),
+            help: help.to_string(),
+            default_value: None,
+            required: false,
+            choices: Vec::new(),
+        });
+        self
+    }
+
+    pub fn option_default(
+        mut self,
+        long_name: &str,
+        short_name: &str,
+        value_name: &str,
+        default_value: &str,
+        help: &str,
+    ) -> App {
+        self.options.push(OptionSpec {
+            kind: ArgKind::SingleOption,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: value_name.to_string(),
+            help: help.to_string(),
+            default_value: Some(default_value.to_string()),
+            required: false,
+            choices: Vec::new(),
+        });
+        self
+    }
+
+    pub fn option_required(
+        mut self,
+        long_name: &str,
+        short_name: &str,
+        value_name: &str,
+        help: &str,
+    ) -> App {
+        self.options.push(OptionSpec {
+            kind: ArgKind::SingleOption,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: value_name.to_string(),
+            help: help.to_string(),
+            default_value: None,
+            required: true,
+            choices: Vec::new(),
+        });
+        self
+    }
+
+    pub fn option_choices(
+        mut self,
+        long_name: &str,
+        short_name: &str,
+        value_name: &str,
+        help: &str,
+        choices: &[&str],
+    ) -> App {
+        let mut allowed: Vec<string> = Vec::new();
+        for choice in choices {
+            allowed.push(choice.to_string());
+        }
+        self.options.push(OptionSpec {
+            kind: ArgKind::SingleOption,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: value_name.to_string(),
+            help: help.to_string(),
+            default_value: None,
+            required: false,
+            choices: allowed,
+        });
+        self
+    }
+
+    pub fn multi_option(
+        mut self,
+        long_name: &str,
+        short_name: &str,
+        value_name: &str,
+        help: &str,
+    ) -> App {
+        self.options.push(OptionSpec {
+            kind: ArgKind::MultiOption,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: value_name.to_string(),
+            help: help.to_string(),
+            default_value: None,
+            required: false,
+            choices: Vec::new(),
+        });
+        self
+    }
+
+    pub fn positional(mut self, name: &str, help: &str, required: bool) -> App {
+        self.positionals.push(PositionalSpec {
+            name: name.to_string(),
+            help: help.to_string(),
+            required,
+        });
+        self
+    }
+
+    pub fn allow_extra_positionals(mut self) -> App {
+        self.allow_extra = true;
+        self
+    }
+
+    pub fn subcommand(mut self, name: &str, help: &str) -> App {
+        self.subcommands.push(SubcommandSpec {
+            name: name.to_string(),
+            help: help.to_string(),
+        });
+        self
+    }
+
+    pub fn parse(&self, args: &Vec<string>) -> Result<ParseOutcome, string> {
+        parse_args(self, args)
+    }
+
+    pub fn render_help(&self) -> string {
+        let mut lines: Vec<string> = Vec::new();
+        if !self.about_text.is_empty() {
+            lines.push(self.about_text.clone());
+            lines.push(string::new());
+        }
+
+        let mut usage = format!("  {}", self.name);
+        if !self.subcommands.is_empty() {
+            usage.push_str(" <COMMAND> [ARGS...]");
+        } else {
+            if !self.options.is_empty() {
+                usage.push_str(" [OPTIONS]");
+            }
+            for pos in &self.positionals {
+                if pos.required {
+                    usage.push_str(&format!(" <{}>", pos.name));
+                } else {
+                    usage.push_str(&format!(" [{}]", pos.name));
+                }
+            }
+            if self.allow_extra {
+                usage.push_str(" [ARGS...]");
+            }
+        }
+        lines.push("Usage:".to_string());
+        lines.push(usage);
+
+        if !self.subcommands.is_empty() {
+            lines.push(string::new());
+            lines.push("Commands:".to_string());
+            let mut width = 0;
+            for cmd in &self.subcommands {
+                if cmd.name.len() > width {
+                    width = cmd.name.len();
+                }
+            }
+            for cmd in &self.subcommands {
+                lines.push(format!("  {}  {}", pad_right(&cmd.name, width), cmd.help));
+            }
+        }
+
+        if !self.positionals.is_empty() {
+            lines.push(string::new());
+            lines.push("Arguments:".to_string());
+            let mut width = 0;
+            for pos in &self.positionals {
+                if pos.name.len() + 2 > width {
+                    width = pos.name.len() + 2;
+                }
+            }
+            for pos in &self.positionals {
+                let label = format!("<{}>", pos.name);
+                lines.push(format!("  {}  {}", pad_right(&label, width), pos.help));
+            }
+        }
+
+        let mut opt_labels: Vec<string> = Vec::new();
+        let mut opt_helps: Vec<string> = Vec::new();
+        for opt in &self.options {
+            let mut label = if !opt.short_name.is_empty() {
+                format!("-{}, --{}", opt.short_name, opt.long_name)
+            } else {
+                format!("--{}", opt.long_name)
+            };
+            if !matches!(&opt.kind, ArgKind::Flag) {
+                let placeholder = if opt.value_name.is_empty() {
+                    "VALUE"
+                } else {
+                    opt.value_name.as_str()
+                };
+                label.push_str(&format!(" <{}>", placeholder));
+            }
+            let mut desc = opt.help.clone();
+            if let Some(def) = &opt.default_value {
+                desc.push_str(&format!(" [default: {}]", def));
+            }
+            if !opt.choices.is_empty() {
+                desc.push_str(&format!(" [possible: {}]", opt.choices.join(", ")));
+            }
+            opt_labels.push(label);
+            opt_helps.push(desc);
+        }
+        opt_labels.push("-h, --help".to_string());
+        opt_helps.push("show this help message".to_string());
+
+        let mut max_opt = 0;
+        for label in &opt_labels {
+            if label.len() > max_opt {
+                max_opt = label.len();
+            }
+        }
+        lines.push(string::new());
+        lines.push("Options:".to_string());
+        let mut idx = 0;
+        while idx < opt_labels.len() {
+            lines.push(format!(
+                "  {}  {}",
+                pad_right(&opt_labels[idx], max_opt),
+                &opt_helps[idx]
+            ));
+            idx = idx + 1;
+        }
+
+        if !self.footer_text.is_empty() {
+            lines.push(string::new());
+            lines.push(self.footer_text.clone());
+        }
+
+        lines.join("\n")
+    }
+}
