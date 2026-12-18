@@ -19,6 +19,7 @@ pub type TraitCallback<'a, E> =
 #[derive(Clone, Default)]
 pub struct NativeServices {
     pub output: Option<Rc<crate::OutputHandler>>,
+    pub error_output: Option<Rc<crate::OutputHandler>>,
     pub formatter: Option<Rc<crate::HostValueFormatter>>,
 }
 
@@ -371,6 +372,15 @@ impl<E> NativeCallContext for Context<'_, E> {
             .output
             .clone()
             .unwrap_or_else(crate::output::default_output_handler);
+        handler(text, newline).map_err(Into::into)
+    }
+
+    fn write_error_output(&self, text: &str, newline: bool) -> Result<(), Self::Error> {
+        let handler = self
+            .services
+            .error_output
+            .clone()
+            .unwrap_or_else(crate::output::default_error_output_handler);
         handler(text, newline).map_err(Into::into)
     }
 

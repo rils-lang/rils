@@ -53,14 +53,28 @@ pub fn print<C: NativeCallContext>(
     context: &mut C,
     arguments: &[C::Value],
 ) -> Result<C::Value, C::Error> {
-    output(context, arguments, false)
+    output(context, arguments, false, false)
 }
 
 pub fn println<C: NativeCallContext>(
     context: &mut C,
     arguments: &[C::Value],
 ) -> Result<C::Value, C::Error> {
-    output(context, arguments, true)
+    output(context, arguments, true, false)
+}
+
+pub fn eprint<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    output(context, arguments, false, true)
+}
+
+pub fn eprintln<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    output(context, arguments, true, true)
 }
 
 fn format_arguments<C: NativeCallContext>(
@@ -82,12 +96,17 @@ fn output<C: NativeCallContext>(
     context: &mut C,
     arguments: &[C::Value],
     newline: bool,
+    stderr: bool,
 ) -> Result<C::Value, C::Error> {
     let text = if arguments.is_empty() && newline {
         String::new()
     } else {
         format_arguments(context, arguments)?
     };
-    context.write_output(&text, newline)?;
+    if stderr {
+        context.write_error_output(&text, newline)?;
+    } else {
+        context.write_output(&text, newline)?;
+    }
     unit(context)
 }

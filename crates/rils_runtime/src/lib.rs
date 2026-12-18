@@ -12,7 +12,7 @@ mod numeric {
     pub(crate) use rils_execution::numeric::*;
 }
 mod output {
-    pub(crate) use rils_execution::output::default_output_handler;
+    pub(crate) use rils_execution::output::{default_error_output_handler, default_output_handler};
 }
 mod runtime_builtins {
     pub(crate) use rils_execution::runtime_builtins::*;

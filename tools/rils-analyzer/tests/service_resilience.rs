@@ -272,3 +272,53 @@ fn loose_script_exposes_source_tokens_and_hover_types() {
     assert_eq!(at_macro, [(6, 12)]);
     client.shutdown();
 }
+
+#[test]
+fn completion_exposes_stderr_macros_and_float_transcendental_methods() {
+    let mut client = Client::start(json!({"capabilities":{}}), None);
+    let uri = "file:///resilience/math_and_stderr.rils";
+    let source = "fn main() {\n    let x: f64 = 2.0;\n    let _ = x.\n    epr\n    std::io::\n}\n";
+    client.notify(
+        "textDocument/didOpen",
+        json!({"textDocument":{
+            "uri": uri, "languageId": "rils", "version": 1, "text": source
+        }}),
+    );
+    let float_completions = client
+        .request(
+            "textDocument/completion",
+            json!({"textDocument":{"uri":uri},"position":{"line":2,"character":14}}),
+        )
+        .to_string();
+    for method in ["ln", "log2", "log10", "exp", "exp2", "powf", "powi"] {
+        assert!(
+            float_completions.contains(&format!("\"{method}\"")),
+            "missing f64 completion {method}: {float_completions}"
+        );
+    }
+    let macro_completions = client
+        .request(
+            "textDocument/completion",
+            json!({"textDocument":{"uri":uri},"position":{"line":3,"character":7}}),
+        )
+        .to_string();
+    for name in ["eprint!", "eprintln!"] {
+        assert!(
+            macro_completions.contains(name),
+            "missing macro completion {name}: {macro_completions}"
+        );
+    }
+    let io_completions = client
+        .request(
+            "textDocument/completion",
+            json!({"textDocument":{"uri":uri},"position":{"line":4,"character":13}}),
+        )
+        .to_string();
+    for name in ["eprint", "eprintln"] {
+        assert!(
+            io_completions.contains(&format!("\"{name}\"")),
+            "missing std::io completion {name}: {io_completions}"
+        );
+    }
+    client.shutdown();
+}

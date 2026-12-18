@@ -72,6 +72,9 @@
 
 ### Added
 
+- 补充浮点超越数学方法与标准错误输出宏（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
+  - **`f32` / `f64` 超越与幂运算方法**：新增 `ln`、`log2`、`log10`、`exp`、`exp2`、`powf` 与 `powi(self, n: i32)`，解释器、字节码 VM（Tier 1 零装箱快路径）与 Analyzer 补全保持一致。
+  - **`eprint!` / `eprintln!` 宏与独立 stderr 输出通道**：新增内置格式化宏 `eprint!` / `eprintln!`（对应 `std::io::eprint` / `std::io::eprintln`，受 `"std::io"` 能力门控，默认输出至 `stderr`），并为 `Engine` 与 `BytecodeHost` 新增 `set_error_output_handler` / `reset_error_output_handler`（同时补齐 `BytecodeHost::reset_output_handler`），允许宿主独立捕获标准输出与标准错误。
 - 补齐 4 项核心语言易用性能力（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
   - **记录字面量字段初始化简写**：结构体与枚举记录变体构造支持 `Point { x, y }` 简写（在 `if` / `while` / `for` / `match` 头部自动消歧，不与块体冲突）；`rils-analyzer` 同步支持简写重命名展开（改字段或改局部变量分别自动展开为 `new_f: x` / `x: new_v`）与字段补全去重。
   - **无后缀整数字面量上下文推导修复**：修复 `Expr::Binary` 比较与算术提前默认化为 `i32` 的问题，并补齐索引/二元/一元期望类型传播，`let mut i = 0; while i < vec.len() { i = i + 1; }` 与延迟约束循环均无需再手写 `0usize` / `1usize`。

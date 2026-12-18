@@ -52,6 +52,8 @@ pub trait NativeCallContext {
     ) -> Result<String, Self::Error>;
     /// Write to the embedding application's output channel.
     fn write_output(&self, text: &str, newline: bool) -> Result<(), Self::Error>;
+    /// Write to the embedding application's error output channel.
+    fn write_error_output(&self, text: &str, newline: bool) -> Result<(), Self::Error>;
 
     fn read<R>(
         &self,

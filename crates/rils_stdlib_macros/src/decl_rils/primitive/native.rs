@@ -39,6 +39,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                 let FnArg::Typed(parameter) = input else { return Err(Error::new_spanned(input, "unexpected receiver")); };
                 let ty = match parameter.ty.as_ref() {
                     Type::Path(path) if path.path.is_ident("Self") => rust_type.clone(),
+                    Type::Path(path) if path.path.is_ident("i32") => quote!(i32),
                     Type::Path(path) if path.path.is_ident("u32") => quote!(u32),
                     Type::Path(path) if path.path.is_ident("u64") => quote!(u64),
                     Type::Path(path) if path.path.is_ident("f32") => quote!(f32),
@@ -120,6 +121,7 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                     };
                     let ty = match parameter.ty.as_ref() {
                         Type::Path(path) if path.path.is_ident("Self") => rust_type.clone(),
+                        Type::Path(path) if path.path.is_ident("i32") => quote!(i32),
                         Type::Path(path) if path.path.is_ident("u32") => quote!(u32),
                         Type::Path(path) if path.path.is_ident("u64") => quote!(u64),
                         Type::Path(path) if path.path.is_ident("f32") => quote!(f32),

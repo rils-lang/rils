@@ -54,6 +54,18 @@ impl Engine {
             .set_output_handler(output::default_output_handler());
     }
 
+    pub fn set_error_output_handler<F>(&mut self, handler: F)
+    where
+        F: Fn(&str, bool) -> Result<(), String> + 'static,
+    {
+        self.interpreter.set_error_output_handler(Rc::new(handler));
+    }
+
+    pub fn reset_error_output_handler(&mut self) {
+        self.interpreter
+            .set_error_output_handler(output::default_error_output_handler());
+    }
+
     pub fn set_host_value_formatter<F>(&mut self, formatter: F)
     where
         F: Fn(&Value, HostFormatSpec) -> Result<Option<String>, String> + 'static,

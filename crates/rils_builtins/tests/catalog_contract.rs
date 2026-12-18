@@ -58,6 +58,8 @@ fn context_entries_supply_macro_policies_signatures_and_capabilities() {
         std::collections::HashSet::from([
             "print",
             "println",
+            "eprint",
+            "eprintln",
             "assert",
             "assert_eq",
             "assert_ne",
@@ -66,6 +68,12 @@ fn context_entries_supply_macro_policies_signatures_and_capabilities() {
             "vec",
         ])
     );
+    for method in ["ln", "log2", "log10", "exp", "exp2", "powf", "powi"] {
+        assert!(
+            FLOAT_INTRINSICS.iter().any(|entry| entry.name == method),
+            "missing float intrinsic {method}"
+        );
+    }
     assert!(rils_builtins::builtin_function("type_of").is_none());
 }
 

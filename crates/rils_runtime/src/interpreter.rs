@@ -83,6 +83,7 @@ pub struct Interpreter {
     pending_loop_flow: Option<Flow>,
     pending_exit_code: Option<i32>,
     output_handler: Rc<crate::OutputHandler>,
+    error_output_handler: Rc<crate::OutputHandler>,
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     env: rils_execution::EnvConfig,
     std_permissions: rils_project::StdPermissions,
@@ -119,6 +120,7 @@ impl Interpreter {
             pending_loop_flow: None,
             pending_exit_code: None,
             output_handler: crate::output::default_output_handler(),
+            error_output_handler: crate::output::default_error_output_handler(),
             host_value_formatter: None,
             env: rils_execution::EnvConfig::default(),
             std_permissions: rils_project::StdPermissions::AllowAll,
@@ -209,6 +211,10 @@ impl Interpreter {
 
     pub(crate) fn set_output_handler(&mut self, handler: Rc<crate::OutputHandler>) {
         self.output_handler = handler;
+    }
+
+    pub(crate) fn set_error_output_handler(&mut self, handler: Rc<crate::OutputHandler>) {
+        self.error_output_handler = handler;
     }
 
     pub(crate) fn set_host_value_formatter(

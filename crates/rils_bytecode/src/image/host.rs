@@ -194,7 +194,8 @@ impl BytecodeHost {
     }
 
     pub fn enable_standard_io(&mut self) -> Result<(), String> {
-        self.set_shared_output_handler(crate::output::default_output_handler())
+        self.set_shared_output_handler(crate::output::default_output_handler())?;
+        self.set_shared_error_output_handler(crate::output::default_error_output_handler())
     }
 
     pub fn set_output_handler<F>(&mut self, handler: F) -> Result<(), String>
@@ -202,6 +203,21 @@ impl BytecodeHost {
         F: Fn(&str, bool) -> Result<(), String> + 'static,
     {
         self.set_shared_output_handler(Rc::new(handler))
+    }
+
+    pub fn reset_output_handler(&mut self) -> Result<(), String> {
+        self.set_shared_output_handler(crate::output::default_output_handler())
+    }
+
+    pub fn set_error_output_handler<F>(&mut self, handler: F) -> Result<(), String>
+    where
+        F: Fn(&str, bool) -> Result<(), String> + 'static,
+    {
+        self.set_shared_error_output_handler(Rc::new(handler))
+    }
+
+    pub fn reset_error_output_handler(&mut self) -> Result<(), String> {
+        self.set_shared_error_output_handler(crate::output::default_error_output_handler())
     }
 
     pub fn set_host_value_formatter<F>(&mut self, formatter: F)
@@ -219,6 +235,20 @@ impl BytecodeHost {
         &mut self,
         handler: Rc<crate::OutputHandler>,
     ) -> Result<(), String> {
+        self.update_output_services(|services| services.output = Some(handler.clone()))
+    }
+
+    pub(crate) fn set_shared_error_output_handler(
+        &mut self,
+        handler: Rc<crate::OutputHandler>,
+    ) -> Result<(), String> {
+        self.update_output_services(|services| services.error_output = Some(handler.clone()))
+    }
+
+    fn update_output_services(
+        &mut self,
+        mut update: impl FnMut(&mut crate::runtime_builtins::NativeServices),
+    ) -> Result<(), String> {
         for declaration in rils_builtins::BUILTINS
             .iter()
             .filter(|item| item.entry.is_some_and(|entry| entry.output))
@@ -227,15 +257,13 @@ impl BytecodeHost {
                 continue;
             };
             self.enable_standard_capability(capability)?;
+            let symbol = declaration.native_symbol.unwrap_or(declaration.path);
             if let Some(bindings) = self.functions.get_mut(declaration.path) {
                 for binding in bindings {
-                    binding.context = Some((
-                        declaration.native_symbol.unwrap_or(declaration.path),
-                        crate::runtime_builtins::NativeServices {
-                            output: Some(handler.clone()),
-                            formatter: None,
-                        },
-                    ));
+                    let (_, services) = binding
+                        .context
+                        .get_or_insert_with(|| (symbol, Default::default()));
+                    update(services);
                 }
             }
         }
