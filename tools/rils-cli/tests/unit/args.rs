@@ -85,6 +85,22 @@ fn print_result_applies_only_to_run_command() {
 }
 
 #[test]
+fn run_defaults_to_bytecode_vm_and_accepts_interpreter_opt_in() {
+    let default_run = Cli::try_parse_from(["rils", "run", "app.rils"]).unwrap();
+    assert!(matches!(
+        default_run.command,
+        CliCommand::Run(run) if !run.interpreter
+    ));
+
+    let interpreted_run =
+        Cli::try_parse_from(["rils", "run", "--interpreter", "app.rils"]).unwrap();
+    assert!(matches!(
+        interpreted_run.command,
+        CliCommand::Run(run) if run.interpreter
+    ));
+}
+
+#[test]
 fn run_forwards_trailing_arguments_after_double_dash() {
     let default_target =
         Cli::try_parse_from(["rils", "run", "--", "alpha", "--beta", "-n", "1"]).unwrap();

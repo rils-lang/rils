@@ -75,8 +75,11 @@ rils --version
 
 ```console
 rils run examples/hello.rils
+rils run --interpreter examples/hello.rils
 rils repl
 ```
+
+`rils run` 对 `.rils` 源码文件与项目目录默认先编译为字节码并在 VM 上执行，以获得更好的运行性能；如需以 AST 参考解释器执行以排查语义差异，可显式传入 `--interpreter`（仅支持源码与项目目录，不适用于 `.rilsbc` 字节码）。
 
 VS Code 插件的正式平台包会自带匹配的 Analyzer；只有其他编辑器或自定义 LSP 客户端需要直接配置
 `rils-analyzer` 命令。

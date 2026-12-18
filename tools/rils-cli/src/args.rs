@@ -83,6 +83,10 @@ pub(crate) struct RunArgs {
     #[arg(long)]
     pub(crate) print_result: bool,
 
+    /// Execute `.rils` source files with the AST reference interpreter instead of compiling to bytecode.
+    #[arg(long)]
+    pub(crate) interpreter: bool,
+
     /// Allow only the listed standard-library capabilities (comma-separated, e.g. `std::io,std::fs` or `io,fs`, or `none`).
     /// Overrides any `[permissions]` table in `rils.toml`.
     #[arg(long = "allow-std", value_name = "LIST", conflicts_with = "deny_std")]
