@@ -22,6 +22,17 @@ impl JsonDoc {
         }
     }
 
+    pub fn empty_object() -> JsonDoc {
+        JsonDoc {
+            nodes: vec![JsonNode::Object(HashMap::new())],
+            root_id: 0,
+        }
+    }
+
+    pub fn set_root(&mut self, root_id: usize) {
+        self.root_id = root_id;
+    }
+
     pub fn root(&self) -> usize {
         self.root_id
     }
@@ -101,10 +112,99 @@ impl JsonDoc {
         }
     }
 
+    pub fn as_i64(&self, id: usize) -> Option<i64> {
+        match self.as_number(id) {
+            Some(raw) => match raw.parse::<i64>() {
+                Ok(value) => Some(value),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    pub fn as_f64(&self, id: usize) -> Option<f64> {
+        match self.as_number(id) {
+            Some(raw) => match raw.parse::<f64>() {
+                Ok(value) => Some(value),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    }
+
+    pub fn get_i64(&self, id: usize, key: &str) -> Option<i64> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_i64(field_id),
+            None => None,
+        }
+    }
+
+    pub fn get_f64(&self, id: usize, key: &str) -> Option<f64> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_f64(field_id),
+            None => None,
+        }
+    }
+
     pub fn push_node(&mut self, node: JsonNode) -> usize {
         let id = self.nodes.len();
         self.nodes.push(node);
         id
+    }
+
+    pub fn push_null(&mut self) -> usize {
+        self.push_node(JsonNode::Null)
+    }
+
+    pub fn push_bool(&mut self, value: bool) -> usize {
+        self.push_node(JsonNode::Bool(value))
+    }
+
+    pub fn push_i64(&mut self, value: i64) -> usize {
+        self.push_node(JsonNode::Number(format!("{}", value)))
+    }
+
+    pub fn push_f64(&mut self, value: f64) -> usize {
+        if !value.is_finite() {
+            return self.push_null();
+        }
+        self.push_node(JsonNode::Number(format!("{}", value)))
+    }
+
+    pub fn push_str(&mut self, value: &str) -> usize {
+        self.push_node(JsonNode::Str(value.to_string()))
+    }
+
+    pub fn push_object(&mut self) -> usize {
+        self.push_node(JsonNode::Object(HashMap::new()))
+    }
+
+    pub fn push_array(&mut self, items: Vec<usize>) -> usize {
+        self.push_node(JsonNode::Array(items))
+    }
+
+    pub fn import_subtree(&mut self, other: &JsonDoc, node_id: usize) -> usize {
+        match other.node(node_id) {
+            JsonNode::Null => self.push_null(),
+            JsonNode::Bool(value) => self.push_bool(*value),
+            JsonNode::Number(raw) => self.push_node(JsonNode::Number(raw.clone())),
+            JsonNode::Str(text) => self.push_node(JsonNode::Str(text.clone())),
+            JsonNode::Array(items) => {
+                let mut copied: Vec<usize> = Vec::new();
+                for item_id in items {
+                    copied.push(self.import_subtree(other, *item_id));
+                }
+                self.push_array(copied)
+            }
+            JsonNode::Object(map) => {
+                let mut copied: HashMap<string, usize> = HashMap::new();
+                for (k, v_id) in map.iter() {
+                    let child = self.import_subtree(other, *v_id);
+                    copied.insert(k.clone(), child);
+                }
+                self.push_node(JsonNode::Object(copied))
+            }
+        }
     }
 
     pub fn set_field(&mut self, obj_id: usize, key: string, value_id: usize) -> Result<(), string> {
@@ -115,6 +215,26 @@ impl JsonDoc {
             }
             _ => Err("target JSON node is not an object".to_string()),
         }
+    }
+
+    pub fn set_null_field(&mut self, obj_id: usize, key: &str) -> Result<(), string> {
+        let value_id = self.push_null();
+        self.set_field(obj_id, key.to_string(), value_id)
+    }
+
+    pub fn set_bool_field(&mut self, obj_id: usize, key: &str, value: bool) -> Result<(), string> {
+        let value_id = self.push_bool(value);
+        self.set_field(obj_id, key.to_string(), value_id)
+    }
+
+    pub fn set_i64_field(&mut self, obj_id: usize, key: &str, value: i64) -> Result<(), string> {
+        let value_id = self.push_i64(value);
+        self.set_field(obj_id, key.to_string(), value_id)
+    }
+
+    pub fn set_f64_field(&mut self, obj_id: usize, key: &str, value: f64) -> Result<(), string> {
+        let value_id = self.push_f64(value);
+        self.set_field(obj_id, key.to_string(), value_id)
     }
 
     pub fn set_str_field(&mut self, obj_id: usize, key: &str, value: &str) -> Result<(), string> {

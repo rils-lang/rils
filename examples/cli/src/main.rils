@@ -20,8 +20,17 @@ fn build_demo_app() -> App {
             "target deployment environment",
             &["dev", "staging", "prod"],
         )
+        .option_choices_default(
+            "format",
+            "f",
+            "FMT",
+            "text",
+            "output format",
+            &["text", "json"],
+        )
         .option_default("region", "r", "REGION", "us-east-1", "cloud region")
         .multi_option("tag", "t", "TAG", "attach metadata tag (repeatable)")
+        .pair_option("diff", "", "BASE HEAD", "compare two revisions")
         .positional("artifact", "path to the artifact archive", true)
 }
 
@@ -34,6 +43,9 @@ fn verify_happy_paths(app: &App) -> i32 {
             "v1",
             "--tag",
             "canary",
+            "--diff",
+            "rev-a",
+            "rev-b",
             "build/app.tar.gz",
         ]))
         .unwrap();
@@ -44,8 +56,10 @@ fn verify_happy_paths(app: &App) -> i32 {
     assert!(matches.flag("dry-run"));
     assert!(matches.flag("verbose"));
     assert!(matches.value("env") == Some("prod"));
+    assert!(matches.value("format") == Some("text"));
     assert!(matches.value("region") == Some("us-east-1"));
     assert!(matches.values("tag").join(",") == "v1,canary");
+    assert!(matches.pair("diff") == Some(("rev-a", "rev-b")));
     assert!(matches.positional("artifact") == Some("build/app.tar.gz"));
     assert!(matches.positionals().len() == 1);
 
@@ -68,6 +82,9 @@ fn verify_error_paths(app: &App) {
     assert!(app.parse(&to_args(&["--env", "invalid", "a"])).is_err());
     assert!(app.parse(&to_args(&["--env"])).is_err());
     assert!(app.parse(&to_args(&["--dry-run=true", "a"])).is_err());
+    assert!(app.parse(&to_args(&["--format", "xml", "a"])).is_err());
+    assert!(app.parse(&to_args(&["--diff", "only-one"])).is_err());
+    assert!(app.parse(&to_args(&["--diff=a", "b", "c"])).is_err());
     assert!(app.parse(&to_args(&["a", "extra"])).is_err());
 }
 

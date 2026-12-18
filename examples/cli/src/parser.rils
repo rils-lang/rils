@@ -34,6 +34,19 @@ impl Matches {
         }
     }
 
+    pub fn pair(&self, name: &str) -> Option<(&str, &str)> {
+        match self.multi_values.get(name) {
+            Some(list) => {
+                if list.len() == 2 {
+                    Some((list[0].as_str(), list[1].as_str()))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
     pub fn positional(&self, name: &str) -> Option<&str> {
         match self.named_positionals.get(name) {
             Some(val) => Some(val.as_str()),
@@ -103,7 +116,7 @@ fn record_option_value(
                 multi_values.insert(spec.long_name.clone(), vec![value]);
             }
         }
-        ArgKind::Flag => {}
+        ArgKind::Flag | ArgKind::PairOption => {}
     }
     Ok(())
 }
@@ -161,6 +174,18 @@ pub fn parse_args(app: &App, args: &Vec<string>) -> Result<ParseOutcome, string>
                     };
                     record_option_value(spec, val, &mut values, &mut multi_values)?;
                 }
+                ArgKind::PairOption => {
+                    if inline_val.is_some() {
+                        return Err(format!("option `--{}` expects two separate values", name));
+                    }
+                    if i + 2 >= args.len() {
+                        return Err(format!("option `--{}` requires two values", name));
+                    }
+                    let first = args[i + 1].clone();
+                    let second = args[i + 2].clone();
+                    i = i + 2;
+                    multi_values.insert(spec.long_name.clone(), vec![first, second]);
+                }
             }
         } else if arg.len() > 1 && arg.starts_with("-") {
             let shorts = arg.strip_prefix("-").unwrap();
@@ -195,6 +220,21 @@ pub fn parse_args(app: &App, args: &Vec<string>) -> Result<ParseOutcome, string>
                             return Err(format!("missing value for -{}", short_key));
                         }
                         record_option_value(spec, args[i].clone(), &mut values, &mut multi_values)?;
+                    }
+                    ArgKind::PairOption => {
+                        if c_idx + 1 < chars_vec.len() {
+                            return Err(format!(
+                                "option `-{}` must be followed by two separate values",
+                                short_key
+                            ));
+                        }
+                        if i + 2 >= args.len() {
+                            return Err(format!("option `-{}` requires two values", short_key));
+                        }
+                        let first = args[i + 1].clone();
+                        let second = args[i + 2].clone();
+                        i = i + 2;
+                        multi_values.insert(spec.long_name.clone(), vec![first, second]);
                     }
                 }
                 c_idx = c_idx + 1;
