@@ -27,92 +27,15 @@ fn sha256_k() -> [u32; 64] {
     ]
 }
 
-struct BitTables {
-    and4: Vec<u32>,
-    xor4: Vec<u32>,
-}
-
-fn build_bit_tables() -> BitTables {
-    let mut and4: Vec<u32> = Vec::with_capacity(256);
-    let mut xor4: Vec<u32> = Vec::with_capacity(256);
-    let mut a = 0u32;
-    while a < 16u32 {
-        let mut b = 0u32;
-        while b < 16u32 {
-            let mut and_val = 0u32;
-            let mut xor_val = 0u32;
-            let mut bit = 1u32;
-            let mut ta = a;
-            let mut tb = b;
-            let mut k = 0;
-            while k < 4 {
-                let ba = ta % 2u32;
-                let bb = tb % 2u32;
-                if ba == 1u32 && bb == 1u32 {
-                    and_val = and_val + bit;
-                }
-                if ba != bb {
-                    xor_val = xor_val + bit;
-                }
-                ta = ta / 2u32;
-                tb = tb / 2u32;
-                bit = bit * 2u32;
-                k = k + 1;
-            }
-            and4.push(and_val);
-            xor4.push(xor_val);
-            b = b + 1u32;
-        }
-        a = a + 1u32;
-    }
-    BitTables { and4, xor4 }
-}
-
-fn bit_not(x: u32) -> u32 {
-    0xffff_ffffu32 - x
-}
-
-fn bit_and(t: &BitTables, mut x: u32, mut y: u32) -> u32 {
-    let mut out = 0u32;
-    let mut shift = 0u32;
-    while shift < 32u32 {
-        let idx = usize::try_from((x % 16u32) * 16u32 + (y % 16u32)).unwrap();
-        out = out.wrapping_add(t.and4[idx].wrapping_shl(shift));
-        x = x.wrapping_shr(4u32);
-        y = y.wrapping_shr(4u32);
-        shift = shift + 4u32;
-    }
-    out
-}
-
-fn bit_xor(t: &BitTables, mut x: u32, mut y: u32) -> u32 {
-    let mut out = 0u32;
-    let mut shift = 0u32;
-    while shift < 32u32 {
-        let idx = usize::try_from((x % 16u32) * 16u32 + (y % 16u32)).unwrap();
-        out = out.wrapping_add(t.xor4[idx].wrapping_shl(shift));
-        x = x.wrapping_shr(4u32);
-        y = y.wrapping_shr(4u32);
-        shift = shift + 4u32;
-    }
-    out
-}
-
-fn bit_xor3(t: &BitTables, a: u32, b: u32, c: u32) -> u32 {
-    bit_xor(t, bit_xor(t, a, b), c)
-}
-
 fn read_be_u32(bytes: &Vec<u8>, offset: usize) -> u32 {
-    let b0 = u32::from(bytes[offset]).wrapping_shl(24u32);
-    let b1 = u32::from(bytes[offset + 1]).wrapping_shl(16u32);
-    let b2 = u32::from(bytes[offset + 2]).wrapping_shl(8u32);
-    let b3 = u32::from(bytes[offset + 3]);
-    b0.wrapping_add(b1).wrapping_add(b2).wrapping_add(b3)
+    (u32::from(bytes[offset]) << 24)
+        | (u32::from(bytes[offset + 1]) << 16)
+        | (u32::from(bytes[offset + 2]) << 8)
+        | u32::from(bytes[offset + 3])
 }
 
 pub fn sha256_hex(data: &Vec<u8>) -> string {
     let k = sha256_k();
-    let t = build_bit_tables();
     let mut h: [u32; 8] = [
         0x6a09e667u32, 0xbb67ae85u32, 0x3c6ef372u32, 0xa54ff53au32,
         0x510e527fu32, 0x9b05688cu32, 0x1f83d9abu32, 0x5be0cd19u32,
@@ -126,7 +49,7 @@ pub fn sha256_hex(data: &Vec<u8>) -> string {
 
     let mut offset = 0;
     while offset < full_blocks_end {
-        compress_block(&t, &mut h, &k, &mut w, data, offset);
+        compress_block(&mut h, &k, &mut w, data, offset);
         offset = offset + 64;
     }
 
@@ -142,7 +65,7 @@ pub fn sha256_hex(data: &Vec<u8>) -> string {
     }
     let mut shift = 56u32;
     loop {
-        let byte = u8::try_from(bit_len.wrapping_shr(shift) % 256u64).unwrap();
+        let byte = u8::try_from((bit_len >> shift) & 0xffu64).unwrap();
         tail.push(byte);
         if shift == 0u32 {
             break;
@@ -152,7 +75,7 @@ pub fn sha256_hex(data: &Vec<u8>) -> string {
 
     let mut tail_off = 0;
     while tail_off < tail.len() {
-        compress_block(&t, &mut h, &k, &mut w, &tail, tail_off);
+        compress_block(&mut h, &k, &mut w, &tail, tail_off);
         tail_off = tail_off + 64;
     }
 
@@ -163,7 +86,6 @@ pub fn sha256_hex(data: &Vec<u8>) -> string {
 }
 
 fn compress_block(
-    t: &BitTables,
     h: &mut [u32; 8],
     k: &[u32; 64],
     w: &mut [u32; 64],
@@ -177,19 +99,9 @@ fn compress_block(
     }
     while i < 64 {
         let w15 = w[i - 15];
-        let s0 = bit_xor3(
-            t,
-            w15.rotate_right(7u32),
-            w15.rotate_right(18u32),
-            w15.wrapping_shr(3u32),
-        );
+        let s0 = w15.rotate_right(7u32) ^ w15.rotate_right(18u32) ^ (w15 >> 3);
         let w2 = w[i - 2];
-        let s1 = bit_xor3(
-            t,
-            w2.rotate_right(17u32),
-            w2.rotate_right(19u32),
-            w2.wrapping_shr(10u32),
-        );
+        let s1 = w2.rotate_right(17u32) ^ w2.rotate_right(19u32) ^ (w2 >> 10);
         w[i] = w[i - 16]
             .wrapping_add(s0)
             .wrapping_add(w[i - 7])
@@ -208,25 +120,15 @@ fn compress_block(
 
     let mut round = 0;
     while round < 64 {
-        let s1 = bit_xor3(
-            t,
-            e.rotate_right(6u32),
-            e.rotate_right(11u32),
-            e.rotate_right(25u32),
-        );
-        let ch = bit_xor(t, bit_and(t, e, f), bit_and(t, bit_not(e), g));
+        let s1 = e.rotate_right(6u32) ^ e.rotate_right(11u32) ^ e.rotate_right(25u32);
+        let ch = (e & f) ^ ((!e) & g);
         let temp1 = hh
             .wrapping_add(s1)
             .wrapping_add(ch)
             .wrapping_add(k[round])
             .wrapping_add(w[round]);
-        let s0 = bit_xor3(
-            t,
-            a.rotate_right(2u32),
-            a.rotate_right(13u32),
-            a.rotate_right(22u32),
-        );
-        let maj = bit_xor3(t, bit_and(t, a, b), bit_and(t, a, c), bit_and(t, b, c));
+        let s0 = a.rotate_right(2u32) ^ a.rotate_right(13u32) ^ a.rotate_right(22u32);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
         let temp2 = s0.wrapping_add(maj);
 
         hh = g;
