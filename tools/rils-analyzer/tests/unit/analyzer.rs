@@ -2510,6 +2510,51 @@ fn bundled_examples_have_no_analyzer_errors() {
 }
 
 #[test]
+fn workspace_rils_scripts_project_has_no_analyzer_diagnostics() {
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap();
+    let scripts_dir = repository.join("tools/rils-scripts");
+    let (connection, _client) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: HashMap::new(),
+        workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: workspace_projects(&scripts_dir).unwrap(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+
+    server.load_workspace().unwrap();
+    assert!(
+        !server.workspace_documents.is_empty(),
+        "expected tools/rils-scripts workspace documents to load"
+    );
+
+    let all_diags = server
+        .documents
+        .iter()
+        .flat_map(|(uri, document)| {
+            diagnostics(&document.text, &document.analysis)
+                .into_iter()
+                .map(move |diagnostic| {
+                    format!(
+                        "{uri} (severity={}): {}",
+                        diagnostic["severity"], diagnostic["message"]
+                    )
+                })
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        all_diags.is_empty(),
+        "Analyzer diagnostics in tools/rils-scripts:\n{all_diags:#?}"
+    );
+}
+
+#[test]
 fn loads_binary_host_manifest_from_initialization_options() {
     let mut contract = HostContract::new();
     contract

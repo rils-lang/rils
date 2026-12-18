@@ -1,0 +1,44 @@
+use std::env;
+
+fn print_usage() {
+    println!("Rils workspace automation scripts.");
+    println!();
+    println!("Usage:");
+    println!("  rils run tools/rils-scripts -- <SCRIPT> [ARGS...]");
+    println!("  rils run tools/rils-scripts/src/bin/<script>.rils -- [ARGS...]");
+    println!();
+    println!("Scripts:");
+    println!("  release-rils   build release artifacts and optionally publish crates");
+    println!();
+    println!("Run `rils run tools/rils-scripts -- <SCRIPT> --help` for script-specific options.");
+}
+
+fn main() -> Result<(), string> {
+    let args = env::args();
+    if args.len() <= 1usize {
+        print_usage();
+        return Ok(());
+    }
+
+    let command = args[1].as_str();
+    if command == "-h" || command == "--help" {
+        print_usage();
+        return Ok(());
+    }
+
+    let mut forwarded: Vec<string> = Vec::new();
+    let mut i = 2usize;
+    while i < args.len() {
+        forwarded.push(args[i].clone());
+        i = i + 1usize;
+    }
+
+    if command == "release-rils" {
+        rils_scripts::release_rils::run(&forwarded)
+    } else {
+        Err(format!(
+            "unknown script `{}` (run with `--help` to list available scripts)",
+            command
+        ))
+    }
+}
