@@ -31,6 +31,18 @@ mod native {
         }
     }
 
+    /// Reads the entire contents of a file into a raw byte vector.
+    #[rils_fn]
+    pub fn read(path: &str) -> Result<Vec<u8>, rils_stdlib::stdlib::io::Error> {
+        convert(path, std::fs::read(path))
+    }
+
+    /// Copies the contents and permissions of `from` to `to`, returning the number of bytes copied.
+    #[rils_fn]
+    pub fn copy(from: &str, to: &str) -> Result<u64, rils_stdlib::stdlib::io::Error> {
+        convert(from, std::fs::copy(from, to))
+    }
+
     /// Writes a UTF-8 file.
     #[rils_fn]
     pub fn write(path: &str, contents: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
@@ -126,6 +138,6 @@ mod native {
 }
 
 pub use native::{
-    append, canonicalize, create_dir_all, is_dir, is_file, read_dir, read_to_string, remove_dir,
-    remove_dir_all, remove_file, try_exists, write,
+    append, canonicalize, copy, create_dir_all, is_dir, is_file, read, read_dir, read_to_string,
+    remove_dir, remove_dir_all, remove_file, try_exists, write,
 };

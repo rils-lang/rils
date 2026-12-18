@@ -9,6 +9,7 @@
 ```console
 rils run tools/rils-scripts -- --help
 rils run tools/rils-scripts -- release-rils --allow-dirty --plan
+rils run tools/rils-scripts -- release-vscode --allow-dirty --plan
 ```
 
 ## 目录结构
@@ -17,10 +18,11 @@ rils run tools/rils-scripts -- release-rils --allow-dirty --plan
 tools/rils-scripts/
 ├── rils.toml
 └── src/
-    ├── lib.rils           # 模块导出与共享入口
-    ├── common.rils        # 仓库根目录定位、PATH 命令查找、子进程与 Git 辅助
-    ├── release_rils.rils  # release-rils 实现（复用 examples/json）
-    └── main.rils          # 统一子命令分发入口
+    ├── lib.rils             # 模块导出与共享入口
+    ├── common.rils          # 仓库根目录定位、PATH/CMD 命令查找、目录复制、ZIP 校验与 Git 辅助
+    ├── release_rils.rils    # release-rils 实现（复用 examples/json）
+    ├── release_vscode.rils  # release-vscode 实现（复用 examples/json 与纯 Rils ZIP 校验）
+    └── main.rils            # 统一子命令分发入口
 ```
 
 ## 新增工具脚本

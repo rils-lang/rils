@@ -7,7 +7,8 @@ Usage:
   rils run tools/rils-scripts -- <SCRIPT> [ARGS...]
 
 Scripts:
-  release-rils   build release artifacts and optionally publish crates
+  release-rils    build release artifacts and optionally publish crates
+  release-vscode  validate, package, and optionally publish the VS Code extension
 
 Run `rils run tools/rils-scripts -- <SCRIPT> --help` for script-specific options."#);
 }
@@ -34,6 +35,8 @@ fn main() -> Result<(), string> {
 
     if command == "release-rils" {
         rils_scripts::release_rils::run(&forwarded)
+    } else if command == "release-vscode" {
+        rils_scripts::release_vscode::run(&forwarded)
     } else {
         Err(format!(
             "unknown script `{}` (run with `--help` to list available scripts)",

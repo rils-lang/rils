@@ -1,2 +1,3 @@
 pub mod common;
 pub mod release_rils;
+pub mod release_vscode;

@@ -1,0 +1,630 @@
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+use crate::common::{
+    assert_clean_worktree, copy_dir_filtered, find_command, find_command_prefix, make_temp_dir,
+    repository_root, run_command, run_prefix_command, zip_contains_entry,
+};
+
+struct Options {
+    allow_dirty: bool,
+    skip_install: bool,
+    publish: bool,
+    plan_only: bool,
+    show_help: bool,
+    preview_version: Option<string>,
+    target: Option<string>,
+}
+
+struct TargetSpec {
+    rust_target: string,
+    analyzer_executable: string,
+}
+
+fn print_usage() {
+    println!(r#"Validate, package, and optionally publish the Rils VS Code extension.
+
+Usage:
+  rils run tools/rils-scripts -- release-vscode [OPTIONS]
+
+Options:
+  --allow-dirty              allow uncommitted files for a local trial run
+  --skip-install             reuse existing node_modules instead of running npm ci
+  --publish                  publish the generated VSIX to the Visual Studio Marketplace
+  --preview-version <VER>    package a local SemVer prerelease VSIX without editing manifests
+  --target <TARGET>          VS Code platform target (defaults to the current platform)
+  --plan                     print resolved target, version, and paths without building
+  -h, --help                 show this help message
+
+Supported targets:
+  alpine-arm64, alpine-x64, darwin-arm64, darwin-x64, linux-arm64,
+  linux-armhf, linux-x64, win32-arm64, win32-x64"#);
+}
+
+fn lookup_target(platform_target: &str) -> Option<TargetSpec> {
+    let (rust_target, exe) = if platform_target == "win32-x64" {
+        ("x86_64-pc-windows-msvc", "rils-analyzer.exe")
+    } else if platform_target == "win32-arm64" {
+        ("aarch64-pc-windows-msvc", "rils-analyzer.exe")
+    } else if platform_target == "linux-x64" {
+        ("x86_64-unknown-linux-gnu", "rils-analyzer")
+    } else if platform_target == "linux-arm64" {
+        ("aarch64-unknown-linux-gnu", "rils-analyzer")
+    } else if platform_target == "linux-armhf" {
+        ("armv7-unknown-linux-gnueabihf", "rils-analyzer")
+    } else if platform_target == "alpine-x64" {
+        ("x86_64-unknown-linux-musl", "rils-analyzer")
+    } else if platform_target == "alpine-arm64" {
+        ("aarch64-unknown-linux-musl", "rils-analyzer")
+    } else if platform_target == "darwin-x64" {
+        ("x86_64-apple-darwin", "rils-analyzer")
+    } else if platform_target == "darwin-arm64" {
+        ("aarch64-apple-darwin", "rils-analyzer")
+    } else {
+        return None;
+    };
+    Some(TargetSpec {
+        rust_target: rust_target.to_string(),
+        analyzer_executable: exe.to_string(),
+    })
+}
+
+fn detect_platform_target() -> Result<string, string> {
+    let os = env::os();
+    let arch = env::arch();
+    let target_system = if os == "windows" {
+        "win32"
+    } else if os == "macos" {
+        "darwin"
+    } else if os == "linux" {
+        "linux"
+    } else {
+        return Err(format!(
+            "Cannot detect a supported VS Code target for {}/{}; pass --target explicitly",
+            os, arch
+        ));
+    };
+    let target_arch = if arch == "x86_64" {
+        "x64"
+    } else if arch == "aarch64" {
+        "arm64"
+    } else if arch == "arm" {
+        "armhf"
+    } else {
+        return Err(format!(
+            "Cannot detect a supported VS Code target for {}/{}; pass --target explicitly",
+            os, arch
+        ));
+    };
+    let target = format!("{}-{}", target_system, target_arch);
+    if lookup_target(&target).is_none() {
+        return Err(format!(
+            "The detected VS Code target is not supported: {}; pass --target explicitly",
+            target
+        ));
+    }
+    Ok(target)
+}
+
+fn is_semver_numeric_part(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if bytes.len() > 1usize && bytes[0] == 0x30u8 {
+        return false;
+    }
+    for b in part.bytes() {
+        if b < 0x30u8 || b > 0x39u8 {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_prerelease_ident(part: &str) -> bool {
+    if part.is_empty() {
+        return false;
+    }
+    for b in part.bytes() {
+        let ok = (b >= 0x30u8 && b <= 0x39u8)
+            || (b >= 0x41u8 && b <= 0x5Au8)
+            || (b >= 0x61u8 && b <= 0x7Au8)
+            || b == 0x2Du8;
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_valid_preview_version(version: &str) -> bool {
+    let Some((core_part, pre_part)) = version.split_once("-") else {
+        return false;
+    };
+    let mut core_count = 0usize;
+    for segment in core_part.split(".") {
+        if !is_semver_numeric_part(segment) {
+            return false;
+        }
+        core_count = core_count + 1usize;
+    }
+    if core_count != 3usize {
+        return false;
+    }
+    let mut pre_count = 0usize;
+    for segment in pre_part.split(".") {
+        if !is_prerelease_ident(segment) {
+            return false;
+        }
+        pre_count = pre_count + 1usize;
+    }
+    pre_count >= 1usize
+}
+
+fn parse_arguments(args: &Vec<string>) -> Result<Options, string> {
+    let mut allow_dirty = false;
+    let mut skip_install = false;
+    let mut publish = false;
+    let mut plan_only = false;
+    let mut show_help = false;
+    let mut preview_version: Option<string> = None;
+    let mut target: Option<string> = None;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--allow-dirty" {
+            allow_dirty = true;
+        } else if arg == "--skip-install" {
+            skip_install = true;
+        } else if arg == "--publish" {
+            publish = true;
+        } else if arg == "--plan" {
+            plan_only = true;
+        } else if arg == "-h" || arg == "--help" {
+            show_help = true;
+        } else if arg == "--preview-version" {
+            i = i + 1usize;
+            if i >= args.len() {
+                return Err("missing value for --preview-version".to_string());
+            }
+            preview_version = Some(args[i].clone());
+        } else if let Some(val) = arg.strip_prefix("--preview-version=") {
+            preview_version = Some(val.to_string());
+        } else if arg == "--target" {
+            i = i + 1usize;
+            if i >= args.len() {
+                return Err("missing value for --target".to_string());
+            }
+            target = Some(args[i].clone());
+        } else if let Some(val) = arg.strip_prefix("--target=") {
+            target = Some(val.to_string());
+        } else {
+            return Err(format!("unrecognized argument: {}", arg));
+        }
+        i = i + 1usize;
+    }
+
+    Ok(Options {
+        allow_dirty: allow_dirty,
+        skip_install: skip_install,
+        publish: publish,
+        plan_only: plan_only,
+        show_help: show_help,
+        preview_version: preview_version,
+        target: target,
+    })
+}
+
+fn cargo_version_and_target(root: &PathBuf, cargo: &str) -> Result<(string, PathBuf), string> {
+    let args = vec![
+        "metadata".to_string(),
+        "--format-version".to_string(),
+        "1".to_string(),
+        "--no-deps".to_string(),
+    ];
+    let stdout = run_command(root, cargo, &args, true)?;
+    let doc = json::parse(&stdout)?;
+    let root_id = doc.root();
+
+    let Some(target_dir_str) = doc.get_str(root_id, "target_directory") else {
+        return Err("cargo metadata did not return `target_directory`".to_string());
+    };
+    let Some(packages_id) = doc.get_field(root_id, "packages") else {
+        return Err("cargo metadata did not return a package list".to_string());
+    };
+    let Some(package_ids) = doc.as_array(packages_id) else {
+        return Err("cargo metadata `packages` is not an array".to_string());
+    };
+
+    for pkg_id in package_ids.iter() {
+        if doc.get_str(*pkg_id, "name") == Some("rils") {
+            let Some(version) = doc.get_str(*pkg_id, "version") else {
+                return Err("The rils package is missing `version` in Cargo metadata".to_string());
+            };
+            return Ok((version.to_string(), PathBuf::from(target_dir_str)));
+        }
+    }
+    Err("The rils package is missing from the Cargo workspace".to_string())
+}
+
+fn stage_preview_extension(extension_root: &PathBuf, version: &str) -> Result<(PathBuf, PathBuf), string> {
+    let staging_dir = make_temp_dir("rils-vscode-preview-")?;
+    let staged_root = staging_dir.join("vscode-rils");
+    let ignored = vec![
+        "dist".to_string(),
+        "node_modules".to_string(),
+        "server".to_string(),
+        ".vscode".to_string(),
+    ];
+    if let Err(err) = copy_dir_filtered(extension_root, &staged_root, &ignored) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(err);
+    }
+
+    let manifest_path = staged_root.join("package.json");
+    let lockfile_path = staged_root.join("package-lock.json");
+
+    let manifest_text = match fs::read_to_string(&manifest_path) {
+        Ok(text) => text,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(format!("failed to read `{}`: {}", manifest_path, err.message));
+        }
+    };
+    let mut manifest = match json::parse(&manifest_text) {
+        Ok(doc) => doc,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(err);
+        }
+    };
+    let m_root = manifest.root();
+    if let Err(err) = manifest.set_str_field(m_root, "version", version) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(err);
+    }
+    // The source extension was already bundled and checked before staging. Do not run
+    // `vscode:prepublish` again here because `node_modules` is intentionally omitted.
+    if let Some(scripts_id) = manifest.get_field(m_root, "scripts") {
+        manifest.remove_field(scripts_id, "vscode:prepublish");
+    }
+    let updated_manifest = format!("{}\n", json::stringify_pretty(&manifest, 2usize));
+    if let Err(err) = fs::write(&manifest_path, &updated_manifest) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(format!("failed to write `{}`: {}", manifest_path, err.message));
+    }
+
+    let lockfile_text = match fs::read_to_string(&lockfile_path) {
+        Ok(text) => text,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(format!("failed to read `{}`: {}", lockfile_path, err.message));
+        }
+    };
+    let mut lockfile = match json::parse(&lockfile_text) {
+        Ok(doc) => doc,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&staging_dir);
+            return Err(err);
+        }
+    };
+    let l_root = lockfile.root();
+    if let Err(err) = lockfile.set_str_field(l_root, "version", version) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(err);
+    }
+    if let Some(packages_id) = lockfile.get_field(l_root, "packages") {
+        if let Some(root_pkg_id) = lockfile.get_field(packages_id, "") {
+            if let Err(err) = lockfile.set_str_field(root_pkg_id, "version", version) {
+                let _ = fs::remove_dir_all(&staging_dir);
+                return Err(err);
+            }
+        }
+    }
+    let updated_lockfile = format!("{}\n", json::stringify_pretty(&lockfile, 2usize));
+    if let Err(err) = fs::write(&lockfile_path, &updated_lockfile) {
+        let _ = fs::remove_dir_all(&staging_dir);
+        return Err(format!("failed to write `{}`: {}", lockfile_path, err.message));
+    }
+
+    Ok((staging_dir, staged_root))
+}
+
+fn package_with_bundled_analyzer(
+    package_root: &PathBuf,
+    repository_license: &PathBuf,
+    analyzer_path: &PathBuf,
+    analyzer_executable: &str,
+    vsce: &Vec<string>,
+    platform_target: &str,
+    package_path: &PathBuf,
+    is_preview: bool,
+) -> Result<(), string> {
+    let extension_license = package_root.join("LICENSE");
+    let server_directory = package_root.join("server");
+    if fs::is_dir(&server_directory) || fs::is_file(&server_directory) {
+        return Err(format!(
+            "Temporary analyzer staging directory already exists: {}",
+            server_directory
+        ));
+    }
+    let temporary_license = !fs::is_file(&extension_license);
+    if let Err(err) = fs::create_dir_all(&server_directory) {
+        return Err(format!(
+            "failed to create `{}`: {}",
+            server_directory, err.message
+        ));
+    }
+
+    let result = package_inner(
+        package_root,
+        repository_license,
+        &extension_license,
+        temporary_license,
+        analyzer_path,
+        &server_directory,
+        analyzer_executable,
+        vsce,
+        platform_target,
+        package_path,
+        is_preview,
+    );
+
+    // Always clean up staged analyzer binary and temporary LICENSE.
+    let _ = fs::remove_dir_all(&server_directory);
+    if temporary_license && fs::is_file(&extension_license) {
+        let _ = fs::remove_file(&extension_license);
+    }
+    result
+}
+
+fn package_inner(
+    package_root: &PathBuf,
+    repository_license: &PathBuf,
+    extension_license: &PathBuf,
+    temporary_license: bool,
+    analyzer_path: &PathBuf,
+    server_directory: &PathBuf,
+    analyzer_executable: &str,
+    vsce: &Vec<string>,
+    platform_target: &str,
+    package_path: &PathBuf,
+    is_preview: bool,
+) -> Result<(), string> {
+    if temporary_license {
+        if let Err(err) = fs::copy(repository_license, extension_license) {
+            return Err(format!(
+                "failed to copy LICENSE to `{}`: {}",
+                extension_license, err.message
+            ));
+        }
+    }
+    let bundled_analyzer = server_directory.join(analyzer_executable);
+    if let Err(err) = fs::copy(analyzer_path, &bundled_analyzer) {
+        return Err(format!(
+            "failed to copy analyzer `{}` to `{}`: {}",
+            analyzer_path, bundled_analyzer, err.message
+        ));
+    }
+
+    let mut vsce_args = vec![
+        "package".to_string(),
+        "--target".to_string(),
+        platform_target.to_string(),
+        "--out".to_string(),
+        package_path.as_str().to_string(),
+    ];
+    if is_preview {
+        vsce_args.push("--no-dependencies".to_string());
+    }
+    run_prefix_command(package_root, vsce, &vsce_args, false)?;
+
+    if !fs::is_file(package_path) {
+        return Err(format!("VSIX package was not created: {}", package_path));
+    }
+    let expected_entry = format!("extension/server/{}", analyzer_executable);
+    if !zip_contains_entry(package_path, &expected_entry)? {
+        return Err(format!(
+            "VSIX does not contain the bundled analyzer: {}",
+            expected_entry
+        ));
+    }
+    Ok(())
+}
+
+pub fn run(args: &Vec<string>) -> Result<(), string> {
+    let opts = parse_arguments(args)?;
+    if opts.show_help {
+        print_usage();
+        return Ok(());
+    }
+    if opts.allow_dirty && opts.publish {
+        return Err("--allow-dirty cannot be combined with --publish".to_string());
+    }
+    if opts.preview_version.is_some() && opts.publish {
+        return Err("--preview-version cannot be combined with --publish".to_string());
+    }
+    if let Some(preview) = &opts.preview_version {
+        if !is_valid_preview_version(preview.as_str()) {
+            return Err(
+                "--preview-version must be a SemVer prerelease, for example 0.5.0-preview.0"
+                    .to_string(),
+            );
+        }
+    }
+
+    let root = repository_root()?;
+    let extension_root = root.join("editors").join("vscode-rils");
+    let manifest_path = extension_root.join("package.json");
+    let repository_license = root.join("LICENSE");
+    if !fs::is_file(&manifest_path) {
+        return Err(format!("VS Code extension manifest not found: {}", manifest_path));
+    }
+    if !fs::is_file(&repository_license) {
+        return Err(format!("Repository license not found: {}", repository_license));
+    }
+
+    let cargo = find_command("cargo")?;
+    let git = find_command("git")?;
+    if !opts.allow_dirty {
+        assert_clean_worktree(&root, &git)?;
+    }
+
+    let manifest_text = match fs::read_to_string(&manifest_path) {
+        Ok(text) => text,
+        Err(err) => return Err(format!("failed to read `{}`: {}", manifest_path, err.message)),
+    };
+    let manifest = json::parse(&manifest_text)?;
+    let Some(ext_name) = manifest.get_str(manifest.root(), "name") else {
+        return Err("VS Code extension package.json is missing `name`".to_string());
+    };
+    let Some(manifest_version) = manifest.get_str(manifest.root(), "version") else {
+        return Err("VS Code extension package.json is missing `version`".to_string());
+    };
+
+    let (workspace_version, target_directory) = cargo_version_and_target(&root, &cargo)?;
+    let platform_target = match opts.target {
+        Some(explicit) => explicit,
+        None => detect_platform_target()?,
+    };
+    let Some(spec) = lookup_target(&platform_target) else {
+        return Err(format!(
+            "Unsupported VS Code target: {} (run with `--help` for supported targets)",
+            platform_target
+        ));
+    };
+
+    let is_preview = opts.preview_version.is_some();
+    let extension_version = match opts.preview_version {
+        Some(ver) => ver,
+        None => {
+            if manifest_version != workspace_version.as_str() {
+                return Err(format!(
+                    "VS Code extension version {} does not match workspace version {}",
+                    manifest_version, workspace_version
+                ));
+            }
+            manifest_version.to_string()
+        }
+    };
+
+    let package_name = format!("{}-{}-{}.vsix", ext_name, extension_version, platform_target);
+    let dist_directory = extension_root.join("dist");
+    let package_path = dist_directory.join(&package_name);
+    let artifact_directory = target_directory
+        .join("release-artifacts")
+        .join(&format!("v{}", extension_version));
+
+    let label = if is_preview { "preview " } else { "" };
+    println!(
+        "Preparing {}Rils VS Code extension v{} for {}",
+        label, extension_version, platform_target
+    );
+    println!("Rust target: {} ({})", spec.rust_target, spec.analyzer_executable);
+    println!("Package: {}", package_path);
+    println!("Artifact dir: {}", artifact_directory);
+
+    if opts.plan_only {
+        return Ok(());
+    }
+
+    let npm = find_command_prefix("npm")?;
+    let vsce = find_command_prefix("vsce")?;
+
+    if let Err(err) = fs::create_dir_all(&dist_directory) {
+        return Err(format!("failed to create `{}`: {}", dist_directory, err.message));
+    }
+    if let Err(err) = fs::create_dir_all(&artifact_directory) {
+        return Err(format!(
+            "failed to create `{}`: {}",
+            artifact_directory, err.message
+        ));
+    }
+
+    run_command(
+        &root,
+        &cargo,
+        &vec![
+            "build".to_string(),
+            "--release".to_string(),
+            "--package".to_string(),
+            "rils_analyzer".to_string(),
+            "--target".to_string(),
+            spec.rust_target.clone(),
+        ],
+        false,
+    )?;
+    let analyzer_path = target_directory
+        .join(&spec.rust_target)
+        .join("release")
+        .join(&spec.analyzer_executable);
+    if !fs::is_file(&analyzer_path) {
+        return Err(format!("Analyzer executable was not created: {}", analyzer_path));
+    }
+
+    if !opts.skip_install {
+        run_prefix_command(&extension_root, &npm, &vec!["ci".to_string()], false)?;
+    }
+    run_prefix_command(
+        &extension_root,
+        &npm,
+        &vec!["run".to_string(), "check".to_string()],
+        false,
+    )?;
+
+    if is_preview {
+        let (staging_dir, staged_root) =
+            stage_preview_extension(&extension_root, &extension_version)?;
+        let pack_result = package_with_bundled_analyzer(
+            &staged_root,
+            &repository_license,
+            &analyzer_path,
+            &spec.analyzer_executable,
+            &vsce,
+            &platform_target,
+            &package_path,
+            true,
+        );
+        let _ = fs::remove_dir_all(&staging_dir);
+        pack_result?;
+    } else {
+        package_with_bundled_analyzer(
+            &extension_root,
+            &repository_license,
+            &analyzer_path,
+            &spec.analyzer_executable,
+            &vsce,
+            &platform_target,
+            &package_path,
+            false,
+        )?;
+    }
+
+    let artifact_copy = artifact_directory.join(&package_name);
+    if let Err(err) = fs::copy(&package_path, &artifact_copy) {
+        return Err(format!(
+            "failed to copy VSIX `{}` to `{}`: {}",
+            package_path, artifact_copy, err.message
+        ));
+    }
+
+    if opts.publish {
+        run_prefix_command(
+            &extension_root,
+            &vsce,
+            &vec![
+                "publish".to_string(),
+                "--packagePath".to_string(),
+                package_path.as_str().to_string(),
+            ],
+            false,
+        )?;
+    }
+
+    println!("VS Code extension release completed successfully:");
+    println!("  {}", package_path);
+    Ok(())
+}

@@ -1,5 +1,7 @@
 pub mod dom;
 mod parser;
+mod writer;
 
 pub use crate::dom::{JsonDoc, JsonNode};
 pub use crate::parser::parse;
+pub use crate::writer::{stringify, stringify_pretty};

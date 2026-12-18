@@ -1,4 +1,4 @@
-use json::{JsonNode, parse};
+use json::{JsonNode, parse, stringify, stringify_pretty};
 
 fn verify_sample_manifest() -> usize {
     let payload = r#"{
@@ -64,8 +64,30 @@ fn verify_error_paths() {
     assert!(matches!(empty_arr.node(empty_arr.root()), JsonNode::Array(_)));
 }
 
+fn verify_mutate_and_stringify() {
+    let mut doc = parse(r#"{"name":"demo","version":"0.1.0","scripts":{"build":"esbuild","vscode:prepublish":"npm run build"}}"#).unwrap();
+    let root = doc.root();
+    doc.set_str_field(root, "version", "0.5.0-preview.0").unwrap();
+    let scripts_id = doc.get_field(root, "scripts").unwrap();
+    assert!(doc.remove_field(scripts_id, "vscode:prepublish"));
+    assert!(!doc.remove_field(scripts_id, "vscode:prepublish"));
+
+    let compact = stringify(&doc);
+    let pretty = stringify_pretty(&doc, 2usize);
+    assert!(pretty.contains("\n  \"version\": \"0.5.0-preview.0\""));
+
+    let reparsed_compact = parse(&compact).unwrap();
+    assert!(reparsed_compact.get_str(reparsed_compact.root(), "version") == Some("0.5.0-preview.0"));
+
+    let reparsed_pretty = parse(&pretty).unwrap();
+    let r_scripts = reparsed_pretty.get_field(reparsed_pretty.root(), "scripts").unwrap();
+    assert!(reparsed_pretty.get_field(r_scripts, "vscode:prepublish").is_none());
+    assert!(reparsed_pretty.get_str(r_scripts, "build") == Some("esbuild"));
+}
+
 fn main() -> i32 {
     let nodes = verify_sample_manifest();
     verify_error_paths();
+    verify_mutate_and_stringify();
     i32::try_from(nodes).unwrap()
 }

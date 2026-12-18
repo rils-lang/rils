@@ -2251,11 +2251,13 @@ fn core_path_std_path_and_fs_path_queries_contract() {
         assert_eq!(rils_builtins::native_symbol_capability(func), None);
     }
 
-    // New `std::fs` path-probing and recursive removal helpers are gated by `std::fs`.
+    // New `std::fs` path-probing, byte-reading, copy, and recursive removal helpers are gated by `std::fs`.
     for func in [
         "std::fs::is_file",
         "std::fs::is_dir",
         "std::fs::canonicalize",
+        "std::fs::read",
+        "std::fs::copy",
         "std::fs::remove_dir_all",
     ] {
         let decl = builtin(func).unwrap_or_else(|| panic!("missing `{func}`"));

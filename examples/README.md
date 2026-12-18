@@ -54,10 +54,11 @@ device payload: .~y0.W==
 json/
 ├── rils.toml
 └── src/
-    ├── lib.rils     # 库根导出（JsonDoc、JsonNode、parse）
-    ├── dom.rils     # 节点模型与类型化访问器
-    ├── parser.rils  # 递归下降解析、字符串转义与 UTF-16 代理对解码
-    └── main.rils    # 自测入口（消费自身 json 库）
+    ├── lib.rils        # 库根导出（JsonDoc、JsonNode、parse、stringify、stringify_pretty）
+    ├── dom.rils        # 节点模型、类型化访问器与原地修改接口
+    ├── parser.rils     # 递归下降解析、字符串转义与 UTF-16 代理对解码
+    ├── writer.rils     # 紧凑与缩进格式化序列化（键名有序）
+    └── main.rils       # 自测入口（消费自身 json 库）
 ```
 
 ```console
