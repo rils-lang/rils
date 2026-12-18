@@ -3418,6 +3418,10 @@ fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
         ),
         ("hello.rils", Value::from(crate::value::native_i32(720))),
         ("iterators.rils", Value::from(crate::value::native_i32(20))),
+        (
+            "json/src/main.rils",
+            Value::from(crate::value::native_i32(12)),
+        ),
         ("macros.rils", Value::from(crate::value::native_i32(42))),
         ("references.rils", Value::from(crate::value::native_i32(7))),
         (

@@ -46,6 +46,26 @@ device payload: .~y0.W==
 
 `encode` 接受字节切片，固定数组和 `Vec<u8>` 都可以直接借用。处理文本时，可用 `text.bytes().collect_vec()` 取得 UTF-8 字节。`decode` 返回 `Result<Vec<u8>, &str>`，可用 `?` 向上传递非法字符、填充错误或非零末尾填充位等错误。示例覆盖空输入及各种尾组长度。[验证用例](base64/src/vectors.rils) · [RFC 4648 测试向量](https://www.rfc-editor.org/rfc/rfc4648.html#section-10)
 
+### json
+
+基于索引节点池（`Vec<JsonNode>`）实现的 RFC 8259 JSON 解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），既可以直接运行演示，也可以作为路径依赖被其他 Rils 项目（如 [tools/rils-scripts](../tools/rils-scripts/README.md)）引用：
+
+```text
+json/
+├── rils.toml
+└── src/
+    ├── lib.rils     # 库根导出（JsonDoc、JsonNode、parse）
+    ├── dom.rils     # 节点模型与类型化访问器
+    ├── parser.rils  # 递归下降解析、字符串转义与 UTF-16 代理对解码
+    └── main.rils    # 自测入口（消费自身 json 库）
+```
+
+```console
+rils run examples/json
+```
+
+入口覆盖对象、数组、数值、布尔、`null`、转义与代理对以及典型错误输入，返回解析出的节点数 `12`。
+
 ### task_board
 
 从任务看板服务提取的领域逻辑，覆盖跨模块名义类型、trait 评分策略、消费式汇总、可变 facade、
