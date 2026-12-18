@@ -46,7 +46,7 @@
 
 ```console
 cargo fmt --check
-python tools/generate-test-suites.py --check
+rils run tools/rils-scripts -- generate-test-suites --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
@@ -70,11 +70,11 @@ ABI、磁盘格式或迁移方式，则必须同步 `CHANGELOG.md` 和对应正�
    `CHANGELOG.md` 给出迁移步骤。
 2. 获得明确同意后，统一更新主 crate、本地 `rils_*` crate、Analyzer 和编辑器插件的版本；不要因
    本地构建或重新打包自行递增版本号。
-3. 执行完整发布门禁：Rust workspace 检查（`fmt`/`generate-test-suites.py --check`/`test`/`clippy`）、
+3. 执行完整发布门禁：Rust workspace 检查（`fmt`/`rils run tools/rils-scripts -- generate-test-suites --check`/`test`/`clippy`）、
    `tools/tests` 单元测试以及 VS Code 检查与打包验证。发布脚本生成的 `target/` 与 `dist/` 均为生成物，
    不提交到 Git。
 4. 使用 `python tools/package-rils.py` 在当前平台生成本地环境包；完整发布验证使用
-   `python tools/release-rils.py`。这些是维护者入口，面向 Rils 用户的文档只使用已安装的 `rils`
+   `rils run tools/rils-scripts -- release-rils`。这些是维护者入口，面向 Rils 用户的文档只使用已安装的 `rils`
    或其他 `rils-xxx` 命令，不要求 Cargo 或 Rust 工具链。
 5. 需要候选验证时，在版本分支创建 annotated tag `vX.Y.Z-rc.N`，触发多平台环境包和 GitHub
    prerelease 验收。

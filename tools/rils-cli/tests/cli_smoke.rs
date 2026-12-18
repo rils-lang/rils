@@ -333,6 +333,29 @@ fn rils_scripts_benchmark_unit_tests_and_compare_cli_pass() {
         "benchmark_script_tests ok"
     );
 
+    // 1b. Run Rils self-tests for release-rils publish_order & dev-dependency cycle handling.
+    let release_unit = Command::new(cli)
+        .args([
+            "run",
+            "tools/rils-scripts",
+            "--",
+            "release-rils",
+            "--self-test",
+        ])
+        .current_dir(&repo_root)
+        .output()
+        .expect("run release-rils --self-test");
+    assert!(
+        release_unit.status.success(),
+        "release-rils --self-test failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&release_unit.stdout),
+        String::from_utf8_lossy(&release_unit.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&release_unit.stdout).trim(),
+        "release_rils_tests ok"
+    );
+
     // 2. Run `rils run tools/rils-scripts -- benchmark --compare` end-to-end with `--json-out`.
     let directory = temporary_directory();
     let base_path = directory.join("base.json");
