@@ -489,6 +489,7 @@ impl Inferencer<'_> {
                 }
                 let index_type = self.expression(index, returns);
                 self.unify(&index_type, &Type::USIZE);
+                self.apply_expected_type(index, &Type::USIZE);
                 match object {
                     Type::Array { element, .. }
                     | Type::ArrayParameter { element, .. }
@@ -616,6 +617,40 @@ impl Inferencer<'_> {
             } => {
                 let left_type = self.expression(left, returns);
                 let right_type = self.expression(right, returns);
+                let left_unfixed = self.resolve_numeric_type(&left_type, false);
+                let right_unfixed = self.resolve_numeric_type(&right_type, false);
+                let has_numeric_inference = matches!(
+                    left_unfixed,
+                    Type::IntegerInference(_) | Type::FloatInference(_)
+                ) || matches!(
+                    right_unfixed,
+                    Type::IntegerInference(_) | Type::FloatInference(_)
+                );
+                if has_numeric_inference {
+                    self.unify(&left_type, &right_type);
+                    let left_after = self.resolve_numeric_type(&left_type, false);
+                    let right_after = self.resolve_numeric_type(&right_type, false);
+                    if left_after == right_after {
+                        let is_concrete = !matches!(
+                            left_after,
+                            Type::IntegerInference(_) | Type::FloatInference(_) | Type::Unknown
+                        );
+                        if is_concrete {
+                            self.apply_expected_type_mode(left, &left_after, false);
+                            self.apply_expected_type_mode(right, &right_after, false);
+                        }
+                        if rils_builtins::comparison_contract(*operator).is_some() {
+                            return Type::Bool;
+                        }
+                        if matches!(
+                            left_after,
+                            Type::IntegerInference(_) | Type::FloatInference(_)
+                        ) && rils_builtins::binary_operator_contract(*operator).is_some()
+                        {
+                            return left_after;
+                        }
+                    }
+                }
                 if let Some((trait_name, _)) = rils_builtins::comparison_contract(*operator) {
                     let target = self.resolve_type(&left_type);
                     let rhs = self.resolve_type(&right_type);
