@@ -151,12 +151,10 @@ impl Parser<'_> {
                 "expected `(` after `fn` in function type",
             )?;
             let mut parameters = Vec::new();
-            if !self.check(&TokenKind::RightParen) {
-                loop {
-                    parameters.push(self.type_annotation()?);
-                    if self.take(&TokenKind::Comma).is_none() {
-                        break;
-                    }
+            while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+                parameters.push(self.type_annotation()?);
+                if self.take(&TokenKind::Comma).is_none() {
+                    break;
                 }
             }
             self.expect(

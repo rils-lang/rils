@@ -28,6 +28,7 @@
 - 为标准库设计可显式声明的编译期运算协议，使 `const` 初始化可调用经过验证的运算符或函数。
 - tuple struct、trait object 和 `where` 从句。
 - 带标签的循环控制，以及更多宏片段类型、嵌套重复、卫生宏能力与按需评估 `stringify!`。
+- 为 `&Vec<T>` / `&HashMap<K, V>` / `&BTreeMap<K, V>` / `&HashSet<T>` / `&BTreeSet<T>` 补齐引用级 `IntoIterator` 实现（支持 `for x in &vec` 免写 `.iter()`），并评估非可调用字段与同名方法共存时 `obj.name()` 优先解析到方法。
 
 ### 泛型、Trait 与静态分析
 

@@ -43,13 +43,23 @@ pub(super) fn run(options: RunArgs, limits: ExecutionLimits) -> Result<RunOutcom
             &options.args,
             limits,
             cli_permissions.as_ref(),
+            options.interpreter,
         )
     } else if path
         .extension()
         .is_some_and(|extension| extension == "rils")
     {
-        run_source(path, &options.args, limits, cli_permissions.as_ref())
+        run_source(
+            path,
+            &options.args,
+            limits,
+            cli_permissions.as_ref(),
+            options.interpreter,
+        )
     } else {
+        if options.interpreter {
+            return Err("`--interpreter` cannot be used with precompiled bytecode files".into());
+        }
         run_bytecode(path, &options.args, limits, cli_permissions.as_ref())
     }?;
 
@@ -110,6 +120,26 @@ fn run_source(
     args: &[String],
     limits: ExecutionLimits,
     cli_permissions: Option<&StdPermissions>,
+    use_interpreter: bool,
+) -> Result<ExecutionValue, String> {
+    if use_interpreter {
+        return run_source_interpreted(path, args, limits, cli_permissions);
+    }
+    let module = rils::compile_file(path).map_err(|error| {
+        if let Ok(source) = fs::read_to_string(path) {
+            error.render(&path.to_string_lossy(), &source)
+        } else {
+            error.to_string()
+        }
+    })?;
+    execute_bytecode_module(&module, path, args, limits, cli_permissions)
+}
+
+fn run_source_interpreted(
+    path: &Path,
+    args: &[String],
+    limits: ExecutionLimits,
+    cli_permissions: Option<&StdPermissions>,
 ) -> Result<ExecutionValue, String> {
     let source = fs::read_to_string(path)
         .map_err(|error| format!("failed to read `{}`: {error}", path.display()))?;
@@ -166,6 +196,16 @@ fn run_bytecode(
     cli_permissions: Option<&StdPermissions>,
 ) -> Result<ExecutionValue, String> {
     let module = BytecodeModule::read_file(path).map_err(|error| error.to_string())?;
+    execute_bytecode_module(&module, path, args, limits, cli_permissions)
+}
+
+fn execute_bytecode_module(
+    module: &BytecodeModule,
+    path: &Path,
+    args: &[String],
+    limits: ExecutionLimits,
+    cli_permissions: Option<&StdPermissions>,
+) -> Result<ExecutionValue, String> {
     if !module.is_executable() {
         return Err(
             "bytecode error: a library without an execution entry cannot run; select a script or a library with `fn main()`"
@@ -178,23 +218,23 @@ fn run_bytecode(
     host.set_args(std::iter::once(path.to_string_lossy().into_owned()).chain(args.iter().cloned()));
     let linked = module
         .link(&host)
-        .map_err(|error| format_bytecode_error(&module, &error))?;
+        .map_err(|error| format_bytecode_error(module, &error))?;
     let mut instance = linked
         .instantiate_with_limits(limits)
-        .map_err(|error| format_bytecode_error(&module, &error))?;
+        .map_err(|error| format_bytecode_error(module, &error))?;
     let value = match instance.execute() {
         Ok(value) => value,
         Err(error) => {
             if let Some(code) = error.exit_code() {
                 return Ok(ExecutionValue::Exit(code));
             }
-            return Err(format_bytecode_error(&module, &error));
+            return Err(format_bytecode_error(module, &error));
         }
     };
     let value = report_entry_result(value, |err| {
         instance
             .format_debug(err)
-            .map_err(|error| format_bytecode_error(&module, &error))
+            .map_err(|error| format_bytecode_error(module, &error))
     })?;
     Ok(ExecutionValue::Value(value))
 }

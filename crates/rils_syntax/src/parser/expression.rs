@@ -630,6 +630,71 @@ impl Parser<'_> {
                     let match_token = self.advance().clone();
                     (self.match_expression(match_token.span)?, true)
                 }
+                TokenKind::Return => {
+                    let return_token = self.advance().clone();
+                    let value = if self.check(&TokenKind::Comma)
+                        || self.check(&TokenKind::RightBrace)
+                        || self.is_at_end()
+                    {
+                        None
+                    } else {
+                        Some(self.expression()?)
+                    };
+                    let span = return_token
+                        .span
+                        .merge(value.as_ref().map_or(return_token.span, Expr::span));
+                    (
+                        Expr::Block(Block {
+                            statements: vec![Stmt::Return { value, span }],
+                            span,
+                        }),
+                        false,
+                    )
+                }
+                TokenKind::Break => {
+                    let break_token = self.advance().clone();
+                    if self.loop_depth == 0 {
+                        return Err(ParseError {
+                            message: "`break` can only be used inside a loop".into(),
+                            span: break_token.span,
+                        });
+                    }
+                    let value = if self.check(&TokenKind::Comma)
+                        || self.check(&TokenKind::RightBrace)
+                        || self.is_at_end()
+                    {
+                        None
+                    } else {
+                        Some(self.expression()?)
+                    };
+                    let span = break_token
+                        .span
+                        .merge(value.as_ref().map_or(break_token.span, Expr::span));
+                    (
+                        Expr::Block(Block {
+                            statements: vec![Stmt::Break { value, span }],
+                            span,
+                        }),
+                        false,
+                    )
+                }
+                TokenKind::Continue => {
+                    let continue_token = self.advance().clone();
+                    if self.loop_depth == 0 {
+                        return Err(ParseError {
+                            message: "`continue` can only be used inside a loop".into(),
+                            span: continue_token.span,
+                        });
+                    }
+                    let span = continue_token.span;
+                    (
+                        Expr::Block(Block {
+                            statements: vec![Stmt::Continue { span }],
+                            span,
+                        }),
+                        false,
+                    )
+                }
                 _ if self.editor_source.is_some()
                     && (self.check(&TokenKind::RightBrace)
                         || self.check(&TokenKind::Comma)

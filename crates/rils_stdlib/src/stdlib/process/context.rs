@@ -146,7 +146,13 @@ fn read_text<C: NativeCallContext>(
     method: &str,
 ) -> Result<std::string::String, C::Error> {
     context.read(value, |read| {
-        with_text(&read, str::to_owned).map_err(|_| format!("{method} expects a string argument"))
+        with_text(&read, str::to_owned)
+            .or_else(|_| {
+                read.with_rust::<crate::stdlib::path::PathBuf, _>(|path| {
+                    path.as_str_raw().to_owned()
+                })
+            })
+            .map_err(|_| format!("{method} expects a string argument"))
     })
 }
 

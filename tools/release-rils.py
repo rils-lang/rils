@@ -88,6 +88,8 @@ def publish_order(packages: dict[str, dict[str, object]]) -> list[str]:
         for dependency in dependencies:
             if not isinstance(dependency, dict):
                 continue
+            if dependency.get("kind") == "dev":
+                continue
             dependency_name = dependency.get("name")
             if dependency_name not in packages or dependency.get("path") is None:
                 continue

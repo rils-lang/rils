@@ -264,6 +264,7 @@ true
         "std::fs::is_file(\"a\")",
         "std::fs::is_dir(\"a\")",
         "std::fs::canonicalize(\"a\")",
+        "std::fs::remove_dir_all(\"a\")",
     ] {
         let compiled_denied = compile(denied).unwrap();
         let default_err = compiled_denied.execute_value().unwrap_err().to_string();
@@ -286,5 +287,206 @@ true
         );
     }
 
+    // Verify `std::fs::remove_dir_all` removes nested trees with `&PathBuf` via Deref.
+    let remove_dir_source = format!(
+        r#"
+use std::path::PathBuf;
+let target = PathBuf::from("{dir_literal}").join("sub");
+assert!(std::fs::is_dir(&target));
+std::fs::remove_dir_all(&target).unwrap();
+assert!(!std::fs::is_dir(&target));
+true
+"#
+    );
+    let mut fresh_engine = rils_runtime::Engine::new();
+    assert_eq!(
+        fresh_engine
+            .eval_value(&remove_dir_source)
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
+    // Recreate and verify VM removal too.
+    fs::create_dir_all(&nested_dir).unwrap();
+    fs::write(&file_path, "again").unwrap();
+    assert_eq!(
+        compile(&remove_dir_source)
+            .unwrap()
+            .execute_value_with_host(&host)
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
+
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn env_platform_metadata_current_exe_and_syntax_ergonomics_agree_across_backends() {
+    let source = format!(
+        r#"
+use std::env;
+use std::path::PathBuf;
+
+// Trailing commas in function, trait method, and fn-type parameter lists.
+trait Adder {{
+    fn combine(
+        &self,
+        delta: i32,
+    ) -> i32;
+}}
+
+struct Counter {{
+    base: i32,
+}}
+
+impl Adder for Counter {{
+    fn combine(
+        &self,
+        delta: i32,
+    ) -> i32 {{
+        self.base + delta
+    }}
+}}
+
+fn apply(
+    value: i32,
+    func: fn(
+        i32,
+    ) -> i32,
+) -> i32 {{
+    func(value)
+}}
+
+fn inc(x: i32,) -> i32 {{
+    x + 1
+}}
+
+// Bare `return`, `break`, and `continue` in `match` arms.
+fn match_return(opt: Option<i32>) -> i32 {{
+    let v = match opt {{
+        Some(n) => n,
+        None => return -1,
+    }};
+    v * 2
+}}
+
+fn match_loop_control() -> i32 {{
+    let mut sum = 0;
+    let mut i = 0;
+    loop {{
+        i = i + 1;
+        let step = match i {{
+            2 => continue,
+            5 => break,
+            other => other,
+        }};
+        sum = sum + step;
+    }}
+    sum
+}}
+
+fn run() -> bool {{
+    let c = Counter {{ base: 10 }};
+    assert!(c.combine(5) == 15);
+    assert!(apply(41, inc) == 42);
+    assert!(match_return(Some(21)) == 42);
+    assert!(match_return(None) == -1);
+    assert!(match_loop_control() == (1 + 3 + 4));
+
+    // Runtime platform metadata works in sandboxed hosts and matches executing OS/arch.
+    assert!(env::os() == "{os}");
+    assert!(env::family() == "{family}");
+    assert!(env::arch() == "{arch}");
+    assert!(env::exe_suffix() == "{exe_suffix}");
+    assert!(env::dll_prefix() == "{dll_prefix}");
+    assert!(env::dll_suffix() == "{dll_suffix}");
+    assert!(env::dll_extension() == "{dll_extension}");
+
+    // PathBuf compiles cleanly when passed to Command::current_dir (without spawning).
+    let _dir = PathBuf::from(".");
+    true
+}}
+
+run()
+"#,
+        os = std::env::consts::OS,
+        family = std::env::consts::FAMILY,
+        arch = std::env::consts::ARCH,
+        exe_suffix = std::env::consts::EXE_SUFFIX,
+        dll_prefix = std::env::consts::DLL_PREFIX,
+        dll_suffix = std::env::consts::DLL_SUFFIX,
+        dll_extension = std::env::consts::DLL_EXTENSION,
+    );
+
+    // Must run even with ZERO std capabilities allowed.
+    let deny_all = StdPermissions::allow::<[&str; 0], &str>([]).unwrap();
+    let mut engine = rils_runtime::Engine::new();
+    engine.set_std_permissions(deny_all);
+    let interp = engine.eval_value(&source).unwrap();
+    let compiled = compile(&source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    let vm = compiled.execute_value().unwrap();
+    let reloaded = loaded.execute_value().unwrap();
+    for (backend, value) in [("interp", interp), ("vm", vm), ("reloaded", reloaded)] {
+        assert_eq!(value.get_cloned::<bool>(), Ok(true), "{backend}");
+    }
+
+    // `std::env::current_exe()` requires `std::env`, returns a valid absolute path when enabled.
+    let exe_source = r#"
+use std::path::PathBuf;
+let exe = std::env::current_exe().unwrap();
+PathBuf::from(&exe).is_absolute()
+"#;
+    let compiled_exe = compile(exe_source).unwrap();
+    let denied_err = compiled_exe.execute_value().unwrap_err().to_string();
+    assert!(
+        denied_err.contains("capability `std::env`") && denied_err.contains("not authorized"),
+        "{denied_err}"
+    );
+    let mut host = BytecodeHost::standard();
+    host.enable_standard_env().unwrap();
+    let mut open_engine = rils_runtime::Engine::new();
+    assert_eq!(
+        open_engine
+            .eval_value(exe_source)
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
+    assert_eq!(
+        compiled_exe
+            .execute_value_with_host(&host)
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
+
+    // `std::process::Command::current_dir(&path_buf)` accepts `&PathBuf` in BOTH interpreter & VM.
+    let cmd_dir_source = r#"
+use std::path::PathBuf;
+use std::process::Command;
+let dir = PathBuf::from(".");
+let mut cmd = Command::new("rils");
+cmd.current_dir(&dir);
+cmd.get_program() == "rils"
+"#;
+    let mut proc_host = BytecodeHost::standard();
+    proc_host.enable_standard_process().unwrap();
+    let mut proc_engine = rils_runtime::Engine::new();
+    assert_eq!(
+        proc_engine
+            .eval_value(cmd_dir_source)
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
+    assert_eq!(
+        compile(cmd_dir_source)
+            .unwrap()
+            .execute_value_with_host(&proc_host)
+            .unwrap()
+            .get_cloned::<bool>(),
+        Ok(true)
+    );
 }

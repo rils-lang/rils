@@ -72,6 +72,10 @@
 
 ### Added
 
+- CLI `rils run` 默认通过字节码编译与 VM 执行 `.rils` 源码与项目目录（显著提升脚本运行吞吐），同时新增 `rils run --interpreter` 保留 AST 参考解释器入口；同步补齐实战高频语法与标准库能力（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
+  - **语法便利性**：函数、方法、trait 方法与 `fn(...)` 函数类型参数列表支持尾随逗号；`match` 分支支持直接书写裸 `return [expr]`、`break [expr]` 与 `continue`（无需再外包 `{ ... }`）。
+  - **`std::env` 运行期平台信息与 `current_exe`**：新增主机无关、运行期按执行机求值的 `std::env::{os, family, arch, exe_suffix, dll_prefix, dll_suffix, dll_extension} -> string`（不固化到 `.rilsbc` 中、在沙箱宿主下仍可调用），以及受 `"std::env"` 门控的 `std::env::current_exe() -> Result<string, std::io::Error>`。
+  - **`std::fs::remove_dir_all` 与 `Command` `&PathBuf` 兼容**：新增受 `"std::fs"` 门控的递归删目录函数 `std::fs::remove_dir_all(&str) -> Result<(), std::io::Error>`；`std::process::Command` / `Child` 的文本参数统一兼容 `&PathBuf`。
 - 新增 `core::path`、`std::path` 跨平台词法路径模块与 `std::fs` 路径探测辅助函数（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
   - **`core::path::PathBuf`（重导出于 `std::path::PathBuf`，主机无关、运行期自适应执行平台）**：纯词法 UTF-8 路径类型，按实际执行 OS（Windows / Unix）规则工作而不在 `.rilsbc` 编译期固化平台；实现 `Clone + Default + PartialEq + Eq + PartialOrd + Ord + Hash + Display + Debug + core::ops::Deref<Target = str> + From<&str> + From<string>`（及 `From<PathBuf> for string`），按组件比较相等/排序/哈希，并支持 `&PathBuf` 自动解引用强制为 `&str`（可直接传给 `std::fs::*` / `std::process::Command::new` 及调用 `str` 方法）。提供 `new`、`as_str`、`into_string`、`is_empty`、`push`、`pop`、`set_file_name`、`set_extension`、`clear`、`join`、`with_file_name`、`with_extension`、`parent`、零拷贝 `&str` 切片查询 `file_name` / `file_stem` / `extension`、`is_absolute`、`is_relative`、`has_root`、`starts_with`、`ends_with`、`strip_prefix`、`components` 与 `ancestors`。
   - **运行期分隔符函数**：新增 `std::path::main_separator() -> char` 与 `std::path::is_separator(ch: char) -> bool`（均为 `BuiltinBackend::Runtime`，在沙箱宿主下仍可调用）。

@@ -373,6 +373,7 @@ fn load(path: &str) -> Result<string, Error> {
 | `create_dir_all(path: &str)` | `Result<(), Error>` |
 | `remove_file(path: &str)` | `Result<(), Error>` |
 | `remove_dir(path: &str)` | `Result<(), Error>`，只删除空目录 |
+| `remove_dir_all(path: &str)` | `Result<(), Error>`，递归删除目录及其全部内容 |
 
 `std::io` 另外提供 `read_line()`、`write(value)`、`write_line(value)` 和 `flush()`，这些接口也
 返回 `Result`。`read_line()` 与 Rust 一样保留读取到的换行符。相对文件路径以宿主进程当前目录
@@ -388,7 +389,10 @@ fn load(path: &str) -> Result<string, Error> {
 | `var(key: &str)` | `Result<string, std::env::VarError>` | 读取指定环境变量（接受 `&str` 与 `&string`） |
 | `vars()` | `Vec<(string, string)>` | 按键名排序的当前 UTF-8 环境变量列表 |
 | `current_dir()` | `Result<string, std::io::Error>` | 当前工作目录路径 |
+| `current_exe()` | `Result<string, std::io::Error>` | 当前可执行文件的完整路径 |
 | `temp_dir()` | `string` | 系统临时目录路径 |
+| `os()` / `family()` / `arch()` | `string` | 运行期当前执行平台信息（主机无关、不固化进 `.rilsbc`、不受 `"std::env"` 权限限制） |
+| `exe_suffix()` / `dll_prefix()` / `dll_suffix()` / `dll_extension()` | `string` | 运行期可执行文件与动态库前后缀（主机无关、不受 `"std::env"` 权限限制） |
 
 `std::env::VarError` 为 `Copy + Clone + PartialEq + Eq + Hash + Debug + Display` 枚举（不注入 prelude），包含 `NotPresent` 与 `NotUnicode` 两个变体。
 
