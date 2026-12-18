@@ -7,3 +7,6 @@ path = "../../examples/cli"
 
 [dependencies.json]
 path = "../../examples/json"
+
+[dependencies.toml]
+path = "../../examples/toml"

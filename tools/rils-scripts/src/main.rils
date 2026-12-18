@@ -6,6 +6,10 @@ fn root_app() -> App {
     App::new("rils run tools/rils-scripts --")
         .about("Rils workspace automation scripts.")
         .subcommand(
+            "generate-test-suites",
+            "discover and register tests in each crate's shared integration harness",
+        )
+        .subcommand(
             "release-rils",
             "build release artifacts and optionally publish crates",
         )
@@ -32,6 +36,7 @@ fn main() -> Result<(), string> {
     }
 
     match command {
+        "generate-test-suites" => rils_scripts::generate_test_suites::run(&forwarded),
         "release-rils" => rils_scripts::release_rils::run(&forwarded),
         "release-vscode" => rils_scripts::release_vscode::run(&forwarded),
         _ => Err(format!(
