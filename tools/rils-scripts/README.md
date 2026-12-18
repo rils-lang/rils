@@ -8,6 +8,7 @@
 
 ```console
 rils run tools/rils-scripts -- --help
+rils run tools/rils-scripts -- benchmark --suite smoke
 rils run tools/rils-scripts -- generate-test-suites --check
 rils run tools/rils-scripts -- release-rils --allow-dirty --plan
 rils run tools/rils-scripts -- release-vscode --allow-dirty --plan
@@ -21,6 +22,7 @@ tools/rils-scripts/
 └── src/
     ├── lib.rils                   # 模块导出与共享入口
     ├── common.rils                # 仓库根目录定位、PATH/CMD 命令查找、目录复制、ZIP 校验与 Git 辅助
+    ├── benchmark.rils             # 性能基准运行、suite 聚合与基线 JSON 对比入口（含 benchmark/* 子模块与 --self-test）
     ├── generate_test_suites.rils  # 共享集成测试套件生成与校验（复用 examples/toml）
     ├── release_rils.rils          # release-rils 实现（复用 examples/json）
     ├── release_vscode.rils        # release-vscode 实现（复用 examples/json 与纯 Rils ZIP 校验）

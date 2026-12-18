@@ -1,0 +1,38 @@
+// UTC timestamp formatting (`YYYYMMDDTHHMMSSZ`) using Howard Hinnant's civil-from-days algorithm.
+
+use std::time::SystemTime;
+
+pub fn format_utc_timestamp(unix_secs: u64) -> string {
+    let days_u64 = unix_secs / 86400u64;
+    let rem = unix_secs % 86400u64;
+    let hour = rem / 3600u64;
+    let minute = (rem % 3600u64) / 60u64;
+    let second = rem % 60u64;
+
+    let z = i64::try_from(days_u64).unwrap() + 719468i64;
+    let era = if z >= 0i64 { z } else { z - 146096i64 } / 146097i64;
+    let doe = z - era * 146097i64;
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64;
+    let mut year = yoe + era * 400i64;
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64);
+    let mp = (5i64 * doy + 2i64) / 153i64;
+    let day = doy - (153i64 * mp + 2i64) / 5i64 + 1i64;
+    let month = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 };
+    if month <= 2i64 {
+        year = year + 1i64;
+    }
+
+    format!(
+        "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
+        year, month, day, hour, minute, second
+    )
+}
+
+pub fn now_utc_timestamp() -> Result<string, string> {
+    let now = SystemTime::now();
+    let elapsed = match now.duration_since(SystemTime::unix_epoch()) {
+        Ok(d) => d,
+        Err(err) => return Err(format!("system clock before UNIX epoch: {}", err)),
+    };
+    Ok(format_utc_timestamp(elapsed.as_secs()))
+}

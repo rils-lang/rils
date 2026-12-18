@@ -27,7 +27,7 @@
 
 - 为标准库设计可显式声明的编译期运算协议，使 `const` 初始化可调用经过验证的运算符或函数。
 - tuple struct、trait object 和 `where` 从句。
-- 带标签的循环控制，以及更多宏片段类型、嵌套重复、卫生宏能力与按需评估 `stringify!`。
+- 带标签的循环控制，整数位运算符（`&`、`|`、`^`、`<<`、`>>`），以及更多宏片段类型、嵌套重复、卫生宏能力与按需评估 `stringify!`。
 - 评估非可调用字段与同名方法共存时 `obj.name()` 优先解析到方法。
 
 ### 泛型、Trait 与静态分析
@@ -72,7 +72,7 @@
   - 提供 `rils new` 项目脚手架命令，一键创建包含 `rils.toml` 与初始入口文件的标准 Rils 项目。
   - 完善 CLI 的项目检查、模块图、Manifest 校验和诊断导出命令。
   - 提供标准库 API 目录和由 `rils_builtins` 生成的文档入口。
-  - 继续扩展 `tools/rils-bench`（`python tools/benchmark.py`）的解释器、磁盘字节码与 Analyzer 基准场景。
+  - 继续扩展 `tools/rils-bench`（`rils run tools/rils-scripts -- benchmark`）的解释器、磁盘字节码与 Analyzer 基准场景。
   - 增加跨平台原生构建与发布矩阵，并明确各宿主的 ABI/字节码兼容策略。
   - 评估可选 Rust AOT 后端（不替代字节码验证、能力隔离与资源限制）。
 

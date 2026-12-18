@@ -1,0 +1,425 @@
+// Build, dependency-source validation, and metadata collection for `tools/rils-bench`.
+
+use std::collections::HashSet;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use json::JsonDoc;
+
+use crate::benchmark::sha256::hash_file_sha256;
+use crate::common;
+
+pub struct BuildResult {
+    pub executable: PathBuf,
+}
+
+fn is_ascii_letter(ch: char) -> bool {
+    (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
+fn is_whitespace(ch: char) -> bool {
+    ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+}
+
+fn unfold_continuations(text: &str) -> string {
+    let mut chars: Vec<char> = Vec::new();
+    for ch in text.chars() {
+        chars.push(ch);
+    }
+    let mut out = string::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            if chars[i + 1] == '\n' {
+                out.push(' ');
+                i = i + 2;
+                continue;
+            }
+            if chars[i + 1] == '\r' && i + 2 < chars.len() && chars[i + 2] == '\n' {
+                out.push(' ');
+                i = i + 3;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i = i + 1;
+    }
+    out
+}
+
+fn find_make_rule_colon(chars: &Vec<char>) -> Option<usize> {
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == ':' {
+            let escaped = i > 0 && chars[i - 1] == '\\';
+            let followed_by_ws_or_end = i + 1 == chars.len() || is_whitespace(chars[i + 1]);
+            if !escaped && followed_by_ws_or_end {
+                return Some(i);
+            }
+        }
+        i = i + 1;
+    }
+    None
+}
+
+pub fn dependency_paths(dep_info: &str) -> Result<Vec<string>, string> {
+    let logical = unfold_continuations(dep_info);
+    let mut rule = string::new();
+    for line in logical.lines() {
+        if !line.trim().is_empty() {
+            rule = line.to_string();
+            break;
+        }
+    }
+    let mut chars: Vec<char> = Vec::new();
+    for ch in rule.chars() {
+        chars.push(ch);
+    }
+    let Some(colon_idx) = find_make_rule_colon(&chars) else {
+        return Err("benchmark dependency file has no target rule".to_string());
+    };
+
+    let mut words: Vec<string> = Vec::new();
+    let mut word = string::new();
+    let mut i = colon_idx + 1;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\\' && i + 1 < chars.len() {
+            let next = chars[i + 1];
+            if next == ' ' || next == '\t' || next == '#' || next == ':' {
+                word.push(next);
+                i = i + 2;
+                continue;
+            }
+        }
+        if ch == '#' {
+            break;
+        }
+        if is_whitespace(ch) {
+            if !word.is_empty() {
+                words.push(word.replace("$$", "$"));
+                word.clear();
+            }
+        } else {
+            word.push(ch);
+        }
+        i = i + 1;
+    }
+    if !word.is_empty() {
+        words.push(word.replace("$$", "$"));
+    }
+    Ok(words)
+}
+
+fn has_windows_drive(path: &str) -> bool {
+    let mut chars = path.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let Some(second) = chars.next() else {
+        return false;
+    };
+    is_ascii_letter(first) && second == ':'
+}
+
+struct LexicalPath {
+    windows: bool,
+    absolute: bool,
+    parts: Vec<string>,
+}
+
+fn parse_lexical_path(raw: &str, windows: bool) -> LexicalPath {
+    let mut normalized = raw.to_string();
+    if windows {
+        normalized = normalized.replace("/", "\\");
+    }
+
+    let mut root_part = string::new();
+    let mut rest_start = 0;
+    let mut absolute = false;
+
+    if windows {
+        if has_windows_drive(&normalized) {
+            let mut chars = normalized.chars();
+            let drive = chars.next().unwrap();
+            let _ = chars.next();
+            let after_drive = chars.next();
+            if after_drive == Some('\\') {
+                root_part = format!("{}:\\", drive);
+                absolute = true;
+                rest_start = 3;
+            } else {
+                root_part = format!("{}:", drive);
+                rest_start = 2;
+            }
+        } else if normalized.starts_with("\\") {
+            root_part = "\\".to_string();
+            absolute = true;
+            rest_start = 1;
+        }
+    } else if normalized.starts_with("/") {
+        root_part = "/".to_string();
+        absolute = true;
+        rest_start = 1;
+    }
+
+    let sep = if windows { "\\" } else { "/" };
+    let tail = match normalized.get(rest_start..normalized.len()) {
+        Some(slice) => slice,
+        None => "",
+    };
+
+    let mut stack: Vec<string> = Vec::new();
+    for seg in tail.split(sep) {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            if !stack.is_empty() && stack[stack.len() - 1] != ".." {
+                let _ = stack.pop();
+            } else if !absolute {
+                stack.push("..".to_string());
+            }
+        } else {
+            stack.push(seg.to_string());
+        }
+    }
+
+    let mut parts: Vec<string> = Vec::new();
+    if !root_part.is_empty() {
+        parts.push(root_part);
+    }
+    for seg in stack {
+        parts.push(seg);
+    }
+    LexicalPath {
+        windows,
+        absolute,
+        parts,
+    }
+}
+
+fn join_lexical(base: &LexicalPath, rel_raw: &str) -> LexicalPath {
+    let sep = if base.windows { "\\" } else { "/" };
+    let mut combined = render_lexical_parts(&base.parts, base.windows);
+    if !combined.ends_with(sep) {
+        combined.push_str(sep);
+    }
+    combined.push_str(rel_raw);
+    parse_lexical_path(&combined, base.windows)
+}
+
+fn render_lexical_parts(parts: &Vec<string>, windows: bool) -> string {
+    if parts.is_empty() {
+        return string::new();
+    }
+    let sep = if windows { "\\" } else { "/" };
+    let mut out = parts[0].clone();
+    let mut i = 1;
+    while i < parts.len() {
+        if !out.ends_with(sep) {
+            out.push_str(sep);
+        }
+        out.push_str(&parts[i]);
+        i = i + 1;
+    }
+    out
+}
+
+fn compare_parts_equal(a: &Vec<string>, a_len: usize, b: &Vec<string>) -> bool {
+    if a_len != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a_len {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
+}
+
+fn to_compared(parts: &Vec<string>, windows: bool) -> Vec<string> {
+    let mut out: Vec<string> = Vec::with_capacity(parts.len());
+    for part in parts {
+        if windows {
+            out.push(part.to_lowercase());
+        } else {
+            out.push(part.clone());
+        }
+    }
+    out
+}
+
+pub fn validate_dependency_sources(dep_info: &str, root_text: &str) -> Result<(), string> {
+    let windows = has_windows_drive(root_text);
+    let expected = parse_lexical_path(root_text, windows);
+    let expected_compared = to_compared(&expected.parts, windows);
+    let expected_display = render_lexical_parts(&expected.parts, windows);
+
+    let deps = dependency_paths(dep_info)?;
+    let mut found: HashSet<string> = HashSet::new();
+
+    for dep in deps {
+        let parsed = parse_lexical_path(&dep, windows);
+        let full = if parsed.absolute {
+            parsed
+        } else {
+            join_lexical(&expected, &dep)
+        };
+        let compared = to_compared(&full.parts, windows);
+        if full.parts.len() < 3 {
+            continue;
+        }
+        let mut index = full.parts.len() - 3;
+        loop {
+            let p0 = compared[index].as_str();
+            let p1 = compared[index + 1].as_str();
+            let kind = if p0 == "crates" && p1.starts_with("rils_") {
+                Some("crates/rils_*")
+            } else if p0 == "tools" && p1 == "rils-bench" {
+                Some("tools/rils-bench")
+            } else {
+                None
+            };
+            if let Some(tag) = kind {
+                if !compare_parts_equal(&compared, index, &expected_compared) {
+                    let mut source_parts: Vec<string> = Vec::new();
+                    let mut k = 0;
+                    while k < index {
+                        source_parts.push(full.parts[k].clone());
+                        k = k + 1;
+                    }
+                    let source_root = render_lexical_parts(&source_parts, windows);
+                    let full_display = render_lexical_parts(&full.parts, windows);
+                    return Err(format!(
+                        "benchmark artifact uses source outside the current checkout: {}; expected source root {}, found {}. Rebuild the local packages for this checkout before benchmarking; no performance result was saved and no cache was removed.",
+                        full_display, expected_display, source_root
+                    ));
+                }
+                found.insert(tag.to_string());
+                break;
+            }
+            if index == 0 {
+                break;
+            }
+            index = index - 1;
+        }
+    }
+
+    if !found.contains("crates/rils_*") || !found.contains("tools/rils-bench") {
+        return Err(
+            "benchmark dependency file does not identify both local crates and tool sources"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+pub fn benchmark_executable(build_output: &str) -> Result<PathBuf, string> {
+    for line in build_output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let doc = json::parse(trimmed)?;
+        let root = doc.root();
+        let reason = doc.get_str(root, "reason").unwrap_or("");
+        if reason != "compiler-artifact" {
+            continue;
+        }
+        let target_name = match doc.get_field(root, "target") {
+            Some(target_id) => doc.get_str(target_id, "name").unwrap_or(""),
+            None => "",
+        };
+        if target_name == "rils-bench" {
+            if let Some(exec_path) = doc.get_str(root, "executable") {
+                if !exec_path.is_empty() {
+                    return Ok(PathBuf::from(exec_path));
+                }
+            }
+        }
+    }
+    Err("Cargo did not report the rils-bench executable".to_string())
+}
+
+pub fn build_and_validate(root: &PathBuf) -> Result<BuildResult, string> {
+    let cargo = common::find_command("cargo")?;
+    let mut cmd = Command::new(&cargo);
+    cmd.current_dir(root);
+    cmd.args(&[
+        "build",
+        "--release",
+        "-p",
+        "rils_bench",
+        "--bin",
+        "rils-bench",
+        "--message-format=json-render-diagnostics",
+    ]);
+    let output = cmd.output()?;
+    if !output.status.success() {
+        let stderr = string::from_utf8_lossy(&output.stderr);
+        eprint!("{}", stderr);
+        return Err(format!("cargo build failed with status {}", output.status));
+    }
+    let stdout = string::from_utf8_lossy(&output.stdout);
+    let executable = benchmark_executable(&stdout)?;
+    let dep_file = executable.with_extension("d");
+    let dep_text = match fs::read_to_string(&dep_file) {
+        Ok(text) => text,
+        Err(err) => {
+            return Err(format!(
+                "Benchmark source validation failed: {}",
+                string::from(err)
+            ));
+        }
+    };
+    if let Err(err) = validate_dependency_sources(&dep_text, root.as_str()) {
+        return Err(format!("Benchmark source validation failed: {}", err));
+    }
+    Ok(BuildResult { executable })
+}
+
+fn quiet_command_output(root: &PathBuf, program: &str, args: &[&str]) -> Result<string, string> {
+    let mut cmd = Command::new(program);
+    cmd.current_dir(root);
+    cmd.args(args);
+    let output = cmd.output()?;
+    if !output.status.success() {
+        let stderr = string::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "command `{}` failed: {}",
+            common::format_command_line(program, args),
+            stderr.trim()
+        ));
+    }
+    Ok(string::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+pub fn collect_metadata(root: &PathBuf, executable: Option<&PathBuf>) -> Result<JsonDoc, string> {
+    let git = common::find_command("git")?;
+    let rustc = common::find_command("rustc")?;
+
+    let commit = quiet_command_output(root, &git, &["rev-parse", "HEAD"])?;
+    let status = quiet_command_output(root, &git, &["status", "--porcelain"])?;
+    let rustc_ver = quiet_command_output(root, &rustc, &["--version"])?;
+    let platform = format!("{}-{}", env::os(), env::arch());
+
+    let mut doc = JsonDoc::empty_object();
+    let obj = doc.root();
+    doc.set_str_field(obj, "commit", &commit)?;
+    doc.set_bool_field(obj, "dirty", !status.is_empty())?;
+    doc.set_str_field(obj, "rustc", &rustc_ver)?;
+    doc.set_str_field(obj, "platform", &platform)?;
+    doc.set_str_field(obj, "runner", "rils")?;
+    if let Some(exe) = executable {
+        if fs::is_file(exe) {
+            let digest = hash_file_sha256(exe)?;
+            doc.set_str_field(obj, "executable_sha256", &digest)?;
+        }
+    }
+    Ok(doc)
+}

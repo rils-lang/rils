@@ -1,3 +1,4 @@
+pub mod benchmark;
 pub mod common;
 pub mod generate_test_suites;
 pub mod release_rils;

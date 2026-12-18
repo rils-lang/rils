@@ -1,0 +1,333 @@
+pub mod build;
+pub mod compare;
+pub mod self_test;
+pub mod sha256;
+pub mod suites;
+pub mod time_fmt;
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use cli::{App, Matches, ParseOutcome};
+use json::JsonDoc;
+
+use crate::benchmark::build::{build_and_validate, collect_metadata};
+use crate::benchmark::compare::{compare_files, render_markdown};
+use crate::benchmark::suites::{cold_entry, run_cold_subprocess_entry, run_suite};
+use crate::benchmark::time_fmt::now_utc_timestamp;
+use crate::common;
+
+fn build_app() -> App {
+    App::new("rils run tools/rils-scripts -- benchmark")
+        .about("Run Rils release benchmarks, curated 0.5 suites, or baseline JSON comparisons.")
+        .positional(
+            "SCENARIO",
+            "single rils-bench scenario name (omit when using --suite, --compare, or --list-scenarios)",
+            false,
+        )
+        .flag("list-scenarios", "", "list available rils-bench scenarios")
+        .option_choices(
+            "suite",
+            "",
+            "SUITE",
+            "run a curated multi-scenario suite and save one combined JSON artifact",
+            &["0.5-core", "0.5-full", "smoke"],
+        )
+        .pair_option(
+            "compare",
+            "",
+            "BASE_JSON HEAD_JSON",
+            "compare two benchmark JSON files (single scenario, suite, or analyzer) and print Markdown diff",
+        )
+        .option_default(
+            "threshold-pct",
+            "",
+            "PCT",
+            "5.0",
+            "percentage delta threshold used by --compare to classify improvements/regressions",
+        )
+        .option("json-out", "", "PATH", "optional JSON output path for --compare")
+        .option("output", "", "PATH", "explicit output JSON path for single or --suite runs")
+        .option_default("warmups", "", "N", "3", "warmup iterations for single scenario")
+        .option_default("iterations", "", "N", "20", "measured iterations for single scenario")
+        .option("warmups-override", "", "N", "override warmups across all --suite entries")
+        .option("iterations-override", "", "N", "override iterations across all --suite entries")
+        .option_default("work", "", "N", "100000", "work units for single scenario")
+        .option_default("integer-type", "", "TYPE", "i64", "integer width for integer scenarios")
+        .option_choices_default(
+            "float-type",
+            "",
+            "TYPE",
+            "f64",
+            "float width for float scenarios",
+            &["f32", "f64"],
+        )
+        .option_choices_default(
+            "projection-storage",
+            "",
+            "KIND",
+            "sequence",
+            "storage kind for projection scenarios",
+            &["array", "sequence"],
+        )
+        .option_default("projection-depth", "", "N", "0", "nesting depth for projection scenarios")
+        .option_choices_default(
+            "iterator-source",
+            "",
+            "SRC",
+            "borrowed-vec",
+            "iterator source for iterator scenarios",
+            &[
+                "owned-vec",
+                "borrowed-vec",
+                "borrowed-map",
+                "borrowed-array",
+                "generator",
+                "range",
+                "script",
+            ],
+        )
+        .option_choices_default(
+            "iterator-call",
+            "",
+            "MODE",
+            "next",
+            "iterator call style for iterator scenarios",
+            &["next", "for"],
+        )
+        .option_choices_default(
+            "split-operation",
+            "",
+            "OP",
+            "for-len",
+            "operation for vm-string-split scenario",
+            &["create", "for-count", "next-count", "for-len", "next-len"],
+        )
+        .flag(
+            "cold-subprocess",
+            "",
+            "run cold-start-probe in fresh subprocesses per iteration",
+        )
+        .flag("self-test", "", "run internal benchmark script self-tests")
+}
+
+fn parse_i64_option(matches: &Matches, name: &str) -> Result<i64, string> {
+    let raw = match matches.value(name) {
+        Some(v) => v,
+        None => return Err(format!("missing value for --{}", name)),
+    };
+    match raw.parse::<i64>() {
+        Ok(v) => Ok(v),
+        Err(_) => Err(format!("invalid integer value `{}` for --{}", raw, name)),
+    }
+}
+
+fn parse_opt_i64_option(matches: &Matches, name: &str) -> Result<Option<i64>, string> {
+    match matches.value(name) {
+        Some(raw) => match raw.parse::<i64>() {
+            Ok(v) => Ok(Some(v)),
+            Err(_) => Err(format!("invalid integer value `{}` for --{}", raw, name)),
+        },
+        None => Ok(None),
+    }
+}
+
+fn parse_f64_option(matches: &Matches, name: &str) -> Result<f64, string> {
+    let raw = match matches.value(name) {
+        Some(v) => v,
+        None => return Err(format!("missing value for --{}", name)),
+    };
+    match raw.parse::<f64>() {
+        Ok(v) => Ok(v),
+        Err(_) => Err(format!("invalid float value `{}` for --{}", raw, name)),
+    }
+}
+
+fn write_json_artifact(path: &PathBuf, doc: &JsonDoc) -> Result<(), string> {
+    if let Some(parent) = path.parent() {
+        if !parent.is_empty() {
+            fs::create_dir_all(&parent)?;
+        }
+    }
+    let mut rendered = json::stringify_pretty(doc, 2usize);
+    rendered.push('\n');
+    fs::write(path, &rendered)?;
+    Ok(())
+}
+
+fn print_output_path(root: &PathBuf, output: &PathBuf) {
+    match output.strip_prefix(root.as_str()) {
+        Some(rel) => println!("{}", rel),
+        None => println!("{}", output),
+    }
+}
+
+pub fn run(args: &Vec<string>) -> Result<(), string> {
+    let matches = match build_app().parse(args)? {
+        ParseOutcome::Help(text) => {
+            println!("{}", text);
+            return Ok(());
+        }
+        ParseOutcome::Matched(m) => m,
+    };
+
+    if matches.flag("self-test") {
+        self_test::run_all();
+        return Ok(());
+    }
+
+    if let Some((base_raw, head_raw)) = matches.pair("compare") {
+        let threshold_pct = parse_f64_option(&matches, "threshold-pct")?;
+        let base_path = PathBuf::from(base_raw);
+        let head_path = PathBuf::from(head_raw);
+        let report = compare_files(&base_path, &head_path, threshold_pct)?;
+        println!("{}", render_markdown(&report));
+        if let Some(json_out_raw) = matches.value("json-out") {
+            let json_out = PathBuf::from(json_out_raw);
+            write_json_artifact(&json_out, &report)?;
+        }
+        return Ok(());
+    }
+
+    let list_scenarios = matches.flag("list-scenarios");
+    let suite_opt = matches.value("suite");
+    let scenario_opt = matches.positional("SCENARIO");
+
+    if !list_scenarios && suite_opt.is_none() && scenario_opt.is_none() {
+        return Err(
+            "provide a scenario name, --suite, --compare, or --list-scenarios".to_string(),
+        );
+    }
+
+    let root = common::repository_root()?;
+    let built = build_and_validate(&root)?;
+    let executable = built.executable;
+
+    if list_scenarios {
+        let mut cmd = Command::new(&executable);
+        cmd.current_dir(&root);
+        cmd.arg("--list-scenarios");
+        let completed = cmd.output()?;
+        if !completed.status.success() {
+            let stderr = string::from_utf8_lossy(&completed.stderr);
+            eprint!("{}", stderr);
+            return Err(format!("rils-bench exited with status {}", completed.status));
+        }
+        let stdout = string::from_utf8_lossy(&completed.stdout);
+        print!("{}", stdout);
+        return Ok(());
+    }
+
+    let results_dir = root.join("target").join("benchmarks");
+    let timestamp = now_utc_timestamp()?;
+    let metadata = collect_metadata(&root, Some(&executable))?;
+
+    if let Some(suite_name) = suite_opt {
+        let iterations_override = parse_opt_i64_option(&matches, "iterations-override")?;
+        let warmups_override = parse_opt_i64_option(&matches, "warmups-override")?;
+        let payload = run_suite(
+            &executable,
+            suite_name,
+            &root,
+            &metadata,
+            iterations_override,
+            warmups_override,
+        )?;
+        let output = match matches.value("output") {
+            Some(path) => PathBuf::from(path),
+            None => results_dir.join(&format!("suite-{}-{}.json", suite_name, timestamp)),
+        };
+        write_json_artifact(&output, &payload)?;
+        print_output_path(&root, &output);
+        return Ok(());
+    }
+
+    let scenario = scenario_opt.unwrap();
+    let warmups = parse_i64_option(&matches, "warmups")?;
+    let iterations = parse_i64_option(&matches, "iterations")?;
+    let work = parse_i64_option(&matches, "work")?;
+    let integer_type = matches.value("integer-type").unwrap();
+    let float_type = matches.value("float-type").unwrap();
+    let projection_storage = matches.value("projection-storage").unwrap();
+    let projection_depth = parse_i64_option(&matches, "projection-depth")?;
+    let iterator_source = matches.value("iterator-source").unwrap();
+    let iterator_call = matches.value("iterator-call").unwrap();
+    let split_operation = matches.value("split-operation").unwrap();
+    let cold_subprocess = matches.flag("cold-subprocess");
+
+    let mut result = if scenario == "cold-start-probe" && cold_subprocess {
+        let item = cold_entry("cold-start-probe", "cold-start-probe", work, iterations);
+        run_cold_subprocess_entry(&executable, &item, &root, iterations)?
+    } else {
+        let warmups_str = format!("{}", warmups);
+        let iterations_str = format!("{}", iterations);
+        let work_str = format!("{}", work);
+        let depth_str = format!("{}", projection_depth);
+        let mut cmd = Command::new(&executable);
+        cmd.current_dir(&root);
+        cmd.args(&[
+            scenario,
+            "--warmups",
+            warmups_str.as_str(),
+            "--iterations",
+            iterations_str.as_str(),
+            "--work",
+            work_str.as_str(),
+            "--integer-type",
+            integer_type,
+            "--float-type",
+            float_type,
+            "--projection-storage",
+            projection_storage,
+            "--projection-depth",
+            depth_str.as_str(),
+            "--iterator-source",
+            iterator_source,
+            "--iterator-call",
+            iterator_call,
+            "--split-operation",
+            split_operation,
+        ]);
+        let completed = cmd.output()?;
+        if !completed.status.success() {
+            let stderr = string::from_utf8_lossy(&completed.stderr);
+            eprint!("{}", stderr);
+            return Err(format!("rils-bench exited with status {}", completed.status));
+        }
+        let stdout = string::from_utf8_lossy(&completed.stdout);
+        json::parse(&stdout)?
+    };
+
+    let result_root = result.root();
+    let meta_id = result.import_subtree(&metadata, metadata.root());
+    result.set_field(result_root, "metadata".to_string(), meta_id)?;
+
+    let numeric_type = match result.get_str(result_root, "integer_type") {
+        Some(t) => t.to_string(),
+        None => match result.get_str(result_root, "float_type") {
+            Some(t) => t.to_string(),
+            None => "none".to_string(),
+        },
+    };
+    let case_suffix = if scenario.starts_with("storage-projection-") {
+        format!("-{}-depth-{}", projection_storage, projection_depth)
+    } else if scenario == "vm-iterator-next" || scenario == "ast-iterator-next" {
+        format!("-{}-{}", iterator_source, iterator_call)
+    } else if scenario == "vm-string-split" {
+        format!("-{}", split_operation)
+    } else {
+        string::new()
+    };
+
+    let output = match matches.value("output") {
+        Some(path) => PathBuf::from(path),
+        None => results_dir.join(&format!(
+            "{}-{}{}-{}.json",
+            scenario, numeric_type, case_suffix, timestamp
+        )),
+    };
+    write_json_artifact(&output, &result)?;
+    print_output_path(&root, &output);
+    Ok(())
+}
