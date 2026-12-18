@@ -157,6 +157,7 @@ impl Interpreter {
         }
         let services = crate::runtime_builtins::NativeServices {
             output: Some(self.output_handler.clone()),
+            error_output: Some(self.error_output_handler.clone()),
             formatter: self.host_value_formatter.clone(),
         };
         if let Some(result) = crate::runtime_builtins::call_native_context_symbol_with_services(

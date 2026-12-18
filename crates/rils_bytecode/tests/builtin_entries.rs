@@ -145,3 +145,111 @@ fn entry_errors_keep_the_message_and_source_span_on_all_backends() {
         }
     }
 }
+
+#[test]
+fn error_output_uses_independent_stderr_handler_and_requires_std_io() {
+    let source = include_str!("fixtures/builtin_entries/error_output.rils");
+    let stdout = Rc::new(RefCell::new(Vec::new()));
+    let stderr = Rc::new(RefCell::new(Vec::new()));
+
+    let mut engine = rils_runtime::Engine::new();
+    let out_capture = stdout.clone();
+    let err_capture = stderr.clone();
+    engine.set_output_handler(move |text, newline| {
+        out_capture.borrow_mut().push((text.to_owned(), newline));
+        Ok(())
+    });
+    engine.set_error_output_handler(move |text, newline| {
+        err_capture.borrow_mut().push((text.to_owned(), newline));
+        Ok(())
+    });
+    assert_eq!(
+        engine.eval_value(source).unwrap().get_cloned::<bool>(),
+        Ok(true)
+    );
+    let expected_out = vec![("out:tag".to_owned(), true)];
+    let expected_err = vec![
+        ("err:tag:0f".to_owned(), false),
+        ("".to_owned(), true),
+        ("warn:tag".to_owned(), true),
+        ("path:tag".to_owned(), true),
+        ("raw:3".to_owned(), false),
+    ];
+    assert_eq!(stdout.take(), expected_out);
+    assert_eq!(stderr.take(), expected_err);
+
+    // Denying `std::io` rejects `eprint!` / `eprintln!` in both interpreter and bytecode.
+    let deny_io =
+        rils_project::StdPermissions::Deny(std::collections::BTreeSet::from(
+            ["std::io".to_owned()],
+        ));
+    engine.set_std_permissions(deny_io.clone());
+    assert!(engine.eval_value("eprintln!(\"blocked\");").is_err());
+
+    let module = compile(source).unwrap();
+    assert!(
+        module
+            .execute_value_with_host(&BytecodeHost::standard())
+            .is_err()
+    );
+    let denied_host = BytecodeHost::with_std_permissions(&deny_io).unwrap();
+    assert!(module.execute_value_with_host(&denied_host).is_err());
+
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+
+    // Test both registration orders to ensure setting one handler preserves the other.
+    for error_first in [false, true] {
+        let mut host = BytecodeHost::standard();
+        let out_capture = stdout.clone();
+        let err_capture = stderr.clone();
+        if error_first {
+            host.set_error_output_handler(move |text, newline| {
+                err_capture.borrow_mut().push((text.to_owned(), newline));
+                Ok(())
+            })
+            .unwrap();
+            host.set_output_handler(move |text, newline| {
+                out_capture.borrow_mut().push((text.to_owned(), newline));
+                Ok(())
+            })
+            .unwrap();
+        } else {
+            host.set_output_handler(move |text, newline| {
+                out_capture.borrow_mut().push((text.to_owned(), newline));
+                Ok(())
+            })
+            .unwrap();
+            host.set_error_output_handler(move |text, newline| {
+                err_capture.borrow_mut().push((text.to_owned(), newline));
+                Ok(())
+            })
+            .unwrap();
+        }
+        for module in [&module, &loaded] {
+            assert_eq!(
+                module
+                    .execute_value_with_host(&host)
+                    .unwrap()
+                    .get_cloned::<bool>(),
+                Ok(true)
+            );
+            assert_eq!(stdout.take(), expected_out);
+            assert_eq!(stderr.take(), expected_err);
+        }
+    }
+
+    // Error sink failures propagate with source spans on all backends.
+    let fail_source = "eprintln!(\"boom\");";
+    let mut engine = rils_runtime::Engine::new();
+    engine.set_error_output_handler(|_, _| Err("stderr sink down".into()));
+    let err = engine.eval_value(fail_source).unwrap_err().to_string();
+    assert!(err.contains("stderr sink down"), "{err}");
+
+    let fail_module = compile(fail_source).unwrap();
+    let mut host = BytecodeHost::standard();
+    host.set_error_output_handler(|_, _| Err("stderr sink down".into()))
+        .unwrap();
+    let err = fail_module.execute_value_with_host(&host).unwrap_err();
+    assert!(err.message.contains("stderr sink down"), "{err}");
+    assert!(err.span.end > err.span.start, "{err}");
+}

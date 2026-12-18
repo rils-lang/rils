@@ -773,10 +773,9 @@ impl<'a> Builder<'a> {
                         *arg = self.coerce_register(*arg, expected, *span);
                     }
                 } else if !arguments.is_empty()
-                    && matches!(
-                        name.as_str(),
-                        "core::format" | "std::io::print" | "std::io::println"
-                    )
+                    && rils_builtins::builtin_function(name.as_str())
+                        .and_then(|declaration| declaration.entry)
+                        .is_some_and(|entry| entry.format == Some(0))
                 {
                     arguments[0] = self.coerce_register(arguments[0], &Type::str_ref(), *span);
                 }

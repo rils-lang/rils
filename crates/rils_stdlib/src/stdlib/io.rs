@@ -15,9 +15,27 @@ pub fn default_output(text: &str, newline: bool) -> std::result::Result<(), std:
     stdout.flush().map_err(|error| error.to_string())
 }
 
+/// Default embedding error output channel, replaceable by the host application.
+pub fn default_error_output(
+    text: &str,
+    newline: bool,
+) -> std::result::Result<(), std::string::String> {
+    use std::io::Write;
+    let mut stderr = std::io::stderr().lock();
+    stderr
+        .write_all(text.as_bytes())
+        .map_err(|error| error.to_string())?;
+    if newline {
+        stderr.write_all(b"\n").map_err(|error| error.to_string())?;
+    }
+    stderr.flush().map_err(|error| error.to_string())
+}
+
 #[decl_rils(std::io)]
 #[rils_context_entry(std::io::print, rils_stdlib::stdlib::entries::print)]
 #[rils_context_entry(std::io::println, rils_stdlib::stdlib::entries::println)]
+#[rils_context_entry(std::io::eprint, rils_stdlib::stdlib::entries::eprint)]
+#[rils_context_entry(std::io::eprintln, rils_stdlib::stdlib::entries::eprintln)]
 mod native {
     use super::super::prelude::Result;
     use std::io::Write;
@@ -127,7 +145,7 @@ mod native {
     }
 }
 
-pub use super::entries::{print, println};
+pub use super::entries::{eprint, eprintln, print, println};
 pub use native::{Error, ErrorKind, flush, read_line, write, write_line};
 
 impl crate::native::bridge::NativeOutput for std::io::ErrorKind {

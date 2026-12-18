@@ -45,7 +45,7 @@ let value: i32 = module.execute()?.get_cloned()?;
 字节码使用 `BytecodeModule::execute_with_limits`，需要宿主能力时使用对应的
 `execute_with_host_and_limits`。达到限制会返回执行错误。
 
-使用 `Engine::set_output_handler` 接收脚本输出，使用 `reset_output_handler` 恢复默认处理。
+使用 `Engine::set_output_handler` / `reset_output_handler`（以及字节码宿主 `BytecodeHost::set_output_handler` / `reset_output_handler`）接收或恢复 `print!` / `println!` 标准输出；使用 `Engine::set_error_output_handler` / `reset_error_output_handler`（以及 `BytecodeHost::set_error_output_handler` / `reset_error_output_handler`）独立接收或恢复 `eprint!` / `eprintln!` 标准错误输出（默认写入 `stderr`）。
 宿主调用的授权、线程和跨语言所有权规则由宿主契约定义，不由输出处理器或值布局替代。
 
 ## 扩展宿主与标准库

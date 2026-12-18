@@ -181,10 +181,10 @@ impl Builder<'_> {
                 };
                 arguments[0] = self.coerce_register(arguments[0], &expected, span);
             }
-        } else if matches!(
-            symbol,
-            "core::format" | "std::io::print" | "std::io::println"
-        ) {
+        } else if rils_builtins::builtin_function(symbol)
+            .and_then(|declaration| declaration.entry)
+            .is_some_and(|entry| entry.format == Some(0))
+        {
             arguments[0] = self.coerce_register(arguments[0], &Type::str_ref(), span);
             return;
         }

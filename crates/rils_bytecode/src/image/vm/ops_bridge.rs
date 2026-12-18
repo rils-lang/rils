@@ -1556,6 +1556,7 @@ impl VirtualMachine<'_> {
         let declarations = Rc::clone(&self.linked.native_context);
         let services = crate::runtime_builtins::NativeServices {
             output: None,
+            error_output: None,
             formatter: self.linked.host_value_formatter.clone(),
         };
         target

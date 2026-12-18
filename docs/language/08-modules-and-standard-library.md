@@ -302,15 +302,14 @@ prelude
 
 `core::convert`（`std::convert` 重导出）提供标准转换 trait `From`、`Into`、`TryFrom`、`TryInto`，`core::iter`（`std::iter` 重导出）提供 `Iterator`、`IntoIterator`、`Iter`、`Range`、`FromIterator`、`Extend` 与 `Sum<A = Self>`；`core::str`（`std::str` 重导出）提供 `FromStr`、`ParseBoolError` 与 `ParseCharError`；`core::num`（`std::num` 重导出）提供 `ParseIntError`、`ParseFloatError`、`TryFromIntError` 与 `TryFromFloatError`。除 `Sum`、`FromStr` 及上述解析/数值错误枚举遵循 Rust 标准库惯例需显式 `use` 引入外，其余常用 trait 均由 prelude 自动引入（`Iterator::sum()` 与 `str::parse()` 本身可直接点号调用）。
 
-`core::option` 与 `core::result` 分别导出对应类型与枚举变体（`Some`/`None`/`Ok`/`Err`），并由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或 `value.unwrap_or(default)`；旧全局状态函数及独立 `unwrap`/`clone` 等导出已移除。`core::assert`、`core::format`、`std::io::print`、`std::io::println` 提供运行时/宿主内置宏入口（`assert!`、`format!`、`print!`、`println!`），`vec!`、`matches!`、`assert_eq!`、`assert_ne!` 则由 `rils_builtins` 统一声明并在语法层展开。
+`core::option` 与 `core::result` 分别导出对应类型与枚举变体（`Some`/`None`/`Ok`/`Err`），并由 prelude 自动引入。取出值使用类型声明的方法 `value.unwrap()` 或 `value.unwrap_or(default)`；旧全局状态函数及独立 `unwrap`/`clone` 等导出已移除。`core::assert`、`core::format`、`std::io::{print, println, eprint, eprintln}` 提供运行时/宿主内置宏入口（`assert!`、`format!`、`print!`、`println!`、`eprint!`、`eprintln!`），`vec!`、`matches!`、`assert_eq!`、`assert_ne!` 则由 `rils_builtins` 统一声明并在语法层展开。
 
 `core::boxed::Box<T>` 使用 `new` 构造、`into_inner` 消费取出，并实现 `core::ops::Deref<Target = T>` 与 `core::ops::DerefMut`：支持通过 `*b` 读取 Copy 内容、`*b = value` 原位替换内部值、`&*b`/`&mut *b` 显式借用内部存储，以及自动解引用访问字段、元组/集合索引与内部方法（同时遵守可变性、独占可变借用、NLL 释放与词法逃逸规则；非 Copy 值不能通过 `*b` 移出，消费取出请使用 `into_inner()`）。拥有型 `string` 同样实现 `core::ops::Deref<Target = str>`（支持 `&*s`、`Deref::deref(&s)`、`T: Deref<Target = str>` 与自动解引用调用全部 `str` 方法）。用户自定义类型同样可实现 `core::ops::Deref` / `core::ops::DerefMut`（包括 `type Target = str;` / `type Target = [T];`）以支持解引用与自动成员查找。`core::rc::Rc<T>`
 使用 `new` 构造，`clone` 增加共享拥有者，`downgrade` 创建 `Weak<T>`；
 Weak 也支持显式 `clone`，`upgrade` 在仍有拥有者时返回 `Some(Rc<T>)`，否则返回 `None`。
 克隆 Rc/Weak 只复制句柄，不要求内部的 T 实现 Clone。
 
-常用 Option、Result、Vec 和迭代器名字仍由 prelude 自动提供。`std::io::print` 与
-`std::io::println` 当前是底层函数；日常输出仍推荐 `print!` 和 `println!` 宏。
+常用 Option、Result、Vec 和迭代器名字仍由 prelude 自动提供。`std::io::{print, println, eprint, eprintln}` 当前是底层函数；日常标准输出与标准错误输出仍推荐 `print!`、`println!`、`eprint!` 和 `eprintln!` 宏（均受 `"std::io"` 能力门控）。
 
 格式串必须是编译期字符串字面量，占位符与参数数量会在宏展开期检查：
 

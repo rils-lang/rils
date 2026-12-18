@@ -1,0 +1,16 @@
+struct Tag { code: i32 }
+impl Display for Tag {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), FormatError> {
+        f.write_str("tag")
+    }
+}
+let tag = Tag { code: 7i32 };
+println!("out:{}", tag);
+eprint!("err:{}:{:02x}", tag, 15i32);
+eprintln!();
+eprintln!("warn:{}", tag);
+use std::io::eprintln as eline;
+eline("path:{}", Tag { code: 9i32 });
+std::io::eprint("raw:{}", 3i32);
+assert!(tag.code == 7i32);
+true
