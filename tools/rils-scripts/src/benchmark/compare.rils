@@ -1,0 +1,386 @@
+// Compare baseline and candidate benchmark JSON artifacts (single, suite, or analyzer).
+
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::path::PathBuf;
+
+use json::JsonDoc;
+
+struct NormalizedMap {
+    doc: JsonDoc,
+    entries: HashMap<string, usize>,
+}
+
+fn normalize_entries(source: &JsonDoc) -> Result<NormalizedMap, string> {
+    let root = source.root();
+    let mut out = JsonDoc::empty_object();
+    let mut entries: HashMap<string, usize> = HashMap::new();
+
+    if source.get_str(root, "kind") == Some("suite") {
+        if let Some(results_id) = source.get_field(root, "results") {
+            if let Some(map) = source.as_object(results_id) {
+                for (key, val_id) in map.iter() {
+                    let imported = out.import_subtree(source, *val_id);
+                    entries.insert(key.clone(), imported);
+                }
+                return Ok(NormalizedMap { doc: out, entries });
+            }
+        }
+    }
+
+    if let Some(scenario) = source.get_str(root, "scenario") {
+        if source.get_field(root, "median_ns").is_some() {
+            let imported = out.import_subtree(source, root);
+            entries.insert(scenario.to_string(), imported);
+            return Ok(NormalizedMap { doc: out, entries });
+        }
+    }
+
+    if let Some(median_id) = source.get_field(root, "median") {
+        if let Some(map) = source.as_object(median_id) {
+            for (metric, val_id) in map.iter() {
+                if metric.ends_with("_ms") {
+                    if let Some(ms) = source.as_f64(*val_id) {
+                        let entry_obj = out.push_object();
+                        out.set_f64_field(entry_obj, "median_ns", ms * 1_000_000.0)?;
+                        entries.insert(format!("analyzer:{}", metric), entry_obj);
+                    }
+                } else if metric.ends_with("_bytes") {
+                    if let Some(bytes) = source.as_i64(*val_id) {
+                        let entry_obj = out.push_object();
+                        out.set_i64_field(entry_obj, "rss_bytes", bytes)?;
+                        entries.insert(format!("analyzer:{}", metric), entry_obj);
+                    }
+                }
+            }
+            return Ok(NormalizedMap { doc: out, entries });
+        }
+    }
+
+    Err("unrecognized benchmark JSON format".to_string())
+}
+
+pub fn pct_delta(base: Option<f64>, head: Option<f64>) -> Option<f64> {
+    let Some(b) = base else {
+        return None;
+    };
+    let Some(h) = head else {
+        return None;
+    };
+    if b == 0.0 {
+        if h == 0.0 {
+            return Some(0.0);
+        }
+        return None;
+    }
+    Some(((h - b) / b) * 100.0)
+}
+
+fn set_opt_f64(doc: &mut JsonDoc, obj_id: usize, key: &str, value: Option<f64>) -> Result<(), string> {
+    match value {
+        Some(v) => doc.set_f64_field(obj_id, key, v),
+        None => doc.set_null_field(obj_id, key),
+    }
+}
+
+fn push_string_array(doc: &mut JsonDoc, items: &Vec<string>) -> usize {
+    let mut ids: Vec<usize> = Vec::with_capacity(items.len());
+    for item in items {
+        ids.push(doc.push_str(item.as_str()));
+    }
+    doc.push_array(ids)
+}
+
+pub fn compare_documents(
+    base: &JsonDoc,
+    head: &JsonDoc,
+    threshold_pct: f64,
+) -> Result<JsonDoc, string> {
+    let base_norm = normalize_entries(base)?;
+    let head_norm = normalize_entries(head)?;
+
+    let mut matched: BTreeSet<string> = BTreeSet::new();
+    let mut only_base_set: BTreeSet<string> = BTreeSet::new();
+    let mut only_head_set: BTreeSet<string> = BTreeSet::new();
+
+    for (k, _) in base_norm.entries.iter() {
+        if head_norm.entries.contains_key(k.as_str()) {
+            matched.insert(k.clone());
+        } else {
+            only_base_set.insert(k.clone());
+        }
+    }
+    for (k, _) in head_norm.entries.iter() {
+        if !base_norm.entries.contains_key(k.as_str()) {
+            only_head_set.insert(k.clone());
+        }
+    }
+
+    let mut only_base: Vec<string> = Vec::new();
+    for k in only_base_set {
+        only_base.push(k);
+    }
+    let mut only_head: Vec<string> = Vec::new();
+    for k in only_head_set {
+        only_head.push(k);
+    }
+
+    let mut report = JsonDoc::empty_object();
+    let root_obj = report.root();
+    let mut row_ids: Vec<usize> = Vec::new();
+    let mut log_speedup_sum: f64 = 0.0;
+    let mut ratio_count: usize = 0;
+    let mut regressions: Vec<string> = Vec::new();
+    let mut improvements: Vec<string> = Vec::new();
+
+    let matched_count = matched.len();
+    for key in matched {
+        let b_id = base_norm.entries.get_cloned(key.as_str()).unwrap();
+        let h_id = head_norm.entries.get_cloned(key.as_str()).unwrap();
+
+        let b_ns = base_norm.doc.get_f64(b_id, "median_ns");
+        let h_ns = head_norm.doc.get_f64(h_id, "median_ns");
+        let time_pct = pct_delta(b_ns, h_ns);
+
+        let speedup = match (b_ns, h_ns) {
+            (Some(bv), Some(hv)) => {
+                if bv > 0.0 && hv > 0.0 {
+                    Some(bv / hv)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        if let Some(ratio) = speedup {
+            if ratio > 0.0 {
+                log_speedup_sum = log_speedup_sum + ratio.ln();
+                ratio_count = ratio_count + 1;
+            }
+        }
+
+        let alloc_pct = pct_delta(
+            base_norm.doc.get_f64(b_id, "median_allocations"),
+            head_norm.doc.get_f64(h_id, "median_allocations"),
+        );
+        let bytes_pct = pct_delta(
+            base_norm.doc.get_f64(b_id, "median_allocated_bytes"),
+            head_norm.doc.get_f64(h_id, "median_allocated_bytes"),
+        );
+        let peak_pct = pct_delta(
+            base_norm.doc.get_f64(b_id, "median_peak_live_bytes"),
+            head_norm.doc.get_f64(h_id, "median_peak_live_bytes"),
+        );
+        let rss_pct = pct_delta(
+            base_norm.doc.get_f64(b_id, "rss_bytes"),
+            head_norm.doc.get_f64(h_id, "rss_bytes"),
+        );
+
+        let b_retained = match base_norm.doc.get_field(b_id, "storage") {
+            Some(sid) => base_norm.doc.get_f64(sid, "retained_heap_bytes"),
+            None => None,
+        };
+        let h_retained = match head_norm.doc.get_field(h_id, "storage") {
+            Some(sid) => head_norm.doc.get_f64(sid, "retained_heap_bytes"),
+            None => None,
+        };
+        let retained_pct = pct_delta(b_retained, h_retained);
+
+        let mut status = "neutral";
+        if let Some(delta) = time_pct {
+            if delta >= threshold_pct {
+                status = "regression";
+                regressions.push(key.clone());
+            } else if delta <= -threshold_pct {
+                status = "improvement";
+                improvements.push(key.clone());
+            }
+        }
+
+        let row_obj = report.push_object();
+        report.set_str_field(row_obj, "key", &key)?;
+        report.set_str_field(row_obj, "status", status)?;
+        set_opt_f64(&mut report, row_obj, "base_median_ns", b_ns)?;
+        set_opt_f64(&mut report, row_obj, "head_median_ns", h_ns)?;
+        set_opt_f64(&mut report, row_obj, "time_delta_pct", time_pct)?;
+        set_opt_f64(&mut report, row_obj, "speedup", speedup)?;
+        set_opt_f64(&mut report, row_obj, "base_allocations", base_norm.doc.get_f64(b_id, "median_allocations"))?;
+        set_opt_f64(&mut report, row_obj, "head_allocations", head_norm.doc.get_f64(h_id, "median_allocations"))?;
+        set_opt_f64(&mut report, row_obj, "alloc_delta_pct", alloc_pct)?;
+        set_opt_f64(&mut report, row_obj, "base_allocated_bytes", base_norm.doc.get_f64(b_id, "median_allocated_bytes"))?;
+        set_opt_f64(&mut report, row_obj, "head_allocated_bytes", head_norm.doc.get_f64(h_id, "median_allocated_bytes"))?;
+        set_opt_f64(&mut report, row_obj, "bytes_delta_pct", bytes_pct)?;
+        set_opt_f64(&mut report, row_obj, "peak_live_delta_pct", peak_pct)?;
+        set_opt_f64(&mut report, row_obj, "rss_delta_pct", rss_pct)?;
+        set_opt_f64(&mut report, row_obj, "retained_heap_delta_pct", retained_pct)?;
+
+        // Match shared phase keys
+        let mut shared_phases: BTreeSet<string> = BTreeSet::new();
+        if let Some(bp_id) = base_norm.doc.get_field(b_id, "phases") {
+            if let Some(hp_id) = head_norm.doc.get_field(h_id, "phases") {
+                if let (Some(bm), Some(hm)) = (base_norm.doc.as_object(bp_id), head_norm.doc.as_object(hp_id)) {
+                    for (pname, _) in bm.iter() {
+                        if hm.contains_key(pname.as_str()) {
+                            shared_phases.insert(pname.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if shared_phases.is_empty() {
+            report.set_null_field(row_obj, "phases")?;
+        } else {
+            let bp_id = base_norm.doc.get_field(b_id, "phases").unwrap();
+            let hp_id = head_norm.doc.get_field(h_id, "phases").unwrap();
+            let phases_obj = report.push_object();
+            for pname in shared_phases {
+                let b_val = base_norm.doc.get_f64(bp_id, &pname);
+                let h_val = head_norm.doc.get_f64(hp_id, &pname);
+                let delta = pct_delta(b_val, h_val);
+                let p_obj = report.push_object();
+                set_opt_f64(&mut report, p_obj, "base_ns", b_val)?;
+                set_opt_f64(&mut report, p_obj, "head_ns", h_val)?;
+                set_opt_f64(&mut report, p_obj, "delta_pct", delta)?;
+                report.set_field(phases_obj, pname, p_obj)?;
+            }
+            report.set_field(row_obj, "phases".to_string(), phases_obj)?;
+        }
+
+        row_ids.push(row_obj);
+    }
+
+    let geomean_speedup = if ratio_count > 0 {
+        Some((log_speedup_sum / ratio_count.to_f64()).exp())
+    } else {
+        None
+    };
+
+    report.set_i64_field(root_obj, "schema_version", 2i64)?;
+    report.set_str_field(root_obj, "kind", "comparison")?;
+    if let Some(bm) = base.get_field(base.root(), "metadata") {
+        let id = report.import_subtree(base, bm);
+        report.set_field(root_obj, "base_metadata".to_string(), id)?;
+    } else {
+        report.set_null_field(root_obj, "base_metadata")?;
+    }
+    if let Some(hm) = head.get_field(head.root(), "metadata") {
+        let id = report.import_subtree(head, hm);
+        report.set_field(root_obj, "head_metadata".to_string(), id)?;
+    } else {
+        report.set_null_field(root_obj, "head_metadata")?;
+    }
+    report.set_f64_field(root_obj, "threshold_pct", threshold_pct)?;
+    report.set_i64_field(root_obj, "matched_count", i64::try_from(matched_count).unwrap())?;
+    let ob_arr = push_string_array(&mut report, &only_base);
+    report.set_field(root_obj, "only_base".to_string(), ob_arr)?;
+    let oh_arr = push_string_array(&mut report, &only_head);
+    report.set_field(root_obj, "only_head".to_string(), oh_arr)?;
+    set_opt_f64(&mut report, root_obj, "geomean_speedup", geomean_speedup)?;
+    let imp_arr = push_string_array(&mut report, &improvements);
+    report.set_field(root_obj, "improvements".to_string(), imp_arr)?;
+    let reg_arr = push_string_array(&mut report, &regressions);
+    report.set_field(root_obj, "regressions".to_string(), reg_arr)?;
+    let rows_arr = report.push_array(row_ids);
+    report.set_field(root_obj, "rows".to_string(), rows_arr)?;
+
+    Ok(report)
+}
+
+pub fn format_ns(value: Option<f64>) -> string {
+    let Some(ns) = value else {
+        return "-".to_string();
+    };
+    if ns >= 1_000_000_000.0 {
+        return format!("{:.2} s", ns / 1_000_000_000.0);
+    }
+    if ns >= 1_000_000.0 {
+        return format!("{:.2} ms", ns / 1_000_000.0);
+    }
+    if ns >= 1_000.0 {
+        return format!("{:.1} us", ns / 1_000.0);
+    }
+    format!("{:.0} ns", ns)
+}
+
+pub fn format_pct(value: Option<f64>) -> string {
+    let Some(v) = value else {
+        return "-".to_string();
+    };
+    if v > 0.0 {
+        format!("+{:.1}%", v)
+    } else {
+        format!("{:.1}%", v)
+    }
+}
+
+pub fn render_markdown(report: &JsonDoc) -> string {
+    let root = report.root();
+    let mut lines = vec![
+        "| Scenario | Base | Head | Time Δ | Speedup | Allocs Δ | Alloc Bytes Δ | Peak Live Δ | Status |".to_string(),
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |".to_string(),
+    ];
+
+    if let Some(rows_id) = report.get_field(root, "rows") {
+        if let Some(row_ids) = report.as_array(rows_id) {
+            for row_id in row_ids {
+                let id = *row_id;
+                let key = report.get_str(id, "key").unwrap_or("");
+                let status = report.get_str(id, "status").unwrap_or("neutral");
+                let speedup = match report.get_f64(id, "speedup") {
+                    Some(s) => format!("{:.2}x", s),
+                    None => "-".to_string(),
+                };
+                lines.push(format!(
+                    "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} |",
+                    key,
+                    format_ns(report.get_f64(id, "base_median_ns")),
+                    format_ns(report.get_f64(id, "head_median_ns")),
+                    format_pct(report.get_f64(id, "time_delta_pct")),
+                    speedup,
+                    format_pct(report.get_f64(id, "alloc_delta_pct")),
+                    format_pct(report.get_f64(id, "bytes_delta_pct")),
+                    format_pct(report.get_f64(id, "peak_live_delta_pct")),
+                    status
+                ));
+            }
+        }
+    }
+
+    if let Some(geomean) = report.get_f64(root, "geomean_speedup") {
+        let matched = report.get_i64(root, "matched_count").unwrap_or(0i64);
+        let imp_count = match report.get_field(root, "improvements") {
+            Some(id) => match report.as_array(id) {
+                Some(arr) => arr.len(),
+                None => 0,
+            },
+            None => 0,
+        };
+        let reg_count = match report.get_field(root, "regressions") {
+            Some(id) => match report.as_array(id) {
+                Some(arr) => arr.len(),
+                None => 0,
+            },
+            None => 0,
+        };
+        let threshold = report.get_f64(root, "threshold_pct").unwrap_or(5.0);
+        lines.push(string::new());
+        lines.push(format!(
+            "**Summary**: {} matched scenarios, geomean speedup **{:.2}x**, improvements: {}, regressions (>= {:.1}%): {}.",
+            matched, geomean, imp_count, threshold, reg_count
+        ));
+    }
+
+    lines.join("\n")
+}
+
+pub fn compare_files(
+    base_path: &PathBuf,
+    head_path: &PathBuf,
+    threshold_pct: f64,
+) -> Result<JsonDoc, string> {
+    let base_text = fs::read_to_string(base_path)?;
+    let head_text = fs::read_to_string(head_path)?;
+    let base = json::parse(&base_text)?;
+    let head = json::parse(&head_text)?;
+    compare_documents(&base, &head, threshold_pct)
+}

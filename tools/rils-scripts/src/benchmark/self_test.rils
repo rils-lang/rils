@@ -1,0 +1,291 @@
+use json::JsonDoc;
+use crate::benchmark::build::{
+    benchmark_executable, dependency_paths, validate_dependency_sources,
+};
+use crate::benchmark::compare::{compare_documents, render_markdown};
+use crate::benchmark::sha256::sha256_hex;
+use crate::benchmark::suites::{aggregate_cold_samples, cold_entry};
+use crate::benchmark::time_fmt::format_utc_timestamp;
+
+fn bytes_of(text: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for b in text.bytes() {
+        out.push(b);
+    }
+    out
+}
+
+fn test_sha256_vectors() {
+    assert!(
+        sha256_hex(&bytes_of(""))
+            == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert!(
+        sha256_hex(&bytes_of("abc"))
+            == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert!(
+        sha256_hex(&bytes_of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))
+            == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+}
+
+fn test_utc_timestamp() {
+    assert!(format_utc_timestamp(0u64) == "19700101T000000Z");
+    // 2024-02-29T00:00:00Z (leap day)
+    assert!(format_utc_timestamp(1709164800u64) == "20240229T000000Z");
+    // 2025-12-31T23:59:59Z
+    assert!(format_utc_timestamp(1767225599u64) == "20251231T235959Z");
+}
+
+fn test_dependency_validation() {
+    // Windows separators, escaped spaces, and case insensitivity.
+    let win_dep = r"D:\shared\release\rils-bench.exe: D:\Rils\ checkout\crates\rils_execution\src\lib.rs d:/Rils\ checkout/tools/rils-bench/src/main.rs";
+    let parsed_win = dependency_paths(win_dep).unwrap();
+    assert!(parsed_win.len() == 2);
+    assert!(parsed_win[0] == r"D:\Rils checkout\crates\rils_execution\src\lib.rs");
+    assert!(parsed_win[1] == "d:/Rils checkout/tools/rils-bench/src/main.rs");
+    validate_dependency_sources(win_dep, r"d:\rils checkout").unwrap();
+
+    // POSIX escaped spaces and line continuations use only the first target rule.
+    let posix_dep = "/cache/release/rils-bench: /work/rils\\ checkout/crates/rils_value/src/lib.rs \\\n /work/rils\\ checkout/tools/rils-bench/src/main.rs\n\n/old/crates/rils_value/src/lib.rs:\n";
+    validate_dependency_sources(posix_dep, "/work/rils checkout").unwrap();
+
+    // Relative dependencies resolve against current root (POSIX & Windows).
+    validate_dependency_sources(
+        "rils-bench: ./crates/rils_value/src/lib.rs tools/rils-bench/src/main.rs",
+        "/work/rils",
+    )
+    .unwrap();
+    validate_dependency_sources(
+        r"rils-bench: crates\rils_value\src\lib.rs tools\rils-bench\src\main.rs",
+        r"D:\rils",
+    )
+    .unwrap();
+
+    // Foreign local crate or tool is rejected even when nested under the current root.
+    let cases = [
+        ("/work/rils", "/work/rils/target/old", "/"),
+        ("/work/rils", "/work/rils-old", "/"),
+        (r"D:\rils", r"D:\rils\target\old", r"\"),
+        (r"D:\rils", r"D:\rils-old", r"\"),
+    ];
+    for (root, old_root, sep) in cases {
+        let stale_crate = format!(
+            "rils-bench: {}{}crates/rils_value/src/lib.rs {}{}tools/rils-bench/src/main.rs",
+            old_root, sep, root, sep
+        );
+        let err1 = validate_dependency_sources(&stale_crate, root).unwrap_err();
+        assert!(err1.contains("outside the current checkout"));
+
+        let stale_tool = format!(
+            "rils-bench: {}{}crates/rils_value/src/lib.rs {}{}tools/rils-bench/src/main.rs",
+            root, sep, old_root, sep
+        );
+        let err2 = validate_dependency_sources(&stale_tool, root).unwrap_err();
+        assert!(err2.contains("outside the current checkout"));
+    }
+
+    // Missing or incomplete dependency evidence fails closed.
+    assert!(validate_dependency_sources("", "/work/rils").is_err());
+    assert!(validate_dependency_sources("rils-bench:", "/work/rils").is_err());
+    assert!(
+        validate_dependency_sources("rils-bench: tools/rils-bench/src/main.rs", "/work/rils")
+            .is_err()
+    );
+}
+
+fn test_benchmark_executable_selection() {
+    let output = concat_lines(&[
+        r#"{"reason":"compiler-artifact","target":{"name":"rils_value"}}"#,
+        r#"{"reason":"compiler-artifact","target":{"name":"rils-bench"},"executable":"custom-cache/target-platform/release/rils-bench.exe","fresh":true}"#,
+        r#"{"reason":"build-finished","success":true}"#,
+    ]);
+    let exe = benchmark_executable(&output).unwrap();
+    assert!(exe.as_str() == "custom-cache/target-platform/release/rils-bench.exe");
+}
+
+fn concat_lines(lines: &[&str]) -> string {
+    let mut parts: Vec<string> = Vec::new();
+    for line in lines {
+        parts.push(line.to_string());
+    }
+    parts.join("\n")
+}
+
+fn test_compare_documents_and_markdown() {
+    let base = json::parse(
+        r#"{
+            "schema_version": 2,
+            "kind": "suite",
+            "suite": "smoke",
+            "results": {
+                "vm-float-loop-f64": {
+                    "median_ns": 10000000,
+                    "median_allocations": 1000,
+                    "median_allocated_bytes": 64000,
+                    "median_peak_live_bytes": 16000,
+                    "rss_bytes": 20000000
+                },
+                "vm-empty-call": {
+                    "median_ns": 1000000,
+                    "median_allocations": 20,
+                    "median_allocated_bytes": 4000,
+                    "median_peak_live_bytes": 2000
+                },
+                "cold-start-probe": {
+                    "median_ns": 4000000,
+                    "median_allocations": 500,
+                    "median_allocated_bytes": 50000,
+                    "median_peak_live_bytes": 20000,
+                    "phases": {"decode_verify_ns": 2000000, "execute_ns": 1000000}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let head = json::parse(
+        r#"{
+            "schema_version": 2,
+            "kind": "suite",
+            "suite": "smoke",
+            "results": {
+                "vm-float-loop-f64": {
+                    "median_ns": 2500000,
+                    "median_allocations": 10,
+                    "median_allocated_bytes": 1000,
+                    "median_peak_live_bytes": 4000,
+                    "rss_bytes": 18000000
+                },
+                "vm-empty-call": {
+                    "median_ns": 1200000,
+                    "median_allocations": 20,
+                    "median_allocated_bytes": 4000,
+                    "median_peak_live_bytes": 2000
+                },
+                "cold-start-probe": {
+                    "median_ns": 4000000,
+                    "median_allocations": 500,
+                    "median_allocated_bytes": 50000,
+                    "median_peak_live_bytes": 20000,
+                    "phases": {"decode_verify_ns": 1000000, "execute_ns": 1000000}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let report = compare_documents(&base, &head, 5.0).unwrap();
+    let root = report.root();
+    assert!(report.get_i64(root, "matched_count") == Some(3i64));
+    assert!(report.get_f64(root, "geomean_speedup").is_some());
+
+    let imp_arr = report.as_array(report.get_field(root, "improvements").unwrap()).unwrap();
+    assert!(imp_arr.len() == 1);
+    assert!(report.as_str(imp_arr[0]) == Some("vm-float-loop-f64"));
+
+    let reg_arr = report.as_array(report.get_field(root, "regressions").unwrap()).unwrap();
+    assert!(reg_arr.len() == 1);
+    assert!(report.as_str(reg_arr[0]) == Some("vm-empty-call"));
+
+    let rows = report.as_array(report.get_field(root, "rows").unwrap()).unwrap();
+    assert!(rows.len() == 3);
+    for row_id in rows {
+        let key = report.get_str(*row_id, "key").unwrap();
+        if key == "vm-float-loop-f64" {
+            let sp = report.get_f64(*row_id, "speedup").unwrap();
+            let dt = report.get_f64(*row_id, "time_delta_pct").unwrap();
+            assert!((sp - 4.0).abs() < 0.000001);
+            assert!((dt + 75.0).abs() < 0.000001);
+        } else if key == "cold-start-probe" {
+            let phases = report.get_field(*row_id, "phases").unwrap();
+            let decode = report.get_field(phases, "decode_verify_ns").unwrap();
+            let dt = report.get_f64(decode, "delta_pct").unwrap();
+            assert!((dt + 50.0).abs() < 0.000001);
+        }
+    }
+
+    let md = render_markdown(&report);
+    assert!(md.contains("`vm-float-loop-f64`"));
+    assert!(md.contains("geomean speedup"));
+
+    // Analyzer JSON comparison parity (`*_ms` and `*_bytes`).
+    let a_base = json::parse(r#"{"median":{"open_ms":20.0,"rss_bytes":1000000}}"#).unwrap();
+    let a_head = json::parse(r#"{"median":{"open_ms":10.0,"rss_bytes":900000}}"#).unwrap();
+    let a_rep = compare_documents(&a_base, &a_head, 5.0).unwrap();
+    assert!(a_rep.get_i64(a_rep.root(), "matched_count") == Some(2i64));
+}
+
+fn test_aggregate_cold_samples() {
+    let entry = cold_entry("cold-start-probe", "cold-start-probe", 10i64, 3i64);
+    let samples: Vec<JsonDoc> = vec![
+        json::parse(
+            r#"{
+                "schema_version": 2,
+                "image_bytes": 1200,
+                "median_ns": 3000,
+                "median_allocations": 30,
+                "median_allocated_bytes": 3000,
+                "median_deallocated_bytes": 2000,
+                "median_peak_live_bytes": 1000,
+                "rss_bytes": 10000,
+                "peak_rss_bytes": 12000,
+                "phases": {"init_host_ns": 300, "decode_verify_ns": 900}
+            }"#,
+        )
+        .unwrap(),
+        json::parse(
+            r#"{
+                "schema_version": 2,
+                "image_bytes": 1200,
+                "median_ns": 1000,
+                "median_allocations": 10,
+                "median_allocated_bytes": 1000,
+                "median_deallocated_bytes": 800,
+                "median_peak_live_bytes": 500,
+                "rss_bytes": 8000,
+                "peak_rss_bytes": 9000,
+                "phases": {"init_host_ns": 100, "decode_verify_ns": 500}
+            }"#,
+        )
+        .unwrap(),
+        json::parse(
+            r#"{
+                "schema_version": 2,
+                "image_bytes": 1200,
+                "median_ns": 2000,
+                "median_allocations": 20,
+                "median_allocated_bytes": 2000,
+                "median_deallocated_bytes": 1500,
+                "median_peak_live_bytes": 750,
+                "rss_bytes": 9000,
+                "peak_rss_bytes": 11000,
+                "phases": {"init_host_ns": 200, "decode_verify_ns": 700}
+            }"#,
+        )
+        .unwrap(),
+    ];
+
+    let result = aggregate_cold_samples(&samples, &entry).unwrap();
+    let r = result.root();
+    assert!(result.get_i64(r, "samples") == Some(3i64));
+    assert!(result.get_i64(r, "min_ns") == Some(1000i64));
+    assert!(result.get_i64(r, "median_ns") == Some(2000i64));
+    assert!(result.get_i64(r, "max_ns") == Some(3000i64));
+    assert!(result.get_i64(r, "mean_ns") == Some(2000i64));
+    assert!(result.get_i64(r, "rss_bytes") == Some(9000i64));
+    let phases = result.get_field(r, "phases").unwrap();
+    assert!(result.get_i64(phases, "decode_verify_ns") == Some(700i64));
+    assert!(result.get_i64(phases, "init_host_ns") == Some(200i64));
+}
+
+pub fn run_all() {
+    test_sha256_vectors();
+    test_utc_timestamp();
+    test_dependency_validation();
+    test_benchmark_executable_selection();
+    test_compare_documents_and_markdown();
+    test_aggregate_cold_samples();
+    println!("benchmark_script_tests ok");
+}

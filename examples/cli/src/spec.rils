@@ -4,6 +4,7 @@ pub enum ArgKind {
     Flag,
     SingleOption,
     MultiOption,
+    PairOption,
 }
 
 pub struct OptionSpec {
@@ -167,6 +168,52 @@ impl App {
             default_value: None,
             required: false,
             choices: allowed,
+        });
+        self
+    }
+
+    pub fn option_choices_default(
+        mut self,
+        long_name: &str,
+        short_name: &str,
+        value_name: &str,
+        default_value: &str,
+        help: &str,
+        choices: &[&str],
+    ) -> App {
+        let mut allowed: Vec<string> = Vec::new();
+        for choice in choices {
+            allowed.push(choice.to_string());
+        }
+        self.options.push(OptionSpec {
+            kind: ArgKind::SingleOption,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: value_name.to_string(),
+            help: help.to_string(),
+            default_value: Some(default_value.to_string()),
+            required: false,
+            choices: allowed,
+        });
+        self
+    }
+
+    pub fn pair_option(
+        mut self,
+        long_name: &str,
+        short_name: &str,
+        value_name: &str,
+        help: &str,
+    ) -> App {
+        self.options.push(OptionSpec {
+            kind: ArgKind::PairOption,
+            long_name: long_name.to_string(),
+            short_name: short_name.to_string(),
+            value_name: value_name.to_string(),
+            help: help.to_string(),
+            default_value: None,
+            required: false,
+            choices: Vec::new(),
         });
         self
     }

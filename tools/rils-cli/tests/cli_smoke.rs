@@ -300,3 +300,86 @@ fn main() -> i32 {
 
     fs::remove_dir_all(&directory).expect("remove temporary CLI test directory");
 }
+
+#[test]
+fn rils_scripts_benchmark_unit_tests_and_compare_cli_pass() {
+    let cli = env!("CARGO_BIN_EXE_rils");
+    let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = manifest_dir
+        .join("../..")
+        .canonicalize()
+        .expect("resolve repository root");
+
+    // 1. Run Rils self-tests exercising benchmark build/sha256/time_fmt/compare/suites.
+    let unit = Command::new(cli)
+        .args([
+            "run",
+            "tools/rils-scripts",
+            "--",
+            "benchmark",
+            "--self-test",
+        ])
+        .current_dir(&repo_root)
+        .output()
+        .expect("run benchmark --self-test");
+    assert!(
+        unit.status.success(),
+        "benchmark_script_tests failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&unit.stdout),
+        String::from_utf8_lossy(&unit.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&unit.stdout).trim(),
+        "benchmark_script_tests ok"
+    );
+
+    // 2. Run `rils run tools/rils-scripts -- benchmark --compare` end-to-end with `--json-out`.
+    let directory = temporary_directory();
+    let base_path = directory.join("base.json");
+    let head_path = directory.join("head.json");
+    let diff_path = directory.join("diff.json");
+    fs::write(
+        &base_path,
+        r#"{"schema_version":2,"scenario":"vm-empty-call","median_ns":1000000,"median_allocations":10,"median_allocated_bytes":1000,"median_peak_live_bytes":500}"#,
+    )
+    .expect("write base benchmark json");
+    fs::write(
+        &head_path,
+        r#"{"schema_version":2,"scenario":"vm-empty-call","median_ns":500000,"median_allocations":5,"median_allocated_bytes":500,"median_peak_live_bytes":250}"#,
+    )
+    .expect("write head benchmark json");
+
+    let compare = Command::new(cli)
+        .args([
+            "run",
+            "tools/rils-scripts",
+            "--",
+            "benchmark",
+            "--compare",
+            base_path.to_str().unwrap(),
+            head_path.to_str().unwrap(),
+            "--json-out",
+            diff_path.to_str().unwrap(),
+        ])
+        .current_dir(&repo_root)
+        .output()
+        .expect("run rils-scripts benchmark --compare");
+    assert!(
+        compare.status.success(),
+        "benchmark --compare failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&compare.stdout),
+        String::from_utf8_lossy(&compare.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&compare.stdout);
+    assert!(stdout.contains("`vm-empty-call`"), "{stdout}");
+    assert!(stdout.contains("2.00x"), "{stdout}");
+    assert!(stdout.contains("improvement"), "{stdout}");
+    let diff_json = fs::read_to_string(&diff_path).expect("read diff json");
+    assert!(
+        diff_json.contains("\"kind\": \"comparison\""),
+        "{diff_json}"
+    );
+    assert!(diff_json.contains("\"matched_count\": 1"), "{diff_json}");
+
+    fs::remove_dir_all(&directory).expect("remove temporary CLI test directory");
+}

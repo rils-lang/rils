@@ -304,7 +304,7 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 
 - **专用实现继续迁入声明。** Range 的有限实例、布局、构造及方法注册已从标准库声明生成；泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
 - **迭代与成员映射。** Option/Result 的已有方法已迁到通用 Bound 计划；游标推进、Iterator 默认方法、IntoIterator 通用实现及数组/切片成员映射已由声明驱动。普通自由函数的可变参数、可变 receiver 内回调及更广泛的借用字段映射仍需各自的协议扩展。
-- **连续存储与集合后端。** 字节码 VM 0.5.0 已为 7 类集合接入统一 8 字节 `VmCollection` 线性后端（含 `RawHashTable` 128 位折叠乘法哈希、`RawOrderedTable` 两级 128 元素排序块与 `RawDequeBuf` 二次幂环形缓冲区）；解释器侧 `Contiguous` 存储与边界转换可继续通过 `python tools/benchmark.py sequence-*` 观察与优化。
+- **连续存储与集合后端。** 字节码 VM 0.5.0 已为 7 类集合接入统一 8 字节 `VmCollection` 线性后端（含 `RawHashTable` 128 位折叠乘法哈希、`RawOrderedTable` 两级 128 元素排序块与 `RawDequeBuf` 二次幂环形缓冲区）；解释器侧 `Contiguous` 存储与边界转换可继续通过 `rils run tools/rils-scripts -- benchmark sequence-*` 观察与优化。
 - **泛型与回调约束。** 函数与方法参数的 Fn 系列捕获能力已接入共享前端，原生回调参数的能力要求已随声明导出并在共享调用边界检查；继续扩展类型和 impl 级别的 callable bound、声明约束的复合类型谓词。结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围。
 - **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。
 - **执行边界与调用优化。** 字节码 VM 0.5.0 已完成统一零-`Value` 线性栈帧与 `CallNativeRaw` 三层静态原生 ABI（详见 [bytecode.md](bytecode.md)）；后续继续按 [TODO](../TODO.md) 推进解释器/桥接路径精简与剩余集合/引用编译边界补齐。

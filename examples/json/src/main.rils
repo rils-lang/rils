@@ -1,4 +1,4 @@
-use json::{JsonNode, parse, stringify, stringify_pretty};
+use json::{JsonDoc, JsonNode, parse, stringify, stringify_pretty};
 
 fn verify_sample_manifest() -> usize {
     let payload = r#"{
@@ -83,6 +83,24 @@ fn verify_mutate_and_stringify() {
     let r_scripts = reparsed_pretty.get_field(reparsed_pretty.root(), "scripts").unwrap();
     assert!(reparsed_pretty.get_field(r_scripts, "vscode:prepublish").is_none());
     assert!(reparsed_pretty.get_str(r_scripts, "build") == Some("esbuild"));
+
+    let mut built = JsonDoc::empty_object();
+    let b_root = built.root();
+    built.set_i64_field(b_root, "count", 7i64).unwrap();
+    built.set_f64_field(b_root, "ratio", 2.5f64).unwrap();
+    built.set_f64_field(b_root, "non_finite", (-1.0f64).ln()).unwrap();
+    built.set_bool_field(b_root, "ok", true).unwrap();
+    built.set_null_field(b_root, "empty").unwrap();
+    let imported = built.import_subtree(&reparsed_pretty, r_scripts);
+    built.set_field(b_root, "imported".to_string(), imported).unwrap();
+
+    assert!(built.get_i64(b_root, "count") == Some(7i64));
+    assert!(built.get_f64(b_root, "ratio") == Some(2.5f64));
+    assert!(built.is_null(built.get_field(b_root, "non_finite").unwrap()));
+    assert!(built.get_bool(b_root, "ok") == Some(true));
+    assert!(built.is_null(built.get_field(b_root, "empty").unwrap()));
+    let imp_id = built.get_field(b_root, "imported").unwrap();
+    assert!(built.get_str(imp_id, "build") == Some("esbuild"));
 }
 
 fn main() -> i32 {
