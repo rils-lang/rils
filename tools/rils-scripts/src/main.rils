@@ -1,15 +1,15 @@
 use std::env;
 
 fn print_usage() {
-    println!("Rils workspace automation scripts.");
-    println!();
-    println!("Usage:");
-    println!("  rils run tools/rils-scripts -- <SCRIPT> [ARGS...]");
-    println!();
-    println!("Scripts:");
-    println!("  release-rils   build release artifacts and optionally publish crates");
-    println!();
-    println!("Run `rils run tools/rils-scripts -- <SCRIPT> --help` for script-specific options.");
+    println!(r#"Rils workspace automation scripts.
+
+Usage:
+  rils run tools/rils-scripts -- <SCRIPT> [ARGS...]
+
+Scripts:
+  release-rils   build release artifacts and optionally publish crates
+
+Run `rils run tools/rils-scripts -- <SCRIPT> --help` for script-specific options."#);
 }
 
 fn main() -> Result<(), string> {

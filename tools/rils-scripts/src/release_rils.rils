@@ -23,16 +23,16 @@ struct PackageInfo {
 }
 
 fn print_usage() {
-    println!("Build Rils release artifacts and optionally publish its crates.");
-    println!();
-    println!("Usage:");
-    println!("  rils run tools/rils-scripts -- release-rils [OPTIONS]");
-    println!();
-    println!("Options:");
-    println!("  --allow-dirty  allow uncommitted files for a local trial run");
-    println!("  --publish      publish all workspace packages with publish metadata to crates.io");
-    println!("  --plan         print version, publish order, and artifact directory without building");
-    println!("  -h, --help     show this help message");
+    println!(r#"Build Rils release artifacts and optionally publish its crates.
+
+Usage:
+  rils run tools/rils-scripts -- release-rils [OPTIONS]
+
+Options:
+  --allow-dirty  allow uncommitted files for a local trial run
+  --publish      publish all workspace packages with publish metadata to crates.io
+  --plan         print version, publish order, and artifact directory without building
+  -h, --help     show this help message"#);
 }
 
 fn parse_arguments(args: &Vec<string>) -> Result<Options, string> {
