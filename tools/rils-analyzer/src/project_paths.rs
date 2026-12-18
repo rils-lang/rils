@@ -6,15 +6,47 @@ use super::*;
 pub(super) struct ProjectPaths {
     uris: HashMap<PathBuf, String>,
     members: HashMap<String, usize>,
-    roots: Vec<PathBuf>,
+    roots: Vec<(PathBuf, u8)>,
+}
+
+fn project_priority(project: &Project) -> u8 {
+    if project.manifest_path().is_some() {
+        2
+    } else if project.has_lib() || project.has_bin() {
+        1
+    } else {
+        0
+    }
 }
 
 impl ProjectPaths {
     fn new(projects: &[Project]) -> Self {
         let mut paths = Self::default();
-        for (index, project) in projects.iter().enumerate() {
+        for project in projects {
             let root = file_uri_to_path(&path_to_file_uri(project.root())).expect("file URI");
-            paths.roots.push(root);
+            paths.roots.push((root, project_priority(project)));
+        }
+        // Own files of configured projects take precedence over legacy roots and dependency aliases.
+        for target_priority in [2u8, 1u8, 0u8] {
+            for (index, project) in projects.iter().enumerate() {
+                if project_priority(project) != target_priority {
+                    continue;
+                }
+                for path in project
+                    .source_files()
+                    .iter()
+                    .map(PathBuf::as_path)
+                    .chain(project.prelude())
+                {
+                    let uri = paths
+                        .uris
+                        .entry(path.to_path_buf())
+                        .or_insert_with(|| path_to_file_uri(path));
+                    paths.members.entry(uri.clone()).or_insert(index);
+                }
+            }
+        }
+        for (index, project) in projects.iter().enumerate() {
             for path in project.all_source_files() {
                 let uri = paths
                     .uris
@@ -37,7 +69,7 @@ impl ProjectPaths {
         ParseCapabilities::USER
     }
 
-    fn owner(&self, uri: &str) -> Option<usize> {
+    pub(super) fn owner(&self, uri: &str) -> Option<usize> {
         if let Some(&index) = self.members.get(uri) {
             return Some(index);
         }
@@ -46,8 +78,8 @@ impl ProjectPaths {
         self.roots
             .iter()
             .enumerate()
-            .filter(|(_, root)| path.starts_with(root))
-            .max_by_key(|(_, root)| root.components().count())
+            .filter(|(_, (root, _))| path.starts_with(root))
+            .max_by_key(|(_, (root, priority))| (*priority, root.components().count()))
             .map(|(index, _)| index)
     }
 }

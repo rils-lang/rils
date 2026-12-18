@@ -9,6 +9,7 @@ pub(super) struct EditorCache {
     pub(super) recovered: OnceCell<Option<Box<edit_recovery::RecoveredDocument>>>,
     pub(super) declarations: OnceCell<DeclarationTypeResolver>,
     pub(super) mod_targets: HashMap<Span, String>,
+    pub(super) is_open: bool,
     tokens: OnceCell<Option<Vec<Token>>>,
 }
 

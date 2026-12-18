@@ -26,6 +26,84 @@ pub(super) struct BuiltProjectModTree {
 }
 
 impl Server {
+    /// Resolve external `mod foo;` navigation targets for a single standalone/loose file without
+    /// scanning or reanalyzing sibling files across a legacy workspace root.
+    pub(super) fn standalone_mod_targets(
+        &self,
+        uri: &str,
+        source_id: SourceId,
+    ) -> HashMap<Span, String> {
+        let mut targets = HashMap::new();
+        let Some(path) = file_uri_to_path(uri) else {
+            return targets;
+        };
+        let Ok(program) = self.parse_source(source_id) else {
+            return targets;
+        };
+        if !has_external_mod_declaration(&program.statements) {
+            return targets;
+        }
+        let parent_dir = path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let source_roots = vec![parent_dir];
+        let mut inline_ancestors = Vec::new();
+        self.collect_direct_mod_targets(
+            &program.statements,
+            &path,
+            ParentModuleKind::CrateRoot,
+            &mut inline_ancestors,
+            &source_roots,
+            &mut targets,
+        );
+        targets
+    }
+
+    fn collect_direct_mod_targets(
+        &self,
+        statements: &[Stmt],
+        parent_file: &Path,
+        parent_kind: ParentModuleKind,
+        inline_ancestors: &mut Vec<String>,
+        source_roots: &[PathBuf],
+        targets: &mut HashMap<Span, String>,
+    ) {
+        for statement in statements {
+            let Stmt::Module {
+                name,
+                name_span,
+                statements,
+                ..
+            } = statement
+            else {
+                continue;
+            };
+            if let Some(children) = statements {
+                inline_ancestors.push(name.clone());
+                self.collect_direct_mod_targets(
+                    children,
+                    parent_file,
+                    parent_kind,
+                    inline_ancestors,
+                    source_roots,
+                    targets,
+                );
+                inline_ancestors.pop();
+                continue;
+            }
+            if let ModuleFileLookup::Found(child_path) = rils_project::resolve_child_module_file(
+                parent_file,
+                parent_kind,
+                inline_ancestors,
+                source_roots,
+                name,
+            ) {
+                targets.insert(*name_span, self.paths().uri(&child_path));
+            }
+        }
+    }
+
     pub(super) fn build_project_mod_tree(&mut self, project: &Project) -> BuiltProjectModTree {
         let mut builder = AnalyzerTreeBuilder {
             server: self,

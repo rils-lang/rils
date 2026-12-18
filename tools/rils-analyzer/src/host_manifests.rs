@@ -87,6 +87,15 @@ impl Server {
             self.hosts.loose = contract;
         }
         for project in &self.projects {
+            if transactional
+                && !self.is_project_loaded(project)
+                && !self
+                    .hosts
+                    .overrides
+                    .contains_key(&path_to_file_uri(project.root()))
+            {
+                continue;
+            }
             let id = self
                 .compilation
                 .register_project(project_session_name(project));

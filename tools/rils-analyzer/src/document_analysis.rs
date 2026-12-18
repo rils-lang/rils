@@ -16,6 +16,17 @@ impl Server {
             &HashMap<String, Vec<rils_frontend::analysis::ExternalModuleExport>>,
         >,
     ) -> Result<Arc<DocumentAnalysis>, FrontendError> {
+        self.analyze_source_with_hovers(source_id, external_exports, true)
+    }
+
+    pub(crate) fn analyze_source_with_hovers(
+        &self,
+        source_id: SourceId,
+        external_exports: Option<
+            &HashMap<String, Vec<rils_frontend::analysis::ExternalModuleExport>>,
+        >,
+        prepare_hovers: bool,
+    ) -> Result<Arc<DocumentAnalysis>, FrontendError> {
         let program = self
             .compilation
             .sources()
@@ -24,9 +35,15 @@ impl Server {
             .map_err(Clone::clone)?;
         if let Some(project) = self.project_for_source(source_id)
             && let Some(snapshot) = self.project_snapshot(project)
-            && let Some(document) = snapshot.document(source_id)
         {
-            return Ok(document.clone());
+            let document = if prepare_hovers {
+                snapshot.document(source_id)
+            } else {
+                snapshot.document_raw(source_id)
+            };
+            if let Some(document) = document {
+                return Ok(document.clone());
+            }
         }
         let owned_exports;
         let exports = match external_exports {

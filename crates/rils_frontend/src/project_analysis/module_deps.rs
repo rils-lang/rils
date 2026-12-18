@@ -22,12 +22,11 @@ pub(super) struct UnitDependencies {
 }
 
 impl UnitDependencies {
-    pub(super) fn extract(module_path: &[String], program: &Program) -> Self {
+    pub(super) fn extract(module_path: &[String], is_prelude: bool, program: &Program) -> Self {
         let mut deps = Self {
             referenced_modules: HashSet::new(),
             has_glob_import: false,
-            has_global_impact: module_path.is_empty()
-                || program.macros.iter().any(|m| m.name_span.is_some()),
+            has_global_impact: is_prelude || program.macros.iter().any(|m| m.name_span.is_some()),
         };
         let mut scope = module_path.to_vec();
         for type_ref in &program.type_references {
@@ -619,40 +618,73 @@ impl UnitDependencies {
 }
 
 /// Computes the exact set of unit indices that must be invalidated given `changed_decl_indices`.
+///
+/// External dependency packages (`unit_packages[u].is_some()`) are isolated from the root package
+/// (`unit_packages[c].is_none()`): edits inside the root package (including `main.rils` / `lib.rils`
+/// at path `""`) never invalidate cached units of external dependencies.
 pub(super) fn compute_affected_units(
     units: &[Unit],
     old_units: &[Unit],
     unit_deps: &[UnitDependencies],
+    unit_packages: &[Option<&str>],
+    unit_is_prelude: &[bool],
     changed_decl_indices: &[usize],
 ) -> HashSet<usize> {
     if changed_decl_indices.is_empty() {
         return HashSet::new();
     }
-    // Only invalidate the entire project when a global-impact declaration (root prelude, macro
-    // definition, `pub use` re-export, `trait`, or non-local-target `impl`) actually changed.
-    // Edits to functions, structs, or local-target impls (e.g. `impl Config` in `main.rils`)
-    // only affect modules that depend on the changed module.
+    let mut affected: HashSet<usize> = changed_decl_indices.iter().copied().collect();
+    let mut queue: Vec<usize> = Vec::new();
+    let mut root_globally_invalidated = false;
+
     for &idx in changed_decl_indices {
-        if has_global_impact_change(&old_units[idx].1, &old_units[idx].2, &units[idx].2) {
-            return (0..units.len()).collect();
+        if has_global_impact_change(unit_is_prelude[idx], &old_units[idx].2, &units[idx].2) {
+            if unit_packages[idx].is_none() && !unit_is_prelude[idx] {
+                // Global-impact change in the root package only affects root-package units.
+                root_globally_invalidated = true;
+            } else {
+                // Prelude or dependency global-impact change conservatively invalidates all units.
+                return (0..units.len()).collect();
+            }
+        } else {
+            queue.push(idx);
+        }
+    }
+
+    if root_globally_invalidated {
+        for (u, pkg) in unit_packages.iter().enumerate() {
+            if pkg.is_none() {
+                affected.insert(u);
+            }
         }
     }
 
     let unit_paths: Vec<String> = units.iter().map(|(_, path, _)| path.join("::")).collect();
-    let mut affected: HashSet<usize> = changed_decl_indices.iter().copied().collect();
-    let mut queue: Vec<usize> = changed_decl_indices.to_vec();
 
     while let Some(changed_idx) = queue.pop() {
         let changed_path = &unit_paths[changed_idx];
+        let changed_is_root_pkg =
+            unit_packages[changed_idx].is_none() && !unit_is_prelude[changed_idx];
         for (u, deps) in unit_deps.iter().enumerate() {
             if affected.contains(&u) {
                 continue;
             }
+            // External dependency packages cannot reference items in the root package.
+            if changed_is_root_pkg && unit_packages[u].is_some() {
+                continue;
+            }
             if deps.depends_on_module(changed_path) {
                 if deps.has_global_impact {
-                    // An affected module has `pub use`, `trait`, macro, or non-local `impl` ->
-                    // conservatively propagate globally.
-                    return (0..units.len()).collect();
+                    if unit_packages[u].is_none() && !unit_is_prelude[u] {
+                        for (root_u, pkg) in unit_packages.iter().enumerate() {
+                            if pkg.is_none() {
+                                affected.insert(root_u);
+                            }
+                        }
+                    } else {
+                        return (0..units.len()).collect();
+                    }
+                    continue;
                 }
                 affected.insert(u);
                 queue.push(u);
@@ -866,8 +898,8 @@ fn collect_global_impact_items<'a>(statements: &'a [Stmt], out: &mut Vec<GlobalI
     }
 }
 
-fn has_global_impact_change(module_path: &[String], old: &Program, new: &Program) -> bool {
-    if module_path.is_empty() {
+fn has_global_impact_change(is_prelude: bool, old: &Program, new: &Program) -> bool {
+    if is_prelude {
         return true;
     }
     let mut old_items = Vec::new();
