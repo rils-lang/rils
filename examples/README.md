@@ -46,6 +46,26 @@ device payload: .~y0.W==
 
 `encode` 接受字节切片，固定数组和 `Vec<u8>` 都可以直接借用。处理文本时，可用 `text.bytes().collect_vec()` 取得 UTF-8 字节。`decode` 返回 `Result<Vec<u8>, &str>`，可用 `?` 向上传递非法字符、填充错误或非零末尾填充位等错误。示例覆盖空输入及各种尾组长度。[验证用例](base64/src/vectors.rils) · [RFC 4648 测试向量](https://www.rfc-editor.org/rfc/rfc4648.html#section-10)
 
+### cli
+
+声明式命令行参数解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），支持布尔开关、短参数合并（`-nv`）、单值/多值选项（`--opt val` 与 `--opt=val`）、默认值、枚举白名单校验（`option_choices`）、位置参数、`--` 透传分隔符及自动对齐的 `-h` / `--help` 文本生成，已被 [tools/rils-scripts](../tools/rils-scripts/README.md) 作为路径依赖直接复用：
+
+```text
+cli/
+├── rils.toml
+└── src/
+    ├── lib.rils     # 库根导出（App、Matches、ParseOutcome）
+    ├── spec.rils    # 链式声明构造器与帮助文本排版
+    ├── parser.rils  # 命令行参数解析、校验与结果查询
+    └── main.rils    # 自测入口（消费自身 cli 库）
+```
+
+```console
+rils run examples/cli
+```
+
+入口验证正常解析路径、帮助渲染与典型非法参数错误，返回 `42`。
+
 ### json
 
 基于索引节点池（`Vec<JsonNode>`）实现的 RFC 8259 JSON 解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），既可以直接运行演示，也可以作为路径依赖被其他 Rils 项目（如 [tools/rils-scripts](../tools/rils-scripts/README.md)）引用：

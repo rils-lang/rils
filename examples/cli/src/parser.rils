@@ -1,0 +1,245 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::spec::{App, ArgKind, OptionSpec};
+
+pub struct Matches {
+    flags: HashSet<string>,
+    single_values: HashMap<string, string>,
+    multi_values: HashMap<string, Vec<string>>,
+    named_positionals: HashMap<string, string>,
+    all_positionals: Vec<string>,
+}
+
+pub enum ParseOutcome {
+    Help(string),
+    Matched(Matches),
+}
+
+impl Matches {
+    pub fn flag(&self, name: &str) -> bool {
+        self.flags.contains(name)
+    }
+
+    pub fn value(&self, name: &str) -> Option<&str> {
+        match self.single_values.get(name) {
+            Some(val) => Some(val.as_str()),
+            None => None,
+        }
+    }
+
+    pub fn values(&self, name: &str) -> Vec<string> {
+        match self.multi_values.get(name) {
+            Some(list) => list.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    pub fn positional(&self, name: &str) -> Option<&str> {
+        match self.named_positionals.get(name) {
+            Some(val) => Some(val.as_str()),
+            None => None,
+        }
+    }
+
+    pub fn positionals(&self) -> &Vec<string> {
+        &self.all_positionals
+    }
+}
+
+fn find_long_index(app: &App, name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < app.options.len() {
+        if app.options[i].long_name == name {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+fn find_short_index(app: &App, short_name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < app.options.len() {
+        if !app.options[i].short_name.is_empty() && app.options[i].short_name == short_name {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+fn validate_choice(spec: &OptionSpec, value: &str) -> Result<(), string> {
+    if spec.choices.is_empty() {
+        return Ok(());
+    }
+    for allowed in &spec.choices {
+        if allowed == value {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "invalid value `{}` for `--{}` (expected one of: {})",
+        value,
+        spec.long_name,
+        spec.choices.join(", ")
+    ))
+}
+
+fn record_option_value(
+    spec: &OptionSpec,
+    value: string,
+    values: &mut HashMap<string, string>,
+    multi_values: &mut HashMap<string, Vec<string>>,
+) -> Result<(), string> {
+    validate_choice(spec, &value)?;
+    match &spec.kind {
+        ArgKind::SingleOption => {
+            values.insert(spec.long_name.clone(), value);
+        }
+        ArgKind::MultiOption => {
+            if let Some(list) = multi_values.get_mut(spec.long_name.as_str()) {
+                list.push(value);
+            } else {
+                multi_values.insert(spec.long_name.clone(), vec![value]);
+            }
+        }
+        ArgKind::Flag => {}
+    }
+    Ok(())
+}
+
+pub fn parse_args(app: &App, args: &Vec<string>) -> Result<ParseOutcome, string> {
+    let mut flags: HashSet<string> = HashSet::new();
+    let mut values: HashMap<string, string> = HashMap::new();
+    let mut multi_values: HashMap<string, Vec<string>> = HashMap::new();
+    let mut all_positionals: Vec<string> = Vec::new();
+    let mut after_double_dash = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if after_double_dash {
+            all_positionals.push(arg.to_string());
+            i = i + 1;
+            continue;
+        }
+        if arg == "--" {
+            after_double_dash = true;
+            i = i + 1;
+            continue;
+        }
+        if arg == "-h" || arg == "--help" {
+            return Ok(ParseOutcome::Help(app.render_help()));
+        }
+
+        if let Some(rest) = arg.strip_prefix("--") {
+            let (name, inline_val) = match rest.split_once("=") {
+                Some((k, v)) => (k, Some(v)),
+                None => (rest, None),
+            };
+            let Some(spec_idx) = find_long_index(app, name) else {
+                return Err(format!("unrecognized argument: --{}", name));
+            };
+            let spec = &app.options[spec_idx];
+            match &spec.kind {
+                ArgKind::Flag => {
+                    if inline_val.is_some() {
+                        return Err(format!("flag `--{}` does not accept a value", name));
+                    }
+                    flags.insert(spec.long_name.clone());
+                }
+                ArgKind::SingleOption | ArgKind::MultiOption => {
+                    let val = match inline_val {
+                        Some(v) => v.to_string(),
+                        None => {
+                            i = i + 1;
+                            if i >= args.len() {
+                                return Err(format!("missing value for --{}", name));
+                            }
+                            args[i].clone()
+                        }
+                    };
+                    record_option_value(spec, val, &mut values, &mut multi_values)?;
+                }
+            }
+        } else if arg.len() > 1 && arg.starts_with("-") {
+            let shorts = arg.strip_prefix("-").unwrap();
+            let mut chars_vec: Vec<char> = Vec::new();
+            for ch in shorts.chars() {
+                chars_vec.push(ch);
+            }
+            let mut c_idx = 0;
+            while c_idx < chars_vec.len() {
+                let mut short_key = string::new();
+                short_key.push(chars_vec[c_idx]);
+                if short_key == "h" {
+                    return Ok(ParseOutcome::Help(app.render_help()));
+                }
+                let Some(spec_idx) = find_short_index(app, &short_key) else {
+                    return Err(format!("unrecognized argument: -{}", short_key));
+                };
+                let spec = &app.options[spec_idx];
+                match &spec.kind {
+                    ArgKind::Flag => {
+                        flags.insert(spec.long_name.clone());
+                    }
+                    ArgKind::SingleOption | ArgKind::MultiOption => {
+                        if c_idx + 1 < chars_vec.len() {
+                            return Err(format!(
+                                "option `-{} ` must be followed by a separate value",
+                                short_key
+                            ));
+                        }
+                        i = i + 1;
+                        if i >= args.len() {
+                            return Err(format!("missing value for -{}", short_key));
+                        }
+                        record_option_value(spec, args[i].clone(), &mut values, &mut multi_values)?;
+                    }
+                }
+                c_idx = c_idx + 1;
+            }
+        } else {
+            all_positionals.push(arg.to_string());
+        }
+        i = i + 1;
+    }
+
+    // Apply defaults and validate required options.
+    for spec in &app.options {
+        if matches!(&spec.kind, ArgKind::SingleOption) && !values.contains_key(spec.long_name.as_str()) {
+            if let Some(def) = &spec.default_value {
+                values.insert(spec.long_name.clone(), def.clone());
+            } else if spec.required {
+                return Err(format!("missing required option: --{}", spec.long_name));
+            }
+        }
+    }
+
+    // Bind positionals and validate counts.
+    if !app.allow_extra && all_positionals.len() > app.positionals.len() {
+        return Err(format!(
+            "unexpected positional argument: {}",
+            &all_positionals[app.positionals.len()]
+        ));
+    }
+    let mut named_positionals: HashMap<string, string> = HashMap::new();
+    let mut p_idx = 0;
+    while p_idx < app.positionals.len() {
+        let pos = &app.positionals[p_idx];
+        if p_idx < all_positionals.len() {
+            named_positionals.insert(pos.name.clone(), all_positionals[p_idx].clone());
+        } else if pos.required {
+            return Err(format!("missing required argument: <{}>", pos.name));
+        }
+        p_idx = p_idx + 1;
+    }
+
+    Ok(ParseOutcome::Matched(Matches {
+        flags,
+        single_values: values,
+        multi_values,
+        named_positionals,
+        all_positionals,
+    }))
+}
