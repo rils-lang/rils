@@ -441,6 +441,11 @@ impl Writer<'_> {
             BinaryOp::GreaterEqual => 8,
             BinaryOp::Less => 9,
             BinaryOp::LessEqual => 10,
+            BinaryOp::BitAnd => 11,
+            BinaryOp::BitOr => 12,
+            BinaryOp::BitXor => 13,
+            BinaryOp::ShiftLeft => 14,
+            BinaryOp::ShiftRight => 15,
         });
     }
     fn write_place(&mut self, place: &MirPlace) -> Result<(), String> {
@@ -1489,6 +1494,11 @@ impl Reader<'_> {
             8 => Ok(BinaryOp::GreaterEqual),
             9 => Ok(BinaryOp::Less),
             10 => Ok(BinaryOp::LessEqual),
+            11 => Ok(BinaryOp::BitAnd),
+            12 => Ok(BinaryOp::BitOr),
+            13 => Ok(BinaryOp::BitXor),
+            14 => Ok(BinaryOp::ShiftLeft),
+            15 => Ok(BinaryOp::ShiftRight),
             _ => Err("invalid BinaryOp tag".into()),
         }
     }

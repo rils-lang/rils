@@ -619,35 +619,60 @@ impl Inferencer<'_> {
                 let right_type = self.expression(right, returns);
                 let left_unfixed = self.resolve_numeric_type(&left_type, false);
                 let right_unfixed = self.resolve_numeric_type(&right_type, false);
-                let has_numeric_inference = matches!(
-                    left_unfixed,
-                    Type::IntegerInference(_) | Type::FloatInference(_)
-                ) || matches!(
-                    right_unfixed,
-                    Type::IntegerInference(_) | Type::FloatInference(_)
+                let is_shift = matches!(operator, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
+                let is_bitwise = matches!(
+                    operator,
+                    BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor
                 );
-                if has_numeric_inference {
-                    self.unify(&left_type, &right_type);
-                    let left_after = self.resolve_numeric_type(&left_type, false);
-                    let right_after = self.resolve_numeric_type(&right_type, false);
-                    if left_after == right_after {
-                        let is_concrete = !matches!(
-                            left_after,
-                            Type::IntegerInference(_) | Type::FloatInference(_) | Type::Unknown
-                        );
-                        if is_concrete {
-                            self.apply_expected_type_mode(left, &left_after, false);
-                            self.apply_expected_type_mode(right, &right_after, false);
+                if is_shift {
+                    if left_unfixed.is_integer()
+                        || matches!(left_unfixed, Type::IntegerInference(_))
+                    {
+                        if matches!(right_unfixed, Type::IntegerInference(_)) {
+                            let shift_ty = Type::Integer(crate::types::IntegerType::U32);
+                            self.unify(&right_type, &shift_ty);
+                            self.apply_expected_type_mode(right, &shift_ty, false);
                         }
-                        if rils_builtins::comparison_contract(*operator).is_some() {
-                            return Type::Bool;
+                        if matches!(left_unfixed, Type::IntegerInference(_)) {
+                            return left_unfixed;
                         }
-                        if matches!(
-                            left_after,
+                    }
+                } else {
+                    let has_numeric_inference = if is_bitwise {
+                        matches!(left_unfixed, Type::IntegerInference(_))
+                            || matches!(right_unfixed, Type::IntegerInference(_))
+                    } else {
+                        matches!(
+                            left_unfixed,
                             Type::IntegerInference(_) | Type::FloatInference(_)
-                        ) && rils_builtins::binary_operator_contract(*operator).is_some()
-                        {
-                            return left_after;
+                        ) || matches!(
+                            right_unfixed,
+                            Type::IntegerInference(_) | Type::FloatInference(_)
+                        )
+                    };
+                    if has_numeric_inference {
+                        self.unify(&left_type, &right_type);
+                        let left_after = self.resolve_numeric_type(&left_type, false);
+                        let right_after = self.resolve_numeric_type(&right_type, false);
+                        if left_after == right_after {
+                            let is_concrete = !matches!(
+                                left_after,
+                                Type::IntegerInference(_) | Type::FloatInference(_) | Type::Unknown
+                            );
+                            if is_concrete {
+                                self.apply_expected_type_mode(left, &left_after, false);
+                                self.apply_expected_type_mode(right, &right_after, false);
+                            }
+                            if rils_builtins::comparison_contract(*operator).is_some() {
+                                return Type::Bool;
+                            }
+                            if matches!(
+                                left_after,
+                                Type::IntegerInference(_) | Type::FloatInference(_)
+                            ) && rils_builtins::binary_operator_contract(*operator).is_some()
+                            {
+                                return left_after;
+                            }
                         }
                     }
                 }
@@ -711,6 +736,9 @@ impl Inferencer<'_> {
                     ) {
                         return Type::Unknown;
                     }
+                }
+                if is_shift {
+                    return Type::Unknown;
                 }
                 self.unify(&left_type, &right_type);
                 if let Some(expected) = merge_types(

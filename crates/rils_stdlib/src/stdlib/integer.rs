@@ -162,7 +162,59 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    impl<TNum> ::core::ops::BitAnd for Number<TNum> {
+        type Output = Self;
+        /// Computes the bitwise AND of two integers.
+        fn bitand(self, rhs: Self) -> Self {
+            Self(self.0 & rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::BitOr for Number<TNum> {
+        type Output = Self;
+        /// Computes the bitwise OR of two integers.
+        fn bitor(self, rhs: Self) -> Self {
+            Self(self.0 | rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::BitXor for Number<TNum> {
+        type Output = Self;
+        /// Computes the bitwise XOR of two integers.
+        fn bitxor(self, rhs: Self) -> Self {
+            Self(self.0 ^ rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Shl<u32> for Number<TNum> {
+        type Output = Self;
+        /// Shifts bits left, reporting overflow when `rhs` is at least the bit width.
+        fn shl(self, rhs: u32) -> Self {
+            match self.0.checked_shl(rhs) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Shr<u32> for Number<TNum> {
+        type Output = Self;
+        /// Shifts bits right (arithmetic for signed, logical for unsigned), reporting overflow when `rhs` is at least the bit width.
+        fn shr(self, rhs: u32) -> Self {
+            match self.0.checked_shr(rhs) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
     impl<TNum> rils_stdlib::arithmetic::PrimitiveArithmetic for Number<TNum> {
+        #[allow(clippy::unnecessary_fallible_conversions, clippy::useless_conversion)]
         fn binary(
             self,
             operator: rils_syntax::ast::BinaryOp,
@@ -177,6 +229,19 @@ mod native {
                 Multiply => ArithmeticResult::Number(self.__rils_try_Mul_mul(right)?),
                 Divide => ArithmeticResult::Number(self.__rils_try_Div_div(right)?),
                 Remainder => ArithmeticResult::Number(self.__rils_try_Rem_rem(right)?),
+                BitAnd => ArithmeticResult::Number(Self(self.0 & right.0)),
+                BitOr => ArithmeticResult::Number(Self(self.0 | right.0)),
+                BitXor => ArithmeticResult::Number(Self(self.0 ^ right.0)),
+                ShiftLeft => {
+                    let shift = u32::try_from(right.0)
+                        .map_err(|_| std::string::String::from("integer overflow"))?;
+                    ArithmeticResult::Number(self.__rils_try_Shl_shl(shift)?)
+                }
+                ShiftRight => {
+                    let shift = u32::try_from(right.0)
+                        .map_err(|_| std::string::String::from("integer overflow"))?;
+                    ArithmeticResult::Number(self.__rils_try_Shr_shr(shift)?)
+                }
                 Greater => ArithmeticResult::Bool(::core::cmp::PartialOrd::gt(&self.0, &right.0)),
                 GreaterEqual => {
                     ArithmeticResult::Bool(::core::cmp::PartialOrd::ge(&self.0, &right.0))

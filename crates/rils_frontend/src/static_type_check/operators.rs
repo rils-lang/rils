@@ -63,6 +63,14 @@ impl Checker<'_> {
         {
             return;
         }
+        let is_bitwise_or_shift = matches!(
+            operator,
+            BinaryOp::BitAnd
+                | BinaryOp::BitOr
+                | BinaryOp::BitXor
+                | BinaryOp::ShiftLeft
+                | BinaryOp::ShiftRight
+        );
         let generic = matches!(target, Type::Variable(_) | Type::BoundVariable { .. })
             || matches!(rhs, Type::Variable(_) | Type::BoundVariable { .. });
         if comparison.is_some() || generic {
@@ -77,7 +85,7 @@ impl Checker<'_> {
             self.generic_type_diagnostics
                 .push(AnalysisDiagnostic::error(message.clone(), left.span()));
             self.diagnostic(message, left.span());
-        } else if !(left_type == right_type && left_type.is_numeric()) {
+        } else if is_bitwise_or_shift || !(left_type == right_type && left_type.is_numeric()) {
             self.diagnostic(
                 format!("binary operator cannot combine `{left_type}` and `{right_type}`"),
                 right.span(),

@@ -72,6 +72,9 @@
 
 ### Added
 
+- 新增整数与布尔位运算符 `&`、`|`、`^`、`<<`、`>>` 及对应 `core::ops::{BitAnd, BitOr, BitXor, Shl, Shr}` trait（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
+  - **词法与 Rust 优先级**：新增 `^` 词法标记，保持 `<`/`>` 单标记并在表达式移位解析时按相邻 span 拼接 `<<`/`>>`（不破坏嵌套泛型 `Vec<Option<i32>>` 与 UFCS），优先级按 Rust 规则置于比较运算与加减之间（`<<`/`>>` > `&` > `^` > `|`）。
+  - **全宽度整数与 `bool` 实现**：全部 12 种整数类型实现 `BitAnd`/`BitOr`/`BitXor` 与检查式 `Shl<u32>`/`Shr<u32>`（移位量无后缀字面量自动推导为 `u32`，移位量 `>= BITS` 统一报告 `integer overflow`），`bool` 实现非短路 `BitAnd`/`BitOr`/`BitXor`；同步补齐一元 `!` 对整数的期望类型传播（`let x: u8 = !0;`）、VM 跨宽度移位与 `bool` 位运算零装箱快路径、VS Code TextMate 语法高亮，并用原生位运算符简化 `tools/rils-scripts` 中的纯 Rils SHA-256。
 - 补充浮点超越数学方法与标准错误输出宏（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
   - **`f32` / `f64` 超越与幂运算方法**：新增 `ln`、`log2`、`log10`、`exp`、`exp2`、`powf` 与 `powi(self, n: i32)`，解释器、字节码 VM（Tier 1 零装箱快路径）与 Analyzer 补全保持一致。
   - **`eprint!` / `eprintln!` 宏与独立 stderr 输出通道**：新增内置格式化宏 `eprint!` / `eprintln!`（对应 `std::io::eprint` / `std::io::eprintln`，受 `"std::io"` 能力门控，默认输出至 `stderr`），并为 `Engine` 与 `BytecodeHost` 新增 `set_error_output_handler` / `reset_error_output_handler`（同时补齐 `BytecodeHost::reset_output_handler`），允许宿主独立捕获标准输出与标准错误。

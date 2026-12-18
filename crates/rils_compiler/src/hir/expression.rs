@@ -516,6 +516,12 @@ impl<'a> FunctionLowerer<'a> {
                         },
                     );
                 }
+                let is_shift = matches!(operator, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
+                let is_bitwise_or_shift = is_shift
+                    || matches!(
+                        operator,
+                        BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor
+                    );
                 let left_type = self.expression_type(left);
                 let numeric = left_type
                     .as_ref()
@@ -523,8 +529,14 @@ impl<'a> FunctionLowerer<'a> {
                         ty.is_numeric() && self.expression_type(right).as_ref() == Some(*ty)
                     })
                     .and_then(|ty| match ty {
-                        Type::Integer(integer) => Some(NumericBinaryKind::Integer(*integer)),
-                        Type::Float(float) => Some(NumericBinaryKind::Float(*float)),
+                        Type::Integer(integer)
+                            if !is_shift || *integer == crate::types::IntegerType::U32 =>
+                        {
+                            Some(NumericBinaryKind::Integer(*integer))
+                        }
+                        Type::Float(float) if !is_bitwise_or_shift => {
+                            Some(NumericBinaryKind::Float(*float))
+                        }
                         _ => None,
                     });
                 let is_comparison = matches!(

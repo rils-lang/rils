@@ -188,3 +188,80 @@ fn checked_arithmetic_errors_match_operators_methods_and_ufcs() {
         }
     }
 }
+
+const INT_TYPES: &[(&str, u32)] = &[
+    ("i8", 8),
+    ("i16", 16),
+    ("i32", 32),
+    ("i64", 64),
+    ("i128", 128),
+    ("isize", usize::BITS),
+    ("u8", 8),
+    ("u16", 16),
+    ("u32", 32),
+    ("u64", 64),
+    ("u128", 128),
+    ("usize", usize::BITS),
+];
+
+#[test]
+fn bitwise_and_shift_matrix_matches_across_all_integer_widths_and_bool() {
+    assert_success(include_str!("fixtures/bitwise_matrix.rils"));
+    for (ty, bits) in INT_TYPES {
+        let max_shift = bits - 1;
+        let source = format!(
+            "let a: {ty} = 12{ty}; \
+             let b: {ty} = 10{ty}; \
+             assert!((a & b) == 8{ty}); \
+             assert!((a | b) == 14{ty}); \
+             assert!((a ^ b) == 6{ty}); \
+             assert!((1{ty} << 3) == 8{ty}); \
+             assert!((16{ty} >> 2) == 4{ty}); \
+             assert!((0{ty} << {max_shift}u32) == 0{ty}); \
+             assert!((0{ty} >> {max_shift}u32) == 0{ty}); \
+             true"
+        );
+        assert_success(&source);
+    }
+}
+
+#[test]
+fn bitwise_shift_overflow_fails_consistently_across_all_integer_widths() {
+    for (ty, bits) in INT_TYPES {
+        for (trait_name, method, op) in [("Shl", "shl", "<<"), ("Shr", "shr", ">>")] {
+            for expr in [
+                format!("a {op} s"),
+                format!("a.{method}(s)"),
+                format!("<{ty} as core::ops::{trait_name}<u32>>::{method}(a, s)"),
+            ] {
+                let source = format!("let a: {ty} = 1{ty}; let s: u32 = {bits}u32; {expr}");
+                assert_failure(&source, "integer overflow");
+            }
+        }
+    }
+}
+
+#[test]
+fn bitwise_operators_reject_floats_and_mismatched_shift_rhs() {
+    for source in [
+        "1.5f64 & 2.5f64",
+        "1.5f32 | 2.5f32",
+        "1.5f64 ^ 2.5f64",
+        "1.5f64 << 1u32",
+        "1.5f64 >> 1u32",
+        "1u64 << 2i32",
+        "1u64 >> 2u64",
+        "true << 1u32",
+        "true >> 1u32",
+    ] {
+        assert!(
+            rils_runtime::eval_value(source).is_err(),
+            "interpreter should reject `{source}`"
+        );
+        let compiled = compile(source)
+            .err()
+            .expect("compiler must reject invalid bitwise expression")
+            .to_string();
+        assert!(compiled.contains("cannot combine"), "{source}\n{compiled}");
+    }
+}

@@ -141,6 +141,7 @@ impl<'a> Lexer<'a> {
                 };
                 self.add(kind);
             }
+            '^' => self.add(TokenKind::Caret),
             '@' => self.add(TokenKind::At),
             '/' if self.take('/') => {
                 while self.peek().is_some_and(|next| next != '\n') {
