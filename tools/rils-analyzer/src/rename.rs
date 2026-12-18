@@ -1,8 +1,14 @@
 //! Semantic symbol rename (`textDocument/prepareRename` and `textDocument/rename`).
+mod shorthand;
+
 use std::collections::BTreeMap;
 
 use rils_frontend::{SymbolId, token::TokenKind};
 
+use self::shorthand::{
+    collect_shorthand_field_literal_edits, collect_shorthand_field_pattern_edits,
+    is_shorthand_record_literal_span, shorthand_record_pattern_binding_mutability,
+};
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -104,6 +110,15 @@ impl Server {
                 && let Some(program) = &candidate_program
             {
                 collect_shorthand_field_pattern_edits(
+                    &program.statements,
+                    candidate_analysis,
+                    owner_id,
+                    &target.old_name,
+                    &new_name,
+                    &candidate_doc.text,
+                    &mut file_edits,
+                );
+                collect_shorthand_field_literal_edits(
                     &program.statements,
                     candidate_analysis,
                     owner_id,
@@ -671,6 +686,17 @@ fn rename_edit_for_symbol(
                     new_text: format!("{new_name}: {old_name}"),
                 };
             }
+        } else if candidate.kind == SymbolKind::Variable && !candidate.is_definition {
+            let is_literal_shorthand = program.is_some_and(|program| {
+                is_shorthand_record_literal_span(&program.statements, candidate.span)
+            });
+            if is_literal_shorthand {
+                return RawTextEdit {
+                    start: candidate.span.start,
+                    end: candidate.span.end,
+                    new_text: format!("{old_name}: {new_name}"),
+                };
+            }
         } else if candidate.kind == SymbolKind::Variable && candidate.is_definition {
             let pattern_shorthand = program.and_then(|program| {
                 shorthand_record_pattern_binding_mutability(&program.statements, candidate.span)
@@ -727,307 +753,4 @@ fn find_struct_field_owner_span(statements: &[Stmt], field_span: Span) -> Option
         }
     }
     None
-}
-
-fn collect_shorthand_field_pattern_edits(
-    statements: &[Stmt],
-    doc_analysis: &DocumentAnalysis,
-    owner_type_id: SymbolId,
-    old_name: &str,
-    new_name: &str,
-    text: &str,
-    out: &mut Vec<RawTextEdit>,
-) {
-    visit_patterns_in_statements(statements, &mut |pattern| {
-        if let rils_frontend::ast::Pattern::Record {
-            path,
-            fields,
-            field_spans,
-            span,
-            ..
-        } = pattern
-            && let Some((type_name, prefix)) = path.split_last()
-        {
-            let type_start = span.start
-                + prefix
-                    .iter()
-                    .map(|segment| segment.len() + 2)
-                    .sum::<usize>();
-            let type_span = Span::in_source(span.source, type_start, type_start + type_name.len());
-            let matches_owner = doc_analysis.symbols.iter().any(|sym| {
-                sym.span == type_span
-                    && (sym.definition_id == Some(owner_type_id)
-                        || sym.symbol_id == Some(owner_type_id))
-            });
-            if matches_owner {
-                for ((field_name, subpattern), field_span) in fields.iter().zip(field_spans) {
-                    if field_name == old_name
-                        && subpattern.span() == *field_span
-                        && text.get(field_span.start..field_span.end) == Some(old_name)
-                    {
-                        let is_mut = matches!(
-                            subpattern,
-                            rils_frontend::ast::Pattern::Binding { mutable: true, .. }
-                        );
-                        if is_mut && let Some(mut_start) = mut_keyword_start(text, field_span.start)
-                        {
-                            out.push(RawTextEdit {
-                                start: mut_start,
-                                end: field_span.end,
-                                new_text: format!("{new_name}: mut {old_name}"),
-                            });
-                        } else {
-                            out.push(RawTextEdit {
-                                start: field_span.start,
-                                end: field_span.end,
-                                new_text: format!("{new_name}: {old_name}"),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    });
-}
-
-fn shorthand_record_pattern_binding_mutability(
-    statements: &[Stmt],
-    target_span: Span,
-) -> Option<bool> {
-    let mut found = None;
-    visit_patterns_in_statements(statements, &mut |pattern| {
-        if let rils_frontend::ast::Pattern::Record {
-            fields,
-            field_spans,
-            ..
-        } = pattern
-        {
-            for ((_, subpattern), field_span) in fields.iter().zip(field_spans) {
-                if *field_span == target_span && subpattern.span() == *field_span {
-                    found = Some(matches!(
-                        subpattern,
-                        rils_frontend::ast::Pattern::Binding { mutable: true, .. }
-                    ));
-                }
-            }
-        }
-    });
-    found
-}
-
-fn visit_patterns_in_statements(
-    statements: &[Stmt],
-    visitor: &mut impl FnMut(&rils_frontend::ast::Pattern),
-) {
-    for stmt in statements {
-        match stmt {
-            Stmt::Function { body, .. } => visit_patterns_in_block(body, visitor),
-            Stmt::Impl { methods, .. } => {
-                for method in methods {
-                    visit_patterns_in_block(&method.body, visitor);
-                }
-            }
-            Stmt::Trait { methods, .. } => {
-                for method in methods {
-                    if let Some(body) = &method.body {
-                        visit_patterns_in_block(body, visitor);
-                    }
-                }
-            }
-            Stmt::Module {
-                statements: Some(body),
-                ..
-            } => visit_patterns_in_statements(body, visitor),
-            Stmt::Let {
-                pattern,
-                initializer,
-                else_branch,
-                ..
-            } => {
-                visit_patterns_in_pattern(pattern, visitor);
-                visit_patterns_in_expr(initializer, visitor);
-                if let Some(else_branch) = else_branch {
-                    visit_patterns_in_block(else_branch, visitor);
-                }
-            }
-            Stmt::While {
-                condition, body, ..
-            } => {
-                visit_patterns_in_expr(condition, visitor);
-                visit_patterns_in_block(body, visitor);
-            }
-            Stmt::WhileLet {
-                pattern,
-                value,
-                body,
-                ..
-            } => {
-                visit_patterns_in_pattern(pattern, visitor);
-                visit_patterns_in_expr(value, visitor);
-                visit_patterns_in_block(body, visitor);
-            }
-            Stmt::Loop { body, .. } => visit_patterns_in_block(body, visitor),
-            Stmt::For {
-                pattern,
-                iterable,
-                body,
-                ..
-            } => {
-                visit_patterns_in_pattern(pattern, visitor);
-                visit_patterns_in_expr(iterable, visitor);
-                visit_patterns_in_block(body, visitor);
-            }
-            Stmt::Return {
-                value: Some(expr), ..
-            }
-            | Stmt::Break {
-                value: Some(expr), ..
-            }
-            | Stmt::Expr {
-                expression: expr, ..
-            } => visit_patterns_in_expr(expr, visitor),
-            _ => {}
-        }
-    }
-}
-
-fn visit_patterns_in_block(
-    block: &rils_frontend::ast::Block,
-    visitor: &mut impl FnMut(&rils_frontend::ast::Pattern),
-) {
-    visit_patterns_in_statements(&block.statements, visitor);
-}
-
-fn visit_patterns_in_pattern(
-    pattern: &rils_frontend::ast::Pattern,
-    visitor: &mut impl FnMut(&rils_frontend::ast::Pattern),
-) {
-    visitor(pattern);
-    match pattern {
-        rils_frontend::ast::Pattern::At { pattern, .. } => {
-            visit_patterns_in_pattern(pattern, visitor);
-        }
-        rils_frontend::ast::Pattern::Or { patterns, .. } => {
-            for alt in patterns {
-                visit_patterns_in_pattern(alt, visitor);
-            }
-        }
-        rils_frontend::ast::Pattern::Tuple { elements, .. }
-        | rils_frontend::ast::Pattern::Array { elements, .. } => {
-            for element in elements {
-                visit_patterns_in_pattern(element, visitor);
-            }
-        }
-        rils_frontend::ast::Pattern::TupleVariant { fields, .. } => {
-            for field in fields {
-                visit_patterns_in_pattern(field, visitor);
-            }
-        }
-        rils_frontend::ast::Pattern::Record { fields, .. } => {
-            for (_, field) in fields {
-                visit_patterns_in_pattern(field, visitor);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn visit_patterns_in_expr(
-    expr: &rils_frontend::ast::Expr,
-    visitor: &mut impl FnMut(&rils_frontend::ast::Pattern),
-) {
-    use rils_frontend::ast::Expr;
-    match expr {
-        Expr::Block(block) => visit_patterns_in_block(block, visitor),
-        Expr::If {
-            condition,
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            visit_patterns_in_expr(condition, visitor);
-            visit_patterns_in_block(then_branch, visitor);
-            if let Some(else_branch) = else_branch {
-                visit_patterns_in_expr(else_branch, visitor);
-            }
-        }
-        Expr::IfLet {
-            pattern,
-            value,
-            then_branch,
-            else_branch,
-            ..
-        } => {
-            visit_patterns_in_pattern(pattern, visitor);
-            visit_patterns_in_expr(value, visitor);
-            visit_patterns_in_block(then_branch, visitor);
-            if let Some(else_branch) = else_branch {
-                visit_patterns_in_expr(else_branch, visitor);
-            }
-        }
-        Expr::Match { value, arms, .. } => {
-            visit_patterns_in_expr(value, visitor);
-            for arm in arms {
-                visit_patterns_in_pattern(&arm.pattern, visitor);
-                if let Some(guard) = &arm.guard {
-                    visit_patterns_in_expr(guard, visitor);
-                }
-                visit_patterns_in_expr(&arm.expression, visitor);
-            }
-        }
-        Expr::Call {
-            callee, arguments, ..
-        } => {
-            visit_patterns_in_expr(callee, visitor);
-            for arg in arguments {
-                visit_patterns_in_expr(arg, visitor);
-            }
-        }
-        Expr::Binary { left, right, .. }
-        | Expr::Logical { left, right, .. }
-        | Expr::Range {
-            start: left,
-            end: right,
-            ..
-        } => {
-            visit_patterns_in_expr(left, visitor);
-            visit_patterns_in_expr(right, visitor);
-        }
-        Expr::Unary { operand, .. }
-        | Expr::Borrow {
-            target: operand, ..
-        }
-        | Expr::Cast { operand, .. }
-        | Expr::Try { operand, .. } => visit_patterns_in_expr(operand, visitor),
-        Expr::Assign { target, value, .. } => {
-            visit_patterns_in_expr(target, visitor);
-            visit_patterns_in_expr(value, visitor);
-        }
-        Expr::Member { object, .. } => visit_patterns_in_expr(object, visitor),
-        Expr::Index { object, index, .. } => {
-            visit_patterns_in_expr(object, visitor);
-            visit_patterns_in_expr(index, visitor);
-        }
-        Expr::Tuple { elements, .. } => {
-            for elem in elements {
-                visit_patterns_in_expr(elem, visitor);
-            }
-        }
-        Expr::Array {
-            elements, repeat, ..
-        } => {
-            for elem in elements {
-                visit_patterns_in_expr(elem, visitor);
-            }
-            if let Some(repeat) = repeat {
-                visit_patterns_in_expr(repeat, visitor);
-            }
-        }
-        Expr::RecordLiteral { fields, .. } => {
-            for field in fields {
-                visit_patterns_in_expr(&field.value, visitor);
-            }
-        }
-        _ => {}
-    }
 }

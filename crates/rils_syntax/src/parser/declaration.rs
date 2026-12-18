@@ -780,7 +780,7 @@ impl Parser<'_> {
         if self.take(&TokenKind::Let).is_some() {
             let pattern = self.pattern()?;
             self.expect(&TokenKind::Equal, "expected `=` after `while let` pattern")?;
-            let value = self.expression()?;
+            let value = self.with_record_literal_allowed(false, Self::expression)?;
             self.loop_depth += 1;
             let body = self.editor_or_block("expected `{` after `while let` expression");
             self.loop_depth -= 1;
@@ -793,7 +793,7 @@ impl Parser<'_> {
                 span,
             });
         }
-        let condition = self.expression()?;
+        let condition = self.with_record_literal_allowed(false, Self::expression)?;
         self.loop_depth += 1;
         let body = self.editor_or_block("expected `{` after `while` condition");
         self.loop_depth -= 1;
@@ -820,7 +820,7 @@ impl Parser<'_> {
     pub(super) fn for_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         let pattern = self.pattern()?;
         self.expect(&TokenKind::In, "expected `in` after loop pattern")?;
-        let iterable = self.expression()?;
+        let iterable = self.with_record_literal_allowed(false, Self::expression)?;
         self.loop_depth += 1;
         let body = self.editor_or_block("expected `{` after for-loop iterator");
         self.loop_depth -= 1;

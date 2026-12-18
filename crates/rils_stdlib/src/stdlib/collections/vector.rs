@@ -712,6 +712,26 @@ mod native {
             out
         }
     }
+
+    #[rils_source_impl]
+    impl<T> core::iter::IntoIterator for &core::collections::Vec<T> {
+        type Item = &T;
+        type IntoIter = core::iter::Iter<&T>;
+        /// Borrows each element of the vector as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&T> {
+            self.iter()
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T> core::iter::IntoIterator for &mut core::collections::Vec<T> {
+        type Item = &mut T;
+        type IntoIter = core::iter::Iter<&mut T>;
+        /// Mutably borrows each element of the vector as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&mut T> {
+            self.iter_mut()
+        }
+    }
 }
 
 pub use native::Vec;

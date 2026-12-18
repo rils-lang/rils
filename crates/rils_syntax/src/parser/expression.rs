@@ -247,17 +247,20 @@ impl Parser<'_> {
         let mut expression = self.primary()?;
         loop {
             if self.take(&TokenKind::LeftParen).is_some() {
-                let mut arguments = Vec::new();
-                if !self.check(&TokenKind::RightParen) {
-                    loop {
-                        arguments.push(self.expression()?);
-                        if self.take(&TokenKind::Comma).is_none()
-                            || self.check(&TokenKind::RightParen)
-                        {
-                            break;
+                let arguments = self.with_record_literal_allowed(true, |parser| {
+                    let mut arguments = Vec::new();
+                    if !parser.check(&TokenKind::RightParen) {
+                        loop {
+                            arguments.push(parser.expression()?);
+                            if parser.take(&TokenKind::Comma).is_none()
+                                || parser.check(&TokenKind::RightParen)
+                            {
+                                break;
+                            }
                         }
                     }
-                }
+                    Ok(arguments)
+                })?;
                 let close = self.expect(&TokenKind::RightParen, "expected `)` after arguments")?;
                 let span = expression.span().merge(close.span);
                 expression = Expr::Call {
@@ -317,7 +320,7 @@ impl Parser<'_> {
                     span,
                 };
             } else if self.take(&TokenKind::LeftBracket).is_some() {
-                let index = self.expression()?;
+                let index = self.with_record_literal_allowed(true, Self::expression)?;
                 let close = self.expect(&TokenKind::RightBracket, "expected `]` after index")?;
                 let span = expression.span().merge(close.span);
                 expression = Expr::Index {
@@ -349,11 +352,18 @@ impl Parser<'_> {
                             span: name_span,
                         });
                     }
-                    self.expect(&TokenKind::Colon, "expected `:` after field name")?;
+                    let value = if self.take(&TokenKind::Colon).is_some() {
+                        self.with_record_literal_allowed(true, Self::expression)?
+                    } else {
+                        Expr::Variable {
+                            name: name.clone(),
+                            span: name_span,
+                        }
+                    };
                     fields.push(crate::ast::RecordField {
                         name,
                         name_span,
-                        value: self.expression()?,
+                        value,
                     });
                     if self.take(&TokenKind::Comma).is_none() {
                         break;
@@ -515,26 +525,30 @@ impl Parser<'_> {
                 }
                 let previous = self.allow_empty_record_literal;
                 self.allow_empty_record_literal = self.parenthesized_empty_record_ahead();
-                let first = self.expression()?;
-                let expression = if self.take(&TokenKind::Comma).is_none() {
-                    self.expect(&TokenKind::RightParen, "expected `)` after expression")?;
-                    first
-                } else {
-                    let mut elements = vec![first];
-                    while !self.check(&TokenKind::RightParen) {
-                        elements.push(self.expression()?);
-                        if self.take(&TokenKind::Comma).is_none() {
-                            break;
+                let expression = self.with_record_literal_allowed(true, |parser| {
+                    let first = parser.expression()?;
+                    let expression = if parser.take(&TokenKind::Comma).is_none() {
+                        parser.expect(&TokenKind::RightParen, "expected `)` after expression")?;
+                        first
+                    } else {
+                        let mut elements = vec![first];
+                        while !parser.check(&TokenKind::RightParen) {
+                            elements.push(parser.expression()?);
+                            if parser.take(&TokenKind::Comma).is_none() {
+                                break;
+                            }
                         }
-                    }
-                    let right = self.expect(&TokenKind::RightParen, "expected `)` after tuple")?;
-                    Expr::Tuple {
-                        elements,
-                        span: token.span.merge(right.span),
-                    }
-                };
+                        let right =
+                            parser.expect(&TokenKind::RightParen, "expected `)` after tuple")?;
+                        Expr::Tuple {
+                            elements,
+                            span: token.span.merge(right.span),
+                        }
+                    };
+                    Ok(expression)
+                });
                 self.allow_empty_record_literal = previous;
-                expression
+                expression?
             }
             TokenKind::LeftBracket => {
                 if let Some(right) = self.take(&TokenKind::RightBracket) {
@@ -544,25 +558,27 @@ impl Parser<'_> {
                         span: token.span.merge(right.span),
                     }
                 } else {
-                    let first = self.expression()?;
-                    let (elements, repeat) = if self.take(&TokenKind::Semicolon).is_some() {
-                        (vec![first], Some(Box::new(self.expression()?)))
-                    } else {
-                        let mut elements = vec![first];
-                        while self.take(&TokenKind::Comma).is_some()
-                            && !self.check(&TokenKind::RightBracket)
-                        {
-                            elements.push(self.expression()?);
-                        }
-                        (elements, None)
-                    };
-                    let right =
-                        self.expect(&TokenKind::RightBracket, "expected `]` after array")?;
-                    Expr::Array {
-                        elements,
-                        repeat,
-                        span: token.span.merge(right.span),
-                    }
+                    self.with_record_literal_allowed(true, |parser| {
+                        let first = parser.expression()?;
+                        let (elements, repeat) = if parser.take(&TokenKind::Semicolon).is_some() {
+                            (vec![first], Some(Box::new(parser.expression()?)))
+                        } else {
+                            let mut elements = vec![first];
+                            while parser.take(&TokenKind::Comma).is_some()
+                                && !parser.check(&TokenKind::RightBracket)
+                            {
+                                elements.push(parser.expression()?);
+                            }
+                            (elements, None)
+                        };
+                        let right =
+                            parser.expect(&TokenKind::RightBracket, "expected `]` after array")?;
+                        Ok(Expr::Array {
+                            elements,
+                            repeat,
+                            span: token.span.merge(right.span),
+                        })
+                    })?
                 }
             }
             TokenKind::LeftBrace => Expr::Block(self.block_after_left(token.span)?),
@@ -579,7 +595,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn match_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
-        let value = self.expression()?;
+        let value = self.with_record_literal_allowed(false, Self::expression)?;
         if !self.check(&TokenKind::LeftBrace)
             && let Some(end) = self.editor_statement_end()
         {

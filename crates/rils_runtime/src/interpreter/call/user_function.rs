@@ -446,7 +446,53 @@ impl Interpreter {
                         span,
                     )?;
                     value = storage
-                        .propagate_result_error(value, &expected)
+                        .propagate_result_error_with(value, &expected, |err_val, target_err| {
+                            let source_err = Type::of_value(&err_val).ok_or_else(|| {
+                                RuntimeError::new(
+                                    format!(
+                                        "type mismatch: expected {target_err}, found {}",
+                                        err_val.type_name()
+                                    ),
+                                    span,
+                                )
+                            })?;
+                            let from_fn = self
+                                .resolve_qualified_path(
+                                    target_err,
+                                    "core::convert::From",
+                                    std::slice::from_ref(&source_err),
+                                    "from",
+                                    &environment,
+                                    span,
+                                )
+                                .map_err(|_| {
+                                    RuntimeError::new(
+                                        format!(
+                                            "type mismatch: expected {target_err}, found {source_err} (`{target_err}` does not implement `From<{source_err}>`)"
+                                        ),
+                                        span,
+                                    )
+                                })?;
+                            self.call_owned_with_type(
+                                from_fn,
+                                vec![err_val],
+                                span,
+                                environment.clone(),
+                                Some(target_err),
+                            )
+                            .map_err(|err| {
+                                if err.message.contains("does not implement") {
+                                    RuntimeError::new(
+                                        format!(
+                                            "type mismatch: expected {target_err}, found {source_err} (`{target_err}` does not implement `From<{source_err}>`)"
+                                        ),
+                                        span,
+                                    )
+                                } else {
+                                    err
+                                }
+                            })
+                        })?
                         .map_err(|message| RuntimeError::new(message, span))?;
                 }
                 Ok(Flow::Return(value))

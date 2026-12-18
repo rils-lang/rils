@@ -1167,16 +1167,13 @@ impl VirtualMachine<'_> {
 
     pub(super) fn iterator_methods(&self, value: &Value) -> Option<BytecodeIteratorMethods> {
         let ty = Type::of_value(value)?;
-        let name = match &ty {
-            Type::Named { name, .. } => name,
-            _ => return None,
+        if let Some(methods) = self.linked.module.iterators.get(&ty.to_string()) {
+            return Some(methods.clone());
+        }
+        let Type::Named { name, .. } = &ty else {
+            return None;
         };
-        self.linked
-            .module
-            .iterators
-            .get(&ty.to_string())
-            .or_else(|| self.linked.module.iterators.get(name))
-            .cloned()
+        self.linked.module.iterators.get(name).cloned()
     }
 
     pub(super) fn push_script_call(

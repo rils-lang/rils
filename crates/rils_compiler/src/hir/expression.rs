@@ -617,10 +617,9 @@ impl<'a> FunctionLowerer<'a> {
                     span: *span,
                 })
             }
-            Expr::Try { operand, span } if self.in_function => Ok(HirExpression::Try {
-                operand: Box::new(self.expression(operand)?),
-                span: *span,
-            }),
+            Expr::Try { operand, span } if self.in_function => {
+                self.lower_try_expression(operand, *span)
+            }
             Expr::Match { value, arms, span } => {
                 let scrutinee_type = self
                     .expression_type(value)

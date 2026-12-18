@@ -70,11 +70,23 @@ impl Parser<'_> {
         }
     }
 
+    pub(super) fn with_record_literal_allowed<T>(
+        &mut self,
+        allowed: bool,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        let previous = self.allow_record_literal;
+        self.allow_record_literal = allowed;
+        let result = parse(self);
+        self.allow_record_literal = previous;
+        result
+    }
+
     pub(super) fn if_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
         if self.take(&TokenKind::Let).is_some() {
             let pattern = self.pattern()?;
             self.expect(&TokenKind::Equal, "expected `=` after `if let` pattern")?;
-            let value = self.expression()?;
+            let value = self.with_record_literal_allowed(false, Self::expression)?;
             let then_branch = self.editor_or_block("expected `{` after `if let` expression")?;
             let else_branch = self.parse_else_branch()?;
             let end = else_branch
@@ -88,7 +100,7 @@ impl Parser<'_> {
                 span: start.merge(end),
             });
         }
-        let condition = self.expression()?;
+        let condition = self.with_record_literal_allowed(false, Self::expression)?;
         let then_branch = self.editor_or_block("expected `{` after `if` condition")?;
         let else_branch = self.parse_else_branch()?;
         let end = else_branch
@@ -123,17 +135,17 @@ impl Parser<'_> {
 
     pub(super) fn block_after_left(&mut self, left: Span) -> Result<Block, ParseError> {
         self.block_depth += 1;
-        let result = (|| {
+        let result = self.with_record_literal_allowed(true, |parser| {
             let mut statements = Vec::new();
-            while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
-                statements.push(self.statement()?);
+            while !parser.check(&TokenKind::RightBrace) && !parser.is_at_end() {
+                statements.push(parser.statement()?);
             }
-            let right = self.expect(&TokenKind::RightBrace, "expected `}` after block")?;
+            let right = parser.expect(&TokenKind::RightBrace, "expected `}` after block")?;
             Ok(Block {
                 statements,
                 span: left.merge(right.span),
             })
-        })();
+        });
         self.block_depth -= 1;
         result
     }
@@ -276,12 +288,16 @@ impl Parser<'_> {
         if next.is_some_and(|token| matches!(token.kind, TokenKind::RightBrace)) {
             return self.allow_empty_record_literal;
         }
-        next.is_some_and(|token| matches!(token.kind, TokenKind::Identifier(_)))
-            && self
-                .stream
-                .cursor_at(self.position + 2)
-                .peek()
-                .is_some_and(|token| matches!(token.kind, TokenKind::Colon))
+        if !next.is_some_and(|token| matches!(token.kind, TokenKind::Identifier(_))) {
+            return false;
+        }
+        let after = self.stream.cursor_at(self.position + 2).peek();
+        if after.is_some_and(|token| matches!(token.kind, TokenKind::Colon)) {
+            return true;
+        }
+        self.allow_record_literal
+            && after
+                .is_some_and(|token| matches!(token.kind, TokenKind::Comma | TokenKind::RightBrace))
     }
 
     pub(super) fn parenthesized_empty_record_ahead(&self) -> bool {

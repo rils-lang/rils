@@ -289,6 +289,26 @@ mod native {
             Self::with_storage(cursor)
         }
     }
+
+    #[rils_source_impl]
+    impl<K, V> core::iter::IntoIterator for &core::collections::BTreeMap<K, V> {
+        type Item = (&K, &V);
+        type IntoIter = core::iter::Iter<(&K, &V)>;
+        /// Borrows each entry of the ordered map as an iterator.
+        fn into_iter(self) -> core::iter::Iter<(&K, &V)> {
+            self.iter()
+        }
+    }
+
+    #[rils_source_impl]
+    impl<K, V> core::iter::IntoIterator for &mut core::collections::BTreeMap<K, V> {
+        type Item = (&K, &mut V);
+        type IntoIter = core::iter::Iter<(&K, &mut V)>;
+        /// Mutably borrows each value of the ordered map with shared key references.
+        fn into_iter(self) -> core::iter::Iter<(&K, &mut V)> {
+            self.iter_mut()
+        }
+    }
 }
 pub use native::{BTreeMap, BTreeMapIntoIter};
 

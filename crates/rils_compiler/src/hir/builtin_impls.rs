@@ -247,14 +247,14 @@ impl<'a> FunctionLowerer<'a> {
                         parameter
                             .type_annotation
                             .as_ref()
-                            .map(|ty| self.signature_type(ty))
+                            .map(|ty| self.declaration_types.resolve(ty, &declaration.module))
                             .unwrap_or_else(|| target.clone())
                     })
                     .collect::<Vec<_>>();
                 let expected = specialized
                     .return_type
                     .as_ref()
-                    .map(|ty| self.signature_type(ty));
+                    .map(|ty| self.declaration_types.resolve(ty, &declaration.module));
                 let span = self
                     .generated
                     .templates

@@ -72,6 +72,11 @@
 
 ### Added
 
+- 补齐 4 项核心语言易用性能力（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
+  - **记录字面量字段初始化简写**：结构体与枚举记录变体构造支持 `Point { x, y }` 简写（在 `if` / `while` / `for` / `match` 头部自动消歧，不与块体冲突）；`rils-analyzer` 同步支持简写重命名展开（改字段或改局部变量分别自动展开为 `new_f: x` / `x: new_v`）与字段补全去重。
+  - **无后缀整数字面量上下文推导修复**：修复 `Expr::Binary` 比较与算术提前默认化为 `i32` 的问题，并补齐索引/二元/一元期望类型传播，`let mut i = 0; while i < vec.len() { i = i + 1; }` 与延迟约束循环均无需再手写 `0usize` / `1usize`。
+  - **集合引用级 `IntoIterator`**：为 `&Vec<T>`/`&mut Vec<T>`、`&[T; N]`/`&mut [T; N]`、`&HashMap<K, V>`/`&mut HashMap<K, V>`、`&BTreeMap<K, V>`/`&mut BTreeMap<K, V>`、`&VecDeque<T>`/`&mut VecDeque<T>`、`&HashSet<T>`、`&BTreeSet<T>` 与 `&BinaryHeap<T>` 实现借用式 `IntoIterator`，支持直接 `for x in &col` / `for x in &mut col` 并在循环期间强制借用检查。
+  - **`?` 自动 `core::convert::From` 错误转换**：当操作数错误类型 `E_in` 与函数返回错误类型 `E_out` 不同时，静态检查验证 `E_out: From<E_in>`，HIR/VM 与解释器自动调用 `<E_out as From<E_in>>::from`（同类型仍保留单指令 `TryResult` 快路径）；标准库同步新增 `From<std::io::Error> for string` 与 `From<std::env::VarError> for string`。
 - CLI `rils run` 默认通过字节码编译与 VM 执行 `.rils` 源码与项目目录（显著提升脚本运行吞吐），同时新增 `rils run --interpreter` 保留 AST 参考解释器入口；同步补齐实战高频语法与标准库能力（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
   - **语法便利性**：函数、方法、trait 方法与 `fn(...)` 函数类型参数列表支持尾随逗号；`match` 分支支持直接书写裸 `return [expr]`、`break [expr]` 与 `continue`（无需再外包 `{ ... }`）。
   - **`std::env` 运行期平台信息与 `current_exe`**：新增主机无关、运行期按执行机求值的 `std::env::{os, family, arch, exe_suffix, dll_prefix, dll_suffix, dll_extension} -> string`（不固化到 `.rilsbc` 中、在沙箱宿主下仍可调用），以及受 `"std::env"` 门控的 `std::env::current_exe() -> Result<string, std::io::Error>`。

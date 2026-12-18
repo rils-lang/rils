@@ -803,3 +803,76 @@ fn check(res: Result<Item, Item>) -> i32 {
         hp_updated[&uri]
     );
 }
+
+#[test]
+fn rename_expands_shorthand_record_literals_for_field_and_local() {
+    let text = "\
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn build() -> Point {
+    let x = 10;
+    let y = 20;
+    Point { x, y }
+}
+";
+    let uri = "file:///shorthand_record_literal.rils".to_owned();
+    let (connection, _peer) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: Default::default(),
+        workspace_documents: Default::default(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+    server
+        .open_document(uri.clone(), text.to_owned(), Some(1))
+        .unwrap();
+
+    // 1. Rename struct field `x` -> `Point { px: x, y }`.
+    let field_pos = position_of(text, "x", 0);
+    let field_edit = server
+        .rename(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": field_pos[0], "character": field_pos[1] },
+            "newName": "px"
+        }))
+        .unwrap();
+    let field_updated = apply_workspace_edit(&server, &field_edit);
+    assert!(
+        field_updated[&uri].contains("px: i32,"),
+        "{}",
+        field_updated[&uri]
+    );
+    assert!(
+        field_updated[&uri].contains("Point { px: x, y }"),
+        "{}",
+        field_updated[&uri]
+    );
+
+    // 2. Rename local variable `y` -> `Point { x, y: py }`.
+    let local_pos = position_of(text, "y", 1);
+    let local_edit = server
+        .rename(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": local_pos[0], "character": local_pos[1] },
+            "newName": "py"
+        }))
+        .unwrap();
+    let local_updated = apply_workspace_edit(&server, &local_edit);
+    assert!(
+        local_updated[&uri].contains("let py = 20;"),
+        "{}",
+        local_updated[&uri]
+    );
+    assert!(
+        local_updated[&uri].contains("Point { x, y: py }"),
+        "{}",
+        local_updated[&uri]
+    );
+}

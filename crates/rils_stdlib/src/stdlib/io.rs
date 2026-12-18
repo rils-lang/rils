@@ -109,6 +109,22 @@ mod native {
             Err(source) => Result::Err(error(source)),
         }
     }
+
+    /// Formats a `std::io::Error` into a human-readable `string` (including its path when present).
+    #[rils_source_impl]
+    impl core::convert::From<std::io::Error> for string {
+        fn from(value: std::io::Error) -> string {
+            match value.path {
+                core::option::Option::Some(path) => {
+                    let mut out = path;
+                    out.push_str(": ");
+                    out.push_str(&value.message);
+                    out
+                }
+                core::option::Option::None => value.message,
+            }
+        }
+    }
 }
 
 pub use super::entries::{print, println};

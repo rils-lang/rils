@@ -127,6 +127,16 @@ mod native {
             Self::with_storage(self.0.clone())
         }
     }
+
+    #[rils_source_impl]
+    impl<T> core::iter::IntoIterator for &core::collections::BinaryHeap<T> {
+        type Item = &T;
+        type IntoIter = core::iter::Iter<&T>;
+        /// Borrows each element of the heap as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&T> {
+            self.iter()
+        }
+    }
 }
 pub use native::BinaryHeap;
 
