@@ -100,4 +100,32 @@ impl JsonDoc {
             None => None,
         }
     }
+
+    pub fn push_node(&mut self, node: JsonNode) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(node);
+        id
+    }
+
+    pub fn set_field(&mut self, obj_id: usize, key: string, value_id: usize) -> Result<(), string> {
+        match &mut self.nodes[obj_id] {
+            JsonNode::Object(map) => {
+                map.insert(key, value_id);
+                Ok(())
+            }
+            _ => Err("target JSON node is not an object".to_string()),
+        }
+    }
+
+    pub fn set_str_field(&mut self, obj_id: usize, key: &str, value: &str) -> Result<(), string> {
+        let value_id = self.push_node(JsonNode::Str(value.to_string()));
+        self.set_field(obj_id, key.to_string(), value_id)
+    }
+
+    pub fn remove_field(&mut self, obj_id: usize, key: &str) -> bool {
+        match &mut self.nodes[obj_id] {
+            JsonNode::Object(map) => map.remove(key).is_some(),
+            _ => false,
+        }
+    }
 }
