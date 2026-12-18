@@ -95,7 +95,9 @@ impl RecordSlot {
                 if field_start
                     && (i != cursor || token.span.start > offset)
                     && let K::Identifier(name) = &token.kind
-                    && tokens.get(i + 1).is_some_and(|next| next.kind == K::Colon)
+                    && tokens.get(i + 1).is_some_and(|next| {
+                        matches!(next.kind, K::Colon | K::Comma | K::RightBrace)
+                    })
                 {
                     used.insert(name.clone());
                 }

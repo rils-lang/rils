@@ -267,6 +267,7 @@ struct Parser<'a> {
     loop_depth: usize,
     block_depth: usize,
     allow_empty_record_literal: bool,
+    allow_record_literal: bool,
     fallback_token: Token,
     capabilities: ParseCapabilities,
 }
@@ -291,6 +292,7 @@ impl<'a> Parser<'a> {
             loop_depth: 0,
             block_depth: 0,
             allow_empty_record_literal: false,
+            allow_record_literal: true,
             fallback_token: Token::new(TokenKind::Identifier(String::new()), Span::new(0, 0)),
             capabilities,
         }

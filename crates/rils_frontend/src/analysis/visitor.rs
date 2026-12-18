@@ -873,7 +873,9 @@ impl Analyzer {
                 self.variant_symbol_for_path(resolved_path, *span, false);
                 let owner = resolved_path.join("::");
                 for field in fields {
-                    self.record_field_symbol(&owner, &field.name, field.name_span);
+                    if field.value.span() != field.name_span {
+                        self.record_field_symbol(&owner, &field.name, field.name_span);
+                    }
                     self.expression(&field.value);
                 }
             }
