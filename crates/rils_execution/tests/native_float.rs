@@ -46,9 +46,15 @@ fn every_float_method_and_constant_has_a_native_binding() {
             Value::from(rils_execution::value::native_f32(1.5)),
             Value::from(rils_execution::value::native_f64(1.5)),
         ] {
-            let arguments =
-                std::iter::repeat_n(receiver.clone(), method.signature.parameters.len() + 1)
-                    .collect::<Vec<_>>();
+            let mut arguments = vec![receiver.clone()];
+            for parameter in method.signature.parameters {
+                arguments.push(match parameter {
+                    rils_builtins::TypePattern::Named { path: "i32", .. } => {
+                        Value::from(rils_execution::value::native_i32(2))
+                    }
+                    _ => receiver.clone(),
+                });
+            }
             let result = execute_intrinsic(method.symbol, None, &arguments);
             assert!(result.is_ok(), "{}: {result:?}", method.name);
         }

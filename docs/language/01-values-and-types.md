@@ -100,8 +100,8 @@ Rust 宿主可通过强类型 `TypedFn` / `FromRilsSlot` 或 `RilsValue` 接口�
 `overflowing_shl/shr`；移位量统一使用 `u32`，checked 形式在移位量不小于位宽时返回 `None`。
 
 `f32` 和 `f64` 提供 `is_nan/is_infinite/is_finite/is_normal` 与符号判断，支持
-`floor/ceil/round/trunc/fract`、`abs/signum/copysign`、`sqrt/recip`、`min/max/clamp`、
-`mul_add`、`to_f32/to_f64` 以及 IEEE-754 位表示互转（`f32::to_bits -> u32` / `f32::from_bits(u32)`、`f64::to_bits -> u64` / `f64::from_bits(u64)`）。`clamp` 的边界包含 NaN 或 `min > max` 时报告运行时错误。浮点类型还提供
+`floor/ceil/round/trunc/fract`、`abs/signum/copysign`、`sqrt/recip`、`ln/log2/log10/exp/exp2/powf/powi`、`min/max/clamp`、
+`mul_add`、`to_f32/to_f64` 以及 IEEE-754 位表示互转（`f32::to_bits -> u32` / `f32::from_bits(u32)`、`f64::to_bits -> u64` / `f64::from_bits(u64)`）。`powi` 的指数类型为 `i32`；`clamp` 的边界包含 NaN 或 `min > max` 时报告运行时错误。浮点类型还提供
 `MIN/MAX/EPSILON/MIN_POSITIVE/NAN/INFINITY/NEG_INFINITY` 关联常量。
 
 `nil` 是保留的迁移错误，不能作为值使用：

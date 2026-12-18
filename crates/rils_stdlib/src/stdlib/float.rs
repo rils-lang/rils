@@ -200,6 +200,41 @@ mod native {
         pub fn recip(self) -> Self {
             Self(self.0.recip())
         }
+        /// Returns the natural logarithm of the value.
+        #[export_rils]
+        pub fn ln(self) -> Self {
+            Self(self.0.ln())
+        }
+        /// Returns the base 2 logarithm of the value.
+        #[export_rils]
+        pub fn log2(self) -> Self {
+            Self(self.0.log2())
+        }
+        /// Returns the base 10 logarithm of the value.
+        #[export_rils]
+        pub fn log10(self) -> Self {
+            Self(self.0.log10())
+        }
+        /// Returns `e^(self)`, the exponential function.
+        #[export_rils]
+        pub fn exp(self) -> Self {
+            Self(self.0.exp())
+        }
+        /// Returns `2^(self)`.
+        #[export_rils]
+        pub fn exp2(self) -> Self {
+            Self(self.0.exp2())
+        }
+        /// Raises the value to a floating-point power.
+        #[export_rils]
+        pub fn powf(self, n: Self) -> Self {
+            Self(self.0.powf(n.0))
+        }
+        /// Raises the value to an integer power.
+        #[export_rils]
+        pub fn powi(self, n: i32) -> Self {
+            Self(self.0.powi(n))
+        }
         /// Returns the minimum, ignoring NaN when exactly one operand is NaN.
         #[export_rils]
         pub fn min(self, other: Self) -> Self {

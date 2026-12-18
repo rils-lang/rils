@@ -27,6 +27,11 @@ pub(in crate::image) enum FloatPlan {
         self_is_ref: bool,
         fallback_import: u32,
     },
+    Powi {
+        kind: FloatType,
+        self_is_ref: bool,
+        fallback_import: u32,
+    },
     Ternary {
         kind: FloatType,
         op: FloatTernaryOp,
@@ -64,6 +69,11 @@ pub(in crate::image) enum FloatUnaryOp {
     Fract,
     Sqrt,
     Recip,
+    Ln,
+    Log2,
+    Log10,
+    Exp,
+    Exp2,
 }
 
 #[derive(Clone, Copy)]
@@ -81,6 +91,7 @@ pub(in crate::image) enum FloatBinaryOp {
     Copysign,
     Min,
     Max,
+    Powf,
 }
 
 #[derive(Clone, Copy)]
@@ -136,6 +147,11 @@ pub(in crate::image) fn link_float(
             "fract" => Some(FloatUnaryOp::Fract),
             "sqrt" => Some(FloatUnaryOp::Sqrt),
             "recip" => Some(FloatUnaryOp::Recip),
+            "ln" => Some(FloatUnaryOp::Ln),
+            "log2" => Some(FloatUnaryOp::Log2),
+            "log10" => Some(FloatUnaryOp::Log10),
+            "exp" => Some(FloatUnaryOp::Exp),
+            "exp2" => Some(FloatUnaryOp::Exp2),
             _ => None,
         } && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Float(k) if k == kind)
         {
@@ -167,6 +183,7 @@ pub(in crate::image) fn link_float(
             "copysign" => Some(FloatBinaryOp::Copysign),
             "min" => Some(FloatBinaryOp::Min),
             "max" => Some(FloatBinaryOp::Max),
+            "powf" => Some(FloatBinaryOp::Powf),
             _ => None,
         } {
             return Some(FloatPlan::Binary {
@@ -176,6 +193,19 @@ pub(in crate::image) fn link_float(
                 fallback_import,
             });
         }
+    } else if args.len() == 2
+        && name == "powi"
+        && matches!(
+            layouts.get(args[1].layout_id).kind,
+            VmLayoutKind::Integer(IntegerType::I32)
+        )
+        && matches!(layouts.get(dst.layout_id).kind, VmLayoutKind::Float(k) if k == kind)
+    {
+        return Some(FloatPlan::Powi {
+            kind,
+            self_is_ref,
+            fallback_import,
+        });
     } else if args.len() == 3
         && matches!(layouts.get(args[1].layout_id).kind, VmLayoutKind::Float(k) if k == kind)
         && matches!(layouts.get(args[2].layout_id).kind, VmLayoutKind::Float(k) if k == kind)
@@ -307,6 +337,11 @@ macro_rules! run_float_unary {
             FloatUnaryOp::Fract => a.fract(),
             FloatUnaryOp::Sqrt => a.sqrt(),
             FloatUnaryOp::Recip => a.recip(),
+            FloatUnaryOp::Ln => a.ln(),
+            FloatUnaryOp::Log2 => a.log2(),
+            FloatUnaryOp::Log10 => a.log10(),
+            FloatUnaryOp::Exp => a.exp(),
+            FloatUnaryOp::Exp2 => a.exp2(),
         };
         unsafe { ptr::write($dst.cast::<$t>(), r) };
     }};
@@ -320,6 +355,7 @@ macro_rules! run_float_binary {
             FloatBinaryOp::Copysign => a.copysign(b),
             FloatBinaryOp::Min => a.min(b),
             FloatBinaryOp::Max => a.max(b),
+            FloatBinaryOp::Powf => a.powf(b),
         };
         unsafe { ptr::write($dst.cast::<$t>(), r) };
     }};
@@ -384,6 +420,30 @@ impl VirtualMachine<'_> {
                 match kind {
                     FloatType::F32 => run_float_binary!(f32, a_ptr, b_ptr, dst_ptr, op),
                     FloatType::F64 => run_float_binary!(f64, a_ptr, b_ptr, dst_ptr, op),
+                }
+                if self_is_ref {
+                    self.exec_drop_register(base, args[0]);
+                }
+            }
+            FloatPlan::Powi {
+                kind,
+                self_is_ref,
+                fallback_import,
+            } => {
+                let Some(a_ptr) = resolve_self_ptr(self, base, args[0], self_is_ref) else {
+                    return self.exec_call_native(base, dst, fallback_import, args, span);
+                };
+                let exp =
+                    unsafe { ptr::read(base.add(args[1].byte_offset as usize).cast::<i32>()) };
+                match kind {
+                    FloatType::F32 => {
+                        let a = unsafe { ptr::read(a_ptr.cast::<f32>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f32>(), a.powi(exp)) };
+                    }
+                    FloatType::F64 => {
+                        let a = unsafe { ptr::read(a_ptr.cast::<f64>()) };
+                        unsafe { ptr::write(dst_ptr.cast::<f64>(), a.powi(exp)) };
+                    }
                 }
                 if self_is_ref {
                     self.exec_drop_register(base, args[0]);
