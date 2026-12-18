@@ -203,37 +203,34 @@ impl Parser<'_> {
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::LeftParen, "expected `(` after function name")?;
         let mut parameters = Vec::new();
-        if !self.check(&TokenKind::RightParen) {
-            loop {
-                let parameter =
-                    self.parameter("expected parameter name in function declaration")?;
-                if parameter.name == "self" {
-                    if !allow_receiver {
-                        return Err(ParseError {
-                            message: "`self` parameters are only allowed in impl methods".into(),
-                            span: parameter.span,
-                        });
-                    }
-                    if !parameters.is_empty() {
-                        return Err(ParseError {
-                            message: "`self` must be the first method parameter".into(),
-                            span: parameter.span,
-                        });
-                    }
-                }
-                if parameters
-                    .iter()
-                    .any(|existing: &Parameter| existing.name == parameter.name)
-                {
+        while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+            let parameter = self.parameter("expected parameter name in function declaration")?;
+            if parameter.name == "self" {
+                if !allow_receiver {
                     return Err(ParseError {
-                        message: format!("duplicate parameter `{}`", parameter.name),
+                        message: "`self` parameters are only allowed in impl methods".into(),
                         span: parameter.span,
                     });
                 }
-                parameters.push(parameter);
-                if self.take(&TokenKind::Comma).is_none() {
-                    break;
+                if !parameters.is_empty() {
+                    return Err(ParseError {
+                        message: "`self` must be the first method parameter".into(),
+                        span: parameter.span,
+                    });
                 }
+            }
+            if parameters
+                .iter()
+                .any(|existing: &Parameter| existing.name == parameter.name)
+            {
+                return Err(ParseError {
+                    message: format!("duplicate parameter `{}`", parameter.name),
+                    span: parameter.span,
+                });
+            }
+            parameters.push(parameter);
+            if self.take(&TokenKind::Comma).is_none() {
+                break;
             }
         }
         self.expect(&TokenKind::RightParen, "expected `)` after parameters")?;
@@ -637,28 +634,26 @@ impl Parser<'_> {
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::LeftParen, "expected `(` after method name")?;
         let mut parameters = Vec::new();
-        if !self.check(&TokenKind::RightParen) {
-            loop {
-                let parameter = self.parameter("expected trait method parameter")?;
-                if parameter.name == "self" && !parameters.is_empty() {
-                    return Err(ParseError {
-                        message: "`self` must be the first trait method parameter".into(),
-                        span: parameter.span,
-                    });
-                }
-                if parameters
-                    .iter()
-                    .any(|existing: &Parameter| existing.name == parameter.name)
-                {
-                    return Err(ParseError {
-                        message: format!("duplicate parameter `{}`", parameter.name),
-                        span: parameter.span,
-                    });
-                }
-                parameters.push(parameter);
-                if self.take(&TokenKind::Comma).is_none() {
-                    break;
-                }
+        while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+            let parameter = self.parameter("expected trait method parameter")?;
+            if parameter.name == "self" && !parameters.is_empty() {
+                return Err(ParseError {
+                    message: "`self` must be the first trait method parameter".into(),
+                    span: parameter.span,
+                });
+            }
+            if parameters
+                .iter()
+                .any(|existing: &Parameter| existing.name == parameter.name)
+            {
+                return Err(ParseError {
+                    message: format!("duplicate parameter `{}`", parameter.name),
+                    span: parameter.span,
+                });
+            }
+            parameters.push(parameter);
+            if self.take(&TokenKind::Comma).is_none() {
+                break;
             }
         }
         self.expect(&TokenKind::RightParen, "expected `)` after parameters")?;
