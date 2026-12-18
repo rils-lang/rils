@@ -2099,3 +2099,129 @@ fn core_time_and_std_time_catalog_and_capability_contract() {
         );
     }
 }
+
+#[test]
+fn core_path_std_path_and_fs_path_queries_contract() {
+    assert!(builtin_module_members("core").contains(&"path"));
+    assert!(builtin_module_members("std").contains(&"path"));
+    assert_eq!(builtin_module_members("core::path"), &["PathBuf"]);
+    assert_eq!(
+        builtin_module_members("std::path"),
+        &["PathBuf", "is_separator", "main_separator"]
+    );
+    assert!(rils_builtins::builtin_module_documentation("core::path").is_some());
+    assert!(rils_builtins::builtin_module_documentation("std::path").is_some());
+
+    // PathBuf and separator helpers are host-independent (`Runtime`, not in host capabilities).
+    assert!(!rils_builtins::standard_host_capabilities().contains(&"std::path"));
+
+    let path_buf = builtin("PathBuf").expect("missing `PathBuf`");
+    assert_eq!(path_buf.kind, BuiltinKind::Struct);
+    assert_eq!(path_buf.backend, BuiltinBackend::Runtime);
+    assert!(path_buf.opaque_native);
+    assert!(
+        !path_buf
+            .trait_impls
+            .iter()
+            .any(|impl_| impl_.trait_name == "Copy"),
+        "`PathBuf` owns heap data and must not be `Copy`"
+    );
+    for trait_name in [
+        "Clone",
+        "Default",
+        "PartialEq",
+        "Eq",
+        "PartialOrd",
+        "Ord",
+        "Hash",
+        "Deref",
+    ] {
+        assert!(
+            path_buf
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`PathBuf` must implement `{trait_name}`"
+        );
+    }
+    let deref_impl = path_buf
+        .trait_impls
+        .iter()
+        .find(|impl_| impl_.trait_name == "Deref")
+        .expect("PathBuf Deref");
+    assert_eq!(
+        deref_impl.associated_types,
+        &[("Target", rils_builtins::TypePattern::Str)],
+        "`PathBuf` Deref::Target must be `str`"
+    );
+
+    for (name, recv_only) in [
+        ("new", false),
+        ("as_str", true),
+        ("into_string", false),
+        ("is_empty", false),
+        ("push", false),
+        ("pop", false),
+        ("set_file_name", false),
+        ("set_extension", false),
+        ("clear", false),
+        ("join", false),
+        ("with_file_name", false),
+        ("with_extension", false),
+        ("parent", false),
+        ("file_name", true),
+        ("file_stem", true),
+        ("extension", true),
+        ("is_absolute", false),
+        ("is_relative", false),
+        ("has_root", false),
+        ("starts_with", false),
+        ("ends_with", false),
+        ("strip_prefix", false),
+        ("components", false),
+        ("ancestors", false),
+    ] {
+        let member = path_buf
+            .member(name)
+            .unwrap_or_else(|| panic!("missing `PathBuf::{name}`"));
+        assert_eq!(
+            member.borrows_from_receiver_only, recv_only,
+            "`PathBuf::{name}` borrows_from_receiver_only mismatch"
+        );
+        let symbol = member
+            .native_symbol
+            .unwrap_or_else(|| panic!("missing native symbol for `PathBuf::{name}`"));
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            None,
+            "`PathBuf::{name}` must not require a host capability"
+        );
+    }
+
+    for func in ["std::path::main_separator", "std::path::is_separator"] {
+        let decl = builtin(func).unwrap_or_else(|| panic!("missing `{func}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Runtime);
+        assert_eq!(rils_builtins::native_symbol_capability(func), None);
+    }
+
+    // New `std::fs` path-probing helpers are gated by `std::fs`.
+    for func in [
+        "std::fs::is_file",
+        "std::fs::is_dir",
+        "std::fs::canonicalize",
+    ] {
+        let decl = builtin(func).unwrap_or_else(|| panic!("missing `{func}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Host("std::fs"));
+        assert_eq!(
+            rils_builtins::native_symbol_capability(func),
+            Some("std::fs")
+        );
+    }
+
+    assert!(
+        !builtin_module_members("prelude").contains(&"PathBuf"),
+        "`PathBuf` must not be injected into prelude"
+    );
+}

@@ -108,7 +108,7 @@ impl<'a> ImplMatcher<'a> {
             {
                 self.argument_matches(element, &arguments[0])
             }
-            (Type::Str, Type::String) => true,
+            (Type::Str, actual) if rils_syntax::types::is_str_coercible_owner(actual) => true,
             (Type::Integer(_), Type::IntegerInference(_) | Type::IntegerVariable(_)) => true,
             (Type::Float(_), Type::FloatInference(_) | Type::FloatVariable(_)) => true,
             (

@@ -493,6 +493,20 @@ pub fn merge_type_arguments(expected: &[Type], actual: &[Type]) -> Option<Vec<Ty
         .collect()
 }
 
+/// Returns `true` if `&T` coerces directly to `&str` (`string` and `PathBuf`).
+pub fn is_str_coercible_owner(ty: &Type) -> bool {
+    matches!(ty, Type::String)
+        || matches!(
+            ty,
+            Type::Named { name, arguments }
+                if arguments.is_empty()
+                    && matches!(
+                        name.as_str(),
+                        "PathBuf" | "core::path::PathBuf" | "std::path::PathBuf"
+                    )
+        )
+}
+
 pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
     match (expected, actual) {
         (Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }, actual) => {
@@ -563,7 +577,7 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
                 ..
             },
         ) if matches!(expected_inner.as_ref(), Type::Str)
-            && matches!(actual_inner.as_ref(), Type::String) =>
+            && is_str_coercible_owner(actual_inner) =>
         {
             Some(Type::str_ref())
         }

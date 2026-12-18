@@ -391,6 +391,81 @@ pub(crate) const CATALOG_DECLARATIONS: &[BuiltinDeclaration] = &[
         backend: BuiltinBackend::Host("std::time"),
         documentation: "Puts the current thread to sleep for at least the specified `Duration`.",
     },
+    BuiltinDeclaration {
+        structural_sequence: None,
+        path: "std::path::main_separator",
+        kind: BuiltinKind::Function,
+        opaque_native: false,
+        fundamental: false,
+        layout: None,
+        native_instances: &[],
+        entry: Some(BuiltinEntry {
+            macro_definition: None,
+            macro_signatures: &[],
+            min_arity: 0,
+            max_arity: 0,
+            format: None,
+            output: false,
+        }),
+        syntax_constructors: &[],
+        source: None,
+        supertraits: &[],
+        trait_impls: &[],
+        type_parameters: &[],
+        members: &[],
+        signature: Some(BuiltinSignature {
+            parameter_capabilities: &[],
+            parameter_names: &[],
+            parameters: &[],
+            result: TypePattern::Named {
+                path: "char",
+                arguments: &[],
+            },
+            variadic: false,
+        }),
+        native_symbol: None,
+        backend: BuiltinBackend::Runtime,
+        documentation: "Returns the primary path separator character of the executing platform (`'\\\\'` on Windows, `'/'` on Unix).",
+    },
+    BuiltinDeclaration {
+        structural_sequence: None,
+        path: "std::path::is_separator",
+        kind: BuiltinKind::Function,
+        opaque_native: false,
+        fundamental: false,
+        layout: None,
+        native_instances: &[],
+        entry: Some(BuiltinEntry {
+            macro_definition: None,
+            macro_signatures: &[],
+            min_arity: 1,
+            max_arity: 1,
+            format: None,
+            output: false,
+        }),
+        syntax_constructors: &[],
+        source: None,
+        supertraits: &[],
+        trait_impls: &[],
+        type_parameters: &[],
+        members: &[],
+        signature: Some(BuiltinSignature {
+            parameter_capabilities: &[],
+            parameter_names: &["ch"],
+            parameters: &[TypePattern::Named {
+                path: "char",
+                arguments: &[],
+            }],
+            result: TypePattern::Named {
+                path: "bool",
+                arguments: &[],
+            },
+            variadic: false,
+        }),
+        native_symbol: None,
+        backend: BuiltinBackend::Runtime,
+        documentation: "Returns `true` if `ch` is recognized as a path separator on the executing platform.",
+    },
 ];
 
 /// Static standard-library module hierarchy and explicit re-export table.
@@ -426,6 +501,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "num",
             "ops",
             "option",
+            "path",
             "rc",
             "ref_cell",
             "result",
@@ -577,6 +653,11 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
         ],
     },
     BuiltinModule {
+        path: "core::path",
+        members: &["PathBuf"],
+        imports: &[("PathBuf", "PathBuf")],
+    },
+    BuiltinModule {
         path: "core::rc",
         members: &["Rc", "Weak"],
         imports: &[("Rc", "Rc"), ("Weak", "Weak")],
@@ -707,6 +788,7 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
             "io",
             "iter",
             "num",
+            "path",
             "process",
             "str",
             "time",
@@ -717,6 +799,11 @@ pub const BUILTIN_MODULES: &[BuiltinModule] = &[
         path: "std::env",
         members: &["VarError"],
         imports: &[],
+    },
+    BuiltinModule {
+        path: "std::path",
+        members: &["PathBuf", "is_separator", "main_separator"],
+        imports: &[("PathBuf", "PathBuf")],
     },
     BuiltinModule {
         path: "std::process",
@@ -853,6 +940,9 @@ pub fn builtin_module_documentation(path: &str) -> Option<&'static str> {
             "Overloadable operators, dereferencing, and callable traits (`Add`, `Deref`, `DerefMut`, `Fn`, `FnMut`, `FnOnce`).",
         ),
         "core::option" => Some("Optional values (`Option`, `Some`, `None`)."),
+        "core::path" => {
+            Some("Host-independent cross-platform lexical path manipulation (`PathBuf`).")
+        }
         "core::rc" => Some("Single-threaded reference-counted pointers (`Rc`, `Weak`)."),
         "core::ref_cell" => Some("Dynamically checked interior mutability (`RefCell`)."),
         "core::result" => Some("Error handling with the `Result` type (`Result`, `Ok`, `Err`)."),
@@ -874,6 +964,9 @@ pub fn builtin_module_documentation(path: &str) -> Option<&'static str> {
         ),
         "std::iter" => Some("Re-exports of `core::iter` iterator traits and types."),
         "std::num" => Some("Re-exports of `core::num` numeric error types."),
+        "std::path" => Some(
+            "Cross-platform lexical path manipulation (`PathBuf`) and runtime platform separator helpers (`main_separator`, `is_separator`).",
+        ),
         "std::process" => Some(
             "Process spawning, child I/O, and exit control (requires the `std::process` host capability).",
         ),

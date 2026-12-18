@@ -888,8 +888,57 @@ impl VirtualMachine<'_> {
             | VmRefKind::Stack(_)
             | VmRefKind::HeapTemp(_)
             | VmRefKind::Container(_) => {
-                let s = unsafe { &*vm_ref.target.as_ptr().cast::<VmString>() };
-                let out = unsafe { VmStrRef::from_vm_ref(s.as_str(), vm_ref) }
+                let layouts = self.layouts();
+                let target_is_opaque = matches!(
+                    layouts.get(src.layout_id).kind,
+                    VmLayoutKind::VmRef { inner, .. }
+                        if matches!(
+                            layouts.get(inner).kind,
+                            VmLayoutKind::RustLeaf | VmLayoutKind::Opaque
+                        )
+                );
+                let text: &str = if target_is_opaque {
+                    let value = unsafe { &*vm_ref.target.as_ptr().cast::<Value>() };
+                    let (raw_ptr, len) = match value {
+                        Value::Native(object) => object
+                            .with::<rils_stdlib::stdlib::path::PathBuf, _>(|path| {
+                                let text = path.as_str_raw();
+                                (text.as_ptr(), text.len())
+                            })
+                            .map_err(|msg| BytecodeError::new(msg, span))?,
+                        Value::Dynamic(object) => object
+                            .with(|dyn_val| {
+                                dyn_val
+                                    .view()
+                                    .with_rust::<rils_stdlib::stdlib::path::PathBuf, _>(|path| {
+                                        let text = path.as_str_raw();
+                                        (text.as_ptr(), text.len())
+                                    })
+                            })
+                            .map_err(|msg| BytecodeError::new(msg, span))?
+                            .map_err(|msg| BytecodeError::new(msg, span))?,
+                        _ => {
+                            return Err(BytecodeError::new(
+                                format!(
+                                    "expected string or PathBuf reference, found {}",
+                                    value.type_name()
+                                ),
+                                span,
+                            ));
+                        }
+                    };
+                    if len == 0 {
+                        ""
+                    } else {
+                        unsafe {
+                            std::str::from_utf8_unchecked(std::slice::from_raw_parts(raw_ptr, len))
+                        }
+                    }
+                } else {
+                    let s = unsafe { &*vm_ref.target.as_ptr().cast::<VmString>() };
+                    s.as_str()
+                };
+                let out = unsafe { VmStrRef::from_vm_ref(text, vm_ref) }
                     .map_err(|msg| BytecodeError::new(msg, span))?;
                 // Ownership of `vm_ref`'s lease has been transferred into `VmStrRef`.
                 if src.drop_bit_len > 0 {

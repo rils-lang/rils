@@ -152,10 +152,20 @@ impl ReferenceValue {
             }
             super::borrowed::Read::View(view) => view
                 .with_rust::<rils_stdlib::stdlib::string::String, _>(|s| callback(s.as_str()))
-                .or_else(|_| view.with_rust::<std::string::String, _>(|s| callback(s.as_str()))),
+                .or_else(|_| view.with_rust::<std::string::String, _>(|s| callback(s.as_str())))
+                .or_else(|_| {
+                    view.with_rust::<rils_stdlib::stdlib::path::PathBuf, _>(|p| {
+                        callback(p.as_str_raw())
+                    })
+                }),
             super::borrowed::Read::Leaf(leaf) => leaf
                 .with_rust::<rils_stdlib::stdlib::string::String, _>(|s| callback(s.as_str()))
-                .or_else(|_| leaf.with_rust::<std::string::String, _>(|s| callback(s.as_str()))),
+                .or_else(|_| leaf.with_rust::<std::string::String, _>(|s| callback(s.as_str())))
+                .or_else(|_| {
+                    leaf.with_rust::<rils_stdlib::stdlib::path::PathBuf, _>(|p| {
+                        callback(p.as_str_raw())
+                    })
+                }),
             super::borrowed::Read::Host(_) => Err("expected string or str reference".into()),
         })?
     }

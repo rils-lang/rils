@@ -24,7 +24,7 @@ pub(super) fn coercion_kind(expected: &Type, actual: &Type) -> Option<CoercionKi
                 inner: act_inner, ..
             },
         ) if matches!(exp_inner.as_ref(), Type::Str)
-            && matches!(act_inner.as_ref(), Type::String) =>
+            && crate::types::is_str_coercible_owner(act_inner) =>
         {
             Some(CoercionKind::Str)
         }

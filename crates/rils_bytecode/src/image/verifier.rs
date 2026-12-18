@@ -389,7 +389,8 @@ impl BytecodeModule {
                         || function.register_types[*destination] != Type::str_ref()
                         || !matches!(
                             &function.register_types[*source],
-                            Type::Reference { inner, .. } if matches!(inner.as_ref(), Type::String)
+                            Type::Reference { inner, .. }
+                                if crate::types::is_str_coercible_owner(inner)
                         )
                     {
                         return Err(BytecodeError::new(

@@ -33,7 +33,7 @@ Prelude 可以引入类型、trait 和枚举变体，宏仍可直接调用。
 普通函数调用仍遵循参数的所有权规则。`assert!` 接受一到两个参数，条件为假时，
 可选消息通过 `Display` 格式化，未提供消息则报告 `assertion failed`。
 
-时间、随机数和 JSON 等能力以后应作为显式模块提供。
+随机数和 JSON 等能力以后应作为显式模块提供。
 
 ## 模块、可见性与 Prelude
 
@@ -295,8 +295,8 @@ use crate::model::{User, Role as UserRole, nested::{Config, Error}};
 当前内置模块骨架为：
 
 ```text
-core::{boxed, cell, clone, cmp, collections, convert, default, fmt, hash, iter, num, ops, option, rc, ref_cell, result, str, time, weak}
-std::{collections, convert, env, fs, io, iter, num, process, str, time}
+core::{boxed, cell, clone, cmp, collections, convert, default, fmt, hash, iter, num, ops, option, path, rc, ref_cell, result, str, time, weak}
+std::{collections, convert, env, fs, io, iter, num, path, process, str, time}
 prelude
 ```
 
@@ -358,7 +358,7 @@ fn load(path: &str) -> Result<string, Error> {
 `ErrorKind` 当前提供 `NotFound`、`PermissionDenied`、`AlreadyExists`、`InvalidInput`、
 `InvalidData`、`TimedOut`、`Interrupted`、`UnexpectedEof`、`WriteZero` 和 `Other`。
 
-`std::fs` 接口（路径与写入内容参数均为 `&str`，也自动接受 `&string`）：
+`std::fs` 接口（路径与写入内容参数均为 `&str`，也自动接受 `&string` 与 `&PathBuf`）：
 
 | 函数 | 返回类型 |
 | --- | --- |
@@ -366,6 +366,9 @@ fn load(path: &str) -> Result<string, Error> {
 | `write(path: &str, text: &str)` | `Result<(), Error>` |
 | `append(path: &str, text: &str)` | `Result<(), Error>` |
 | `try_exists(path: &str)` | `Result<bool, Error>` |
+| `is_file(path: &str)` | `bool`，检测路径存在且指向常规文件（跟随符号链接） |
+| `is_dir(path: &str)` | `bool`，检测路径存在且指向目录（跟随符号链接） |
+| `canonicalize(path: &str)` | `Result<string, Error>`，解析为规范化绝对路径 |
 | `read_dir(path: &str)` | `Result<Vec<string>, Error>`，路径按字符串排序 |
 | `create_dir_all(path: &str)` | `Result<(), Error>` |
 | `remove_file(path: &str)` | `Result<(), Error>` |
@@ -412,6 +415,16 @@ fn load(path: &str) -> Result<string, Error> {
 - **`std::time::Instant`（单调时钟，受 `"std::time"` 能力门控）**：`Copy + Clone + PartialEq + Eq + PartialOrd + Ord + Hash + Debug`，提供 `Instant::now()`、`elapsed()`、`duration_since`、`checked_duration_since`、`saturating_duration_since`、`checked_add` 与 `checked_sub`。
 - **`std::time::SystemTime` 与 `SystemTimeError`（系统墙钟，受 `"std::time"` 能力门控）**：`SystemTime`（`Copy + Clone + PartialEq + Eq + PartialOrd + Ord + Hash + Debug`）提供 `now()`、`unix_epoch()`、`duration_since`、`elapsed`、`checked_add`、`checked_sub`；`SystemTimeError`（`Copy + Clone + PartialEq + Eq + Hash + Display + Debug`）提供 `duration(&self) -> Duration`。
 - **`std::time::sleep(duration: Duration)`（受 `"std::time"` 能力门控）**：使当前执行线程至少休眠指定时长。
+
+### 跨平台路径操作（`core::path` / `std::path`）
+
+`core::path::PathBuf`（同时重导出为 `std::path::PathBuf`）与 `std::path::{main_separator, is_separator}` 均属于**纯词法、主机无关**的运行时能力，不触发文件系统调用、不受宿主权限限制；同时它们在**运行期**按实际执行平台（Windows / Unix）的路径规则工作，不会在编译为 `.rilsbc` 时写死编译机平台（同一份 `.rilsbc` 可跨 OS 运行）：
+
+- **`PathBuf` 核心特性**：实现 `Clone + Default + PartialEq + Eq + PartialOrd + Ord + Hash + Display + Debug + Deref<Target = str> + From<&str> + From<string>`（以及 `From<PathBuf> for string`）。相等性、排序与哈希均按路径组件比较（例如 `PathBuf::from("a//b") == PathBuf::from("a/b")`）；因为实现 `Deref<Target = str>`，`&path_buf` 可直接传给 `std::fs::read_to_string(&p)`、`std::fs::is_file(&p)`、`std::process::Command::new(&p)` 等接收 `&str` 的接口，也可直接点号调用 `str` 方法。
+- **构造与转换**：`PathBuf::new()`、`PathBuf::from(&str)` / `PathBuf::from(string)`、`as_str(&self) -> &str`、`into_string(self) -> string`、`is_empty(&self) -> bool`。
+- **原地修改与不可变派生**：`push(&mut self, &str)`、`pop(&mut self) -> bool`、`set_file_name(&mut self, &str)`、`set_extension(&mut self, &str) -> bool`、`clear(&mut self)`、`join(&self, &str) -> PathBuf`、`with_file_name(&self, &str) -> PathBuf`、`with_extension(&self, &str) -> PathBuf`。
+- **零拷贝片段与结构查询**：`parent(&self) -> Option<PathBuf>`、`file_name(&self) -> Option<&str>`、`file_stem(&self) -> Option<&str>`、`extension(&self) -> Option<&str>`、`is_absolute(&self) -> bool`、`is_relative(&self) -> bool`、`has_root(&self) -> bool`、`starts_with(&self, &str) -> bool`、`ends_with(&self, &str) -> bool`、`strip_prefix(&self, &str) -> Option<PathBuf>`、`components(&self) -> Vec<string>`、`ancestors(&self) -> Vec<PathBuf>`。
+- **运行期平台分隔符函数**：`std::path::main_separator() -> char`（Windows 返回 `'\\'`，Unix 返回 `'/'`）与 `std::path::is_separator(ch: char) -> bool`。
 
 ### 标准库能力权限控制
 

@@ -693,13 +693,10 @@ pub(in crate::image) unsafe fn value_to_slot_with_depth(
                 };
                 VmStrRef::new_dynamic(text, guard)
             } else {
-                // Coerce `&string` ReferenceValue -> `&str`.
+                // Coerce `&string` or `&PathBuf` ReferenceValue -> `&str`.
                 let len = reference
-                    .with_borrowed_target(|read| match read {
-                        Read::Leaf(leaf) => leaf.with_rust::<String, _>(String::len).ok(),
-                        _ => None,
-                    })?
-                    .ok_or_else(|| format!("expected &str, found {}", value.type_name()))?;
+                    .with_str(str::len)
+                    .map_err(|_| format!("expected &str, found {}", value.type_name()))?;
                 let sliced = Rc::new(reference.slice_str(0, len)?);
                 let (raw_ptr, slen) = sliced.with_str(|s| (s.as_ptr(), s.len()))?;
                 let depth = reference

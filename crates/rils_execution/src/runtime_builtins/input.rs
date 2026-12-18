@@ -41,10 +41,20 @@ pub(crate) fn str_text(value: &Value) -> Result<String, String> {
         Read::Str(text) => Ok(text.to_owned()),
         Read::Leaf(leaf) => leaf
             .with_rust::<rils_stdlib::stdlib::string::String, _>(|s| s.as_str().to_owned())
-            .or_else(|_| leaf.with_rust::<String, _>(Clone::clone)),
+            .or_else(|_| leaf.with_rust::<String, _>(Clone::clone))
+            .or_else(|_| {
+                leaf.with_rust::<rils_stdlib::stdlib::path::PathBuf, _>(|p| {
+                    p.as_str_raw().to_owned()
+                })
+            }),
         Read::View(view) => view
             .with_rust::<rils_stdlib::stdlib::string::String, _>(|s| s.as_str().to_owned())
-            .or_else(|_| view.with_rust::<String, _>(Clone::clone)),
+            .or_else(|_| view.with_rust::<String, _>(Clone::clone))
+            .or_else(|_| {
+                view.with_rust::<rils_stdlib::stdlib::path::PathBuf, _>(|p| {
+                    p.as_str_raw().to_owned()
+                })
+            }),
         Read::Host(_) => Err("expected `&str` or `string` argument".into()),
     })?
 }
