@@ -1,7 +1,7 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{self, Command};
 
 pub fn is_windows() -> bool {
     env::os() == "windows"
@@ -36,7 +36,15 @@ pub fn repository_root() -> Result<PathBuf, string> {
     let args = env::args();
     if !args.is_empty() {
         if let Ok(resolved) = fs::canonicalize(&args[0]) {
-            if let Some(root) = find_repo_root_from(PathBuf::from(resolved)) {
+            let clean = if is_windows() {
+                match resolved.strip_prefix("\\\\?\\") {
+                    Some(stripped) => stripped.to_string(),
+                    None => resolved,
+                }
+            } else {
+                resolved
+            };
+            if let Some(root) = find_repo_root_from(PathBuf::from(clean)) {
                 return Ok(root);
             }
         }
@@ -177,4 +185,208 @@ pub fn assert_clean_worktree(root: &PathBuf, git: &str) -> Result<(), string> {
         );
     }
     Ok(())
+}
+
+pub fn find_command_prefix(name: &str) -> Result<Vec<string>, string> {
+    let path = find_command(name)?;
+    if is_windows() {
+        let lower = path.to_lowercase();
+        if lower.ends_with(".bat") || lower.ends_with(".cmd") {
+            let comspec = match env::var("COMSPEC") {
+                Ok(val) => val,
+                Err(_) => "cmd.exe".to_string(),
+            };
+            return Ok(vec![
+                comspec,
+                "/d".to_string(),
+                "/c".to_string(),
+                path,
+            ]);
+        }
+    }
+    Ok(vec![path])
+}
+
+pub fn run_prefix_command(
+    cwd: &PathBuf,
+    prefix: &Vec<string>,
+    extra_args: &Vec<string>,
+    capture_output: bool,
+) -> Result<string, string> {
+    if prefix.is_empty() {
+        return Err("command prefix cannot be empty".to_string());
+    }
+    let mut all_args: Vec<string> = Vec::new();
+    let mut idx = 1usize;
+    while idx < prefix.len() {
+        all_args.push(prefix[idx].clone());
+        idx = idx + 1usize;
+    }
+    for arg in extra_args.iter() {
+        all_args.push(arg.clone());
+    }
+    run_command(cwd, &prefix[0], &all_args, capture_output)
+}
+
+pub fn make_temp_dir(prefix: &str) -> Result<PathBuf, string> {
+    let base = PathBuf::from(env::temp_dir());
+    let pid = process::id();
+    let mut attempt = 0usize;
+    while attempt < 1000usize {
+        let dir = base.join(&format!("{}{}-{}", prefix, pid, attempt));
+        if !fs::is_dir(&dir) && !fs::is_file(&dir) {
+            if let Err(err) = fs::create_dir_all(&dir) {
+                return Err(format!(
+                    "failed to create temporary directory `{}`: {}",
+                    dir, err.message
+                ));
+            }
+            return Ok(dir);
+        }
+        attempt = attempt + 1usize;
+    }
+    Err(format!("failed to allocate unique temporary directory with prefix `{}`", prefix))
+}
+
+fn list_contains(items: &Vec<string>, needle: &str) -> bool {
+    for item in items.iter() {
+        if item.as_str() == needle {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn copy_dir_filtered(
+    src: &PathBuf,
+    dst: &PathBuf,
+    ignored_names: &Vec<string>,
+) -> Result<(), string> {
+    if let Err(err) = fs::create_dir_all(dst) {
+        return Err(format!("failed to create directory `{}`: {}", dst, err.message));
+    }
+    let entries = match fs::read_dir(src) {
+        Ok(entries) => entries,
+        Err(err) => return Err(format!("failed to read directory `{}`: {}", src, err.message)),
+    };
+    for entry in entries {
+        let src_path = PathBuf::from(entry);
+        let Some(name) = src_path.file_name() else {
+            continue;
+        };
+        if list_contains(ignored_names, name) {
+            continue;
+        }
+        let dst_path = dst.join(name);
+        if fs::is_dir(&src_path) {
+            copy_dir_filtered(&src_path, &dst_path, ignored_names)?;
+        } else if fs::is_file(&src_path) {
+            if let Err(err) = fs::copy(&src_path, &dst_path) {
+                return Err(format!(
+                    "failed to copy `{}` to `{}`: {}",
+                    src_path, dst_path, err.message
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_u16_le(bytes: &Vec<u8>, offset: usize) -> usize {
+    (bytes[offset] as usize) + ((bytes[offset + 1usize] as usize) * 256usize)
+}
+
+fn read_u32_le(bytes: &Vec<u8>, offset: usize) -> usize {
+    (bytes[offset] as usize)
+        + ((bytes[offset + 1usize] as usize) * 256usize)
+        + ((bytes[offset + 2usize] as usize) * 65536usize)
+        + ((bytes[offset + 3usize] as usize) * 16777216usize)
+}
+
+pub fn zip_contains_entry(zip_path: &PathBuf, expected: &str) -> Result<bool, string> {
+    let bytes = match fs::read(zip_path) {
+        Ok(bytes) => bytes,
+        Err(err) => return Err(format!("failed to read archive `{}`: {}", zip_path, err.message)),
+    };
+    let total = bytes.len();
+    if total < 22usize {
+        return Err(format!("archive `{}` is too small to be a valid ZIP file", zip_path));
+    }
+
+    // Locate End of Central Directory (PK\x05\x06) within the trailing 64 KiB + 22 bytes.
+    let min_pos = if total > 65557usize {
+        total - 65557usize
+    } else {
+        0usize
+    };
+    let mut eocd: Option<usize> = None;
+    let mut pos = total - 22usize;
+    loop {
+        if bytes[pos] == 0x50u8
+            && bytes[pos + 1usize] == 0x4Bu8
+            && bytes[pos + 2usize] == 0x05u8
+            && bytes[pos + 3usize] == 0x06u8
+        {
+            let comment_len = read_u16_le(&bytes, pos + 20usize);
+            if pos + 22usize + comment_len == total {
+                eocd = Some(pos);
+                break;
+            }
+        }
+        if pos == min_pos {
+            break;
+        }
+        pos = pos - 1usize;
+    }
+
+    let Some(eocd_pos) = eocd else {
+        return Err(format!(
+            "archive `{}` is missing a ZIP End of Central Directory record",
+            zip_path
+        ));
+    };
+
+    let cd_size = read_u32_le(&bytes, eocd_pos + 12usize);
+    let cd_offset = read_u32_le(&bytes, eocd_pos + 16usize);
+    let cd_end = cd_offset + cd_size;
+    if cd_end > total {
+        return Err(format!("archive `{}` has an out-of-bounds ZIP central directory", zip_path));
+    }
+
+    let expected_bytes = expected.as_bytes();
+    let mut cursor = cd_offset;
+    while cursor + 46usize <= cd_end {
+        if bytes[cursor] != 0x50u8
+            || bytes[cursor + 1usize] != 0x4Bu8
+            || bytes[cursor + 2usize] != 0x01u8
+            || bytes[cursor + 3usize] != 0x02u8
+        {
+            return Err(format!("invalid ZIP central directory entry at byte {}", cursor));
+        }
+        let name_len = read_u16_le(&bytes, cursor + 28usize);
+        let extra_len = read_u16_le(&bytes, cursor + 30usize);
+        let comment_len = read_u16_le(&bytes, cursor + 32usize);
+        let name_start = cursor + 46usize;
+        let next_cursor = name_start + name_len + extra_len + comment_len;
+        if next_cursor > cd_end {
+            return Err(format!("truncated ZIP central directory entry at byte {}", cursor));
+        }
+        if name_len == expected_bytes.len() {
+            let mut matched = true;
+            let mut i = 0usize;
+            while i < name_len {
+                if bytes[name_start + i] != expected_bytes[i] {
+                    matched = false;
+                    break;
+                }
+                i = i + 1usize;
+            }
+            if matched {
+                return Ok(true);
+            }
+        }
+        cursor = next_cursor;
+    }
+
+    Ok(false)
 }
