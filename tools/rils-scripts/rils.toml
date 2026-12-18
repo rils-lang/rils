@@ -1,0 +1,6 @@
+[project]
+name = "rils_scripts"
+src = "src"
+
+[dependencies.json]
+path = "../../examples/json"

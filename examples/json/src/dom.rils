@@ -1,0 +1,103 @@
+use std::collections::HashMap;
+
+pub enum JsonNode {
+    Null,
+    Bool(bool),
+    Number(string),
+    Str(string),
+    Array(Vec<usize>),
+    Object(HashMap<string, usize>),
+}
+
+pub struct JsonDoc {
+    nodes: Vec<JsonNode>,
+    root_id: usize,
+}
+
+impl JsonDoc {
+    pub(crate) fn new(nodes: Vec<JsonNode>, root_id: usize) -> JsonDoc {
+        JsonDoc {
+            nodes: nodes,
+            root_id: root_id,
+        }
+    }
+
+    pub fn root(&self) -> usize {
+        self.root_id
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn node(&self, id: usize) -> &JsonNode {
+        &self.nodes[id]
+    }
+
+    pub fn is_null(&self, id: usize) -> bool {
+        matches!(&self.nodes[id], JsonNode::Null)
+    }
+
+    pub fn as_bool(&self, id: usize) -> Option<bool> {
+        match &self.nodes[id] {
+            JsonNode::Bool(value) => Some(*value),
+            _ => None,
+        }
+    }
+
+    pub fn as_number(&self, id: usize) -> Option<&str> {
+        match &self.nodes[id] {
+            JsonNode::Number(raw) => Some(raw.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self, id: usize) -> Option<&str> {
+        match &self.nodes[id] {
+            JsonNode::Str(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self, id: usize) -> Option<&Vec<usize>> {
+        match &self.nodes[id] {
+            JsonNode::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub fn as_object(&self, id: usize) -> Option<&HashMap<string, usize>> {
+        match &self.nodes[id] {
+            JsonNode::Object(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    pub fn get_field(&self, id: usize, key: &str) -> Option<usize> {
+        match &self.nodes[id] {
+            JsonNode::Object(map) => map.get_cloned(key),
+            _ => None,
+        }
+    }
+
+    pub fn get_str(&self, id: usize, key: &str) -> Option<&str> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_str(field_id),
+            None => None,
+        }
+    }
+
+    pub fn get_bool(&self, id: usize, key: &str) -> Option<bool> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_bool(field_id),
+            None => None,
+        }
+    }
+
+    pub fn get_number(&self, id: usize, key: &str) -> Option<&str> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_number(field_id),
+            None => None,
+        }
+    }
+}

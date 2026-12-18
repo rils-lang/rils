@@ -1,0 +1,180 @@
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+pub fn is_windows() -> bool {
+    env::os() == "windows"
+}
+
+fn find_repo_root_from(start: PathBuf) -> Option<PathBuf> {
+    let mut current = if fs::is_file(&start) {
+        match start.parent() {
+            Some(parent) => parent,
+            None => return None,
+        }
+    } else {
+        start
+    };
+    loop {
+        if fs::is_file(&current.join("Cargo.toml")) && fs::is_dir(&current.join("tools")) {
+            return Some(current);
+        }
+        match current.parent() {
+            Some(parent) => {
+                if parent == current {
+                    return None;
+                }
+                current = parent;
+            }
+            None => return None,
+        }
+    }
+}
+
+pub fn repository_root() -> Result<PathBuf, string> {
+    let args = env::args();
+    if !args.is_empty() {
+        if let Ok(resolved) = fs::canonicalize(&args[0]) {
+            if let Some(root) = find_repo_root_from(PathBuf::from(resolved)) {
+                return Ok(root);
+            }
+        }
+    }
+    match env::current_dir() {
+        Ok(cwd) => {
+            let cwd_path = PathBuf::from(cwd);
+            match find_repo_root_from(cwd_path.clone()) {
+                Some(root) => Ok(root),
+                None => Ok(cwd_path),
+            }
+        }
+        Err(err) => Err(format!("failed to determine repository root: {}", err.message)),
+    }
+}
+
+pub fn find_command(name: &str) -> Result<string, string> {
+    let path_var = match env::var("PATH") {
+        Ok(val) => val,
+        Err(_) => return Err(format!("Required command was not found on PATH: {}", name)),
+    };
+    let sep = if is_windows() { ";" } else { ":" };
+    for dir in path_var.split(sep) {
+        if dir.is_empty() {
+            continue;
+        }
+        let base = PathBuf::from(dir);
+        let direct = base.join(name);
+        if fs::is_file(&direct) {
+            return Ok(direct.into_string());
+        }
+        if is_windows() {
+            for ext in [".exe", ".cmd", ".bat"] {
+                let candidate = base.join(&format!("{}{}", name, ext));
+                if fs::is_file(&candidate) {
+                    return Ok(candidate.into_string());
+                }
+            }
+        }
+    }
+    Err(format!("Required command was not found on PATH: {}", name))
+}
+
+pub fn find_python() -> Result<string, string> {
+    if let Ok(py) = find_command("python") {
+        return Ok(py);
+    }
+    if let Ok(py3) = find_command("python3") {
+        return Ok(py3);
+    }
+    Err("Required command was not found on PATH: python".to_string())
+}
+
+pub fn join_strings(items: &Vec<string>, sep: &str) -> string {
+    let mut out = string::new();
+    let mut i = 0usize;
+    while i < items.len() {
+        if i > 0usize {
+            out.push_str(sep);
+        }
+        out.push_str(&items[i]);
+        i = i + 1usize;
+    }
+    out
+}
+
+fn quote_arg(arg: &str) -> string {
+    if arg.is_empty() || arg.contains(" ") || arg.contains("\t") {
+        format!("\"{}\"", arg)
+    } else {
+        arg.to_string()
+    }
+}
+
+pub fn format_command_line(program: &str, args: &Vec<string>) -> string {
+    let mut parts: Vec<string> = Vec::new();
+    parts.push(quote_arg(program));
+    for arg in args.iter() {
+        parts.push(quote_arg(arg.as_str()));
+    }
+    join_strings(&parts, " ")
+}
+
+pub fn run_command(
+    root: &PathBuf,
+    program: &str,
+    args: &Vec<string>,
+    capture_output: bool,
+) -> Result<string, string> {
+    println!("+ {}", format_command_line(program, args));
+    let mut cmd = Command::new(program);
+    cmd.current_dir(root);
+    for arg in args.iter() {
+        cmd.arg(arg);
+    }
+    if capture_output {
+        let output = match cmd.output() {
+            Ok(output) => output,
+            Err(err) => return Err(format!("failed to execute `{}`: {}", program, err.message)),
+        };
+        if !output.status.success() {
+            let stderr = string::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "command `{}` failed with status {}: {}",
+                format_command_line(program, args),
+                output.status,
+                stderr.trim()
+            ));
+        }
+        Ok(string::from_utf8_lossy(&output.stdout))
+    } else {
+        let status = match cmd.status() {
+            Ok(status) => status,
+            Err(err) => return Err(format!("failed to execute `{}`: {}", program, err.message)),
+        };
+        if !status.success() {
+            return Err(format!(
+                "command `{}` failed with status {}",
+                format_command_line(program, args),
+                status
+            ));
+        }
+        Ok(string::new())
+    }
+}
+
+pub fn assert_clean_worktree(root: &PathBuf, git: &str) -> Result<(), string> {
+    let args = vec![
+        "status".to_string(),
+        "--porcelain".to_string(),
+        "--untracked-files=all".to_string(),
+    ];
+    let stdout = run_command(root, git, &args, true)?;
+    if !stdout.trim().is_empty() {
+        return Err(
+            "The Git working tree is not clean. Commit or stash changes, or use --allow-dirty for a local trial run."
+                .to_string(),
+        );
+    }
+    Ok(())
+}

@@ -1,0 +1,3 @@
+[project]
+name = "json"
+src = "src"
