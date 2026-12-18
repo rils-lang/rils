@@ -61,23 +61,62 @@ pub fn repository_root() -> Result<PathBuf, string> {
     }
 }
 
+fn windows_pathext() -> Vec<string> {
+    let raw = match env::var("PATHEXT") {
+        Ok(val) => val,
+        Err(_) => ".COM;.EXE;.BAT;.CMD".to_string(),
+    };
+    let mut exts: Vec<string> = Vec::new();
+    for entry in raw.split(";") {
+        let trimmed = entry.trim();
+        if !trimmed.is_empty() {
+            exts.push(trimmed.to_lowercase());
+        }
+    }
+    if exts.is_empty() {
+        exts.push(".exe".to_string());
+        exts.push(".cmd".to_string());
+        exts.push(".bat".to_string());
+    }
+    exts
+}
+
+fn has_windows_exec_ext(name: &str, exts: &Vec<string>) -> bool {
+    let lower = name.to_lowercase();
+    for ext in exts.iter() {
+        if lower.ends_with(ext.as_str()) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn find_command(name: &str) -> Result<string, string> {
     let path_var = match env::var("PATH") {
         Ok(val) => val,
         Err(_) => return Err(format!("Required command was not found on PATH: {}", name)),
     };
-    let sep = if is_windows() { ";" } else { ":" };
+    let windows = is_windows();
+    let sep = if windows { ";" } else { ":" };
+    let pathext = if windows {
+        windows_pathext()
+    } else {
+        Vec::new()
+    };
+    let already_has_ext = windows && has_windows_exec_ext(name, &pathext);
+
     for dir in path_var.split(sep) {
         if dir.is_empty() {
             continue;
         }
         let base = PathBuf::from(dir);
-        let direct = base.join(name);
-        if fs::is_file(&direct) {
-            return Ok(direct.into_string());
-        }
-        if is_windows() {
-            for ext in [".exe", ".cmd", ".bat"] {
+        if !windows || already_has_ext {
+            let direct = base.join(name);
+            if fs::is_file(&direct) {
+                return Ok(direct.into_string());
+            }
+        } else {
+            for ext in pathext.iter() {
                 let candidate = base.join(&format!("{}{}", name, ext));
                 if fs::is_file(&candidate) {
                     return Ok(candidate.into_string());
