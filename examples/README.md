@@ -130,6 +130,26 @@ rils run examples/telemetry_pipeline
 
 入口返回 `7703`。
 
+### toml
+
+基于索引节点池（`Vec<TomlNode>`）实现的 TOML 解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），支持标准表、数组表（`[[test]]`）、内联表、点分键、多行数组、基本/字面字符串与注释，已被 [tools/rils-scripts](../tools/rils-scripts/README.md) 用于解析工作区 `Cargo.toml`：
+
+```text
+toml/
+├── rils.toml
+└── src/
+    ├── lib.rils     # 库根导出（TomlDoc、TomlNode、parse）
+    ├── dom.rils     # 节点模型与类型化访问器
+    ├── parser.rils  # 递归下降解析器
+    └── main.rils    # 自测入口（消费自身 toml 库）
+```
+
+```console
+rils run examples/toml
+```
+
+入口解析示例 `Cargo.toml` 清单并校验非法 TOML 错误路径，返回节点数 `23`。
+
 ## 维护原则
 
 - 只展示一个局部语法点时使用单文件；需要多个职责协作时创建标准 Rils 项目。

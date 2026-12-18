@@ -1,0 +1,5 @@
+pub mod dom;
+mod parser;
+
+pub use crate::dom::{TomlDoc, TomlNode};
+pub use crate::parser::parse;

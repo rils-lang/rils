@@ -1,0 +1,103 @@
+use std::collections::HashMap;
+
+pub enum TomlNode {
+    Str(string),
+    Bool(bool),
+    Int(i64),
+    Float(string),
+    Array(Vec<usize>),
+    Table(HashMap<string, usize>),
+}
+
+pub struct TomlDoc {
+    nodes: Vec<TomlNode>,
+    root_id: usize,
+}
+
+impl TomlDoc {
+    pub(crate) fn new(nodes: Vec<TomlNode>, root_id: usize) -> TomlDoc {
+        TomlDoc { nodes, root_id }
+    }
+
+    pub fn root(&self) -> usize {
+        self.root_id
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    pub fn node(&self, id: usize) -> &TomlNode {
+        &self.nodes[id]
+    }
+
+    pub fn as_str(&self, id: usize) -> Option<&str> {
+        match &self.nodes[id] {
+            TomlNode::Str(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self, id: usize) -> Option<bool> {
+        match &self.nodes[id] {
+            TomlNode::Bool(val) => Some(*val),
+            _ => None,
+        }
+    }
+
+    pub fn as_int(&self, id: usize) -> Option<i64> {
+        match &self.nodes[id] {
+            TomlNode::Int(val) => Some(*val),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self, id: usize) -> Option<&Vec<usize>> {
+        match &self.nodes[id] {
+            TomlNode::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    pub fn as_table(&self, id: usize) -> Option<&HashMap<string, usize>> {
+        match &self.nodes[id] {
+            TomlNode::Table(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    pub fn get_field(&self, id: usize, key: &str) -> Option<usize> {
+        match &self.nodes[id] {
+            TomlNode::Table(map) => map.get_cloned(key),
+            _ => None,
+        }
+    }
+
+    pub fn get_str(&self, id: usize, key: &str) -> Option<&str> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_str(field_id),
+            None => None,
+        }
+    }
+
+    pub fn get_bool(&self, id: usize, key: &str) -> Option<bool> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_bool(field_id),
+            None => None,
+        }
+    }
+
+    pub fn get_array(&self, id: usize, key: &str) -> Option<&Vec<usize>> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_array(field_id),
+            None => None,
+        }
+    }
+
+    pub fn get_table(&self, id: usize, key: &str) -> Option<&HashMap<string, usize>> {
+        match self.get_field(id, key) {
+            Some(field_id) => self.as_table(field_id),
+            None => None,
+        }
+    }
+}
