@@ -49,6 +49,7 @@ mod incremental_compilation;
 mod inherited_members;
 mod iterator_adapters_and_consumers;
 mod iterator_dispatch;
+mod lang_ergonomics;
 mod linear_stack_vm;
 mod macro_delimiters_and_builtins;
 mod map_clone_iterators;

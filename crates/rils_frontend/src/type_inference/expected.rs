@@ -149,6 +149,32 @@ impl Inferencer<'_> {
                     self.record_compatible_type(expression, &expected);
                 }
             }
+            (
+                Expr::Unary {
+                    operator: crate::ast::UnaryOp::Negate,
+                    operand,
+                    ..
+                },
+                _,
+            ) if expected.is_integer() || expected.is_float() => {
+                self.apply_expected_type_mode(operand, &expected, false);
+                self.record_compatible_type(expression, &expected);
+            }
+            (
+                Expr::Binary {
+                    left,
+                    operator,
+                    right,
+                    ..
+                },
+                _,
+            ) if (expected.is_integer() || expected.is_float())
+                && rils_builtins::binary_operator_contract(*operator).is_some() =>
+            {
+                self.apply_expected_type_mode(left, &expected, false);
+                self.apply_expected_type_mode(right, &expected, false);
+                self.record_compatible_type(expression, &expected);
+            }
             (Expr::RecordLiteral { path, fields, .. }, Type::Named { name, arguments })
                 if is_known(&expected) =>
             {
@@ -439,10 +465,21 @@ impl Inferencer<'_> {
         if let Type::Result(_, error_type) = expected {
             returns::visit_try_operands(block, &mut |operand| {
                 let id = self.expression_ids.id(operand);
-                if let Some(Type::Result(ok, _)) =
+                if let Some(Type::Result(ok, existing_err)) =
                     self.result.expression_types_by_id.get(&id).cloned()
                 {
-                    self.apply_expected_type(operand, &Type::Result(ok, error_type.clone()));
+                    let resolved_err = self.resolve_numeric_type(&existing_err, false);
+                    if !is_known(&resolved_err)
+                        || matches!(
+                            resolved_err,
+                            Type::IntegerInference(_) | Type::FloatInference(_)
+                        )
+                        || self
+                            .merge_inferred_types(&resolved_err, error_type)
+                            .is_some()
+                    {
+                        self.apply_expected_type(operand, &Type::Result(ok, error_type.clone()));
+                    }
                 }
             });
         }

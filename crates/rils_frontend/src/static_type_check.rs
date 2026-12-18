@@ -523,8 +523,66 @@ impl<'a> Checker<'a> {
                 self.expression(object);
             }
             Expr::Try {
-                operand: object, ..
-            } => self.expression(object),
+                operand: object,
+                span,
+            } => {
+                self.expression(object);
+                let operand_ty = self.declaration_types.resolve_canonical(&self.ty(object));
+                let return_ty = self
+                    .return_types
+                    .last()
+                    .and_then(|entry| entry.as_ref())
+                    .map(|ty| self.declaration_types.resolve_canonical(ty));
+                if let (Type::Result(_, err_in), Some(Type::Result(_, err_out))) =
+                    (operand_ty, return_ty)
+                {
+                    let err_in = self.declaration_types.resolve_canonical(&err_in);
+                    let err_out = self.declaration_types.resolve_canonical(&err_out);
+                    let both_known = !matches!(
+                        err_in,
+                        Type::Unknown | Type::IntegerInference(_) | Type::FloatInference(_)
+                    ) && !matches!(
+                        err_out,
+                        Type::Unknown | Type::IntegerInference(_) | Type::FloatInference(_)
+                    );
+                    if both_known && err_in != err_out {
+                        let assumptions = self
+                            .generic_bounds
+                            .iter()
+                            .map(|(name, bounds)| {
+                                (
+                                    name.clone(),
+                                    Type::BoundVariable {
+                                        name: name.clone(),
+                                        bounds: bounds
+                                            .iter()
+                                            .map(|bound| self.syntax_type(bound))
+                                            .collect(),
+                                    },
+                                )
+                            })
+                            .collect();
+                        let check_in = err_in.substitute(&assumptions);
+                        let check_out = err_out.substitute(&assumptions);
+                        let required = Type::Named {
+                            name: "core::convert::From".into(),
+                            arguments: vec![check_in],
+                        };
+                        if self
+                            .declaration_types
+                            .trait_obligation(&check_out, &required)
+                            != crate::semantic::TraitObligation::Satisfied
+                        {
+                            self.diagnostics.push(AnalysisDiagnostic::error(
+                                format!(
+                                    "`?` cannot convert error type `{err_in}` into `{err_out}` (`{err_out}` does not implement `From<{err_in}>`)"
+                                ),
+                                *span,
+                            ));
+                        }
+                    }
+                }
+            }
             Expr::Index { object, index, .. } => {
                 self.expression(object);
                 self.expression(index);

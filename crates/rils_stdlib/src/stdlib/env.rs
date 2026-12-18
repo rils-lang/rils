@@ -95,6 +95,19 @@ mod var_error {
         /// The specified environment variable was found, but it did not contain valid UTF-8 data.
         NotUnicode,
     }
+
+    /// Formats a `std::env::VarError` into an owned `string`.
+    #[rils_source_impl]
+    impl core::convert::From<std::env::VarError> for string {
+        fn from(value: std::env::VarError) -> string {
+            match value {
+                std::env::VarError::NotPresent => "environment variable not present".to_string(),
+                std::env::VarError::NotUnicode => {
+                    "environment variable was not valid unicode".to_string()
+                }
+            }
+        }
+    }
 }
 
 #[decl_rils(std::env)]

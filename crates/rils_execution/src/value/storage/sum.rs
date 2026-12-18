@@ -54,25 +54,53 @@ impl TypedStorageContext<'_> {
     /// Only `?` may replace the inactive Ok witness. Ordinary assignments must
     /// still match both generic arguments, including the inactive branch.
     pub fn propagate_result_error(&self, value: Value, expected: &Type) -> Result<Value, String> {
+        match self.propagate_result_error_with(value, expected, |error, err_ty| {
+            Err(format!(
+                "type mismatch: expected {err_ty}, found {}",
+                error.type_name()
+            ))
+        }) {
+            Ok(result) => result,
+            Err(message) => Err(message),
+        }
+    }
+
+    /// Propagates a `Result::Err` value into `expected`, converting its error payload via
+    /// `convert` when the payload does not already match `expected`'s error type.
+    pub fn propagate_result_error_with<E>(
+        &self,
+        value: Value,
+        expected: &Type,
+        convert: impl FnOnce(Value, &Type) -> Result<Value, E>,
+    ) -> Result<Result<Value, String>, E> {
         let expected = super::declarations::storage_type(expected);
         let Type::Result(_, error_type) = &expected else {
-            return Err("the `?` operator requires a Result return type".into());
+            return Ok(Err("the `?` operator requires a Result return type".into()));
         };
-        let branch = super::super::dynamic_result::take_owned_with_definitions(
+        let branch = match super::super::dynamic_result::take_owned_with_definitions(
             value,
             self.structs,
             self.enums,
-        )?;
-        let Err(error) = branch else {
-            return Err("error propagation requires Err".into());
+        ) {
+            Ok(branch) => branch,
+            Err(error) => return Ok(Err(error)),
         };
-        if !error_type.accepts(&error) {
-            return Err(format!(
-                "type mismatch: expected {error_type}, found {}",
-                error.type_name()
-            ));
-        }
-        self.construct_result(&expected, Err(error))
+        let Err(error) = branch else {
+            return Ok(Err("error propagation requires Err".into()));
+        };
+        let error = if error_type.accepts(&error) {
+            error
+        } else {
+            let converted = convert(error, error_type)?;
+            if !error_type.accepts(&converted) {
+                return Ok(Err(format!(
+                    "type mismatch: expected {error_type}, found {}",
+                    converted.type_name()
+                )));
+            }
+            converted
+        };
+        Ok(self.construct_result(&expected, Err(error)))
     }
 }
 

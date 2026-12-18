@@ -278,8 +278,8 @@ fn add_two(success: bool) -> Result<i32, &str> {
 }
 ```
 
-当前没有 `FromResidual` 或隐式错误转换，所以传播值必须符合当前函数声明的
-`Result<_, E>` 返回类型。顶层使用 `?`、对非 Result 使用 `?`，或传播不兼容的错误类型都会报错。
+当操作数的错误类型 `E_in` 与当前函数声明的返回错误类型 `E_out` 不一致时，`?` 会自动查找并调用
+`<E_out as core::convert::From<E_in>>::from` 进行转换（支持用户自定义 `impl From`、数值无损拓宽以及标准库内置实现，包括 `From<&str> for string`、`From<std::io::Error> for string` 与 `From<std::env::VarError> for string`）；同类型传播则继续走单指令快路径。顶层使用 `?`、对非 Result 使用 `?`，或 `E_out` 未实现 `From<E_in>` 都会在静态检查阶段报错。
 
 ## 类型标注
 

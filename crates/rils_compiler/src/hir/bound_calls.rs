@@ -20,6 +20,77 @@ fn integer_literal(kind: crate::types::IntegerType, value: bool) -> HirLiteral {
 }
 
 impl<'a> FunctionLowerer<'a> {
+    pub(super) fn lower_numeric_from_expr(
+        &self,
+        target: &Type,
+        source: &Type,
+        lowered: HirExpression,
+        span: Span,
+    ) -> Option<HirExpression> {
+        if !rils_builtins::numeric_from_supported(target, source) {
+            return None;
+        }
+        Some(match (target, source) {
+            (Type::Integer(dst), Type::Integer(src)) => HirExpression::Cast {
+                operand: Box::new(lowered),
+                from: *src,
+                target: *dst,
+                span,
+            },
+            (Type::Float(crate::types::FloatType::F32), Type::Integer(_)) => {
+                HirExpression::CallNative {
+                    symbol: "core::integer::to_f32".into(),
+                    return_type: Type::Float(crate::types::FloatType::F32),
+                    arguments: vec![lowered],
+                    span,
+                }
+            }
+            (Type::Float(crate::types::FloatType::F64), Type::Integer(_)) => {
+                HirExpression::CallNative {
+                    symbol: "core::integer::to_f64".into(),
+                    return_type: Type::Float(crate::types::FloatType::F64),
+                    arguments: vec![lowered],
+                    span,
+                }
+            }
+            (
+                Type::Float(crate::types::FloatType::F64),
+                Type::Float(crate::types::FloatType::F32),
+            ) => HirExpression::CallNative {
+                symbol: "core::float::to_f64".into(),
+                return_type: Type::Float(crate::types::FloatType::F64),
+                arguments: vec![lowered],
+                span,
+            },
+            (Type::Integer(dst), Type::Bool) => HirExpression::If {
+                condition: Box::new(lowered),
+                then_branch: vec![HirStatement::Expression {
+                    expression: HirExpression::Literal {
+                        value: integer_literal(*dst, true),
+                        span,
+                    },
+                    terminated: false,
+                    span,
+                }],
+                else_branch: Some(Box::new(HirExpression::Block {
+                    statements: vec![HirStatement::Expression {
+                        expression: HirExpression::Literal {
+                            value: integer_literal(*dst, false),
+                            span,
+                        },
+                        terminated: false,
+                        span,
+                    }],
+                    result_type: Type::Integer(*dst),
+                    span,
+                })),
+                result_type: Type::Integer(*dst),
+                span,
+            },
+            _ => return None,
+        })
+    }
+
     pub(super) fn lower_numeric_conversion(
         &mut self,
         target: &Type,
@@ -49,65 +120,7 @@ impl<'a> FunctionLowerer<'a> {
             && rils_builtins::numeric_from_supported(target, source)
         {
             let lowered = self.expression(arg)?;
-            return Ok(Some(match (target, source) {
-                (Type::Integer(dst), Type::Integer(src)) => HirExpression::Cast {
-                    operand: Box::new(lowered),
-                    from: *src,
-                    target: *dst,
-                    span,
-                },
-                (Type::Float(crate::types::FloatType::F32), Type::Integer(_)) => {
-                    HirExpression::CallNative {
-                        symbol: "core::integer::to_f32".into(),
-                        return_type: Type::Float(crate::types::FloatType::F32),
-                        arguments: vec![lowered],
-                        span,
-                    }
-                }
-                (Type::Float(crate::types::FloatType::F64), Type::Integer(_)) => {
-                    HirExpression::CallNative {
-                        symbol: "core::integer::to_f64".into(),
-                        return_type: Type::Float(crate::types::FloatType::F64),
-                        arguments: vec![lowered],
-                        span,
-                    }
-                }
-                (
-                    Type::Float(crate::types::FloatType::F64),
-                    Type::Float(crate::types::FloatType::F32),
-                ) => HirExpression::CallNative {
-                    symbol: "core::float::to_f64".into(),
-                    return_type: Type::Float(crate::types::FloatType::F64),
-                    arguments: vec![lowered],
-                    span,
-                },
-                (Type::Integer(dst), Type::Bool) => HirExpression::If {
-                    condition: Box::new(lowered),
-                    then_branch: vec![HirStatement::Expression {
-                        expression: HirExpression::Literal {
-                            value: integer_literal(*dst, true),
-                            span,
-                        },
-                        terminated: false,
-                        span,
-                    }],
-                    else_branch: Some(Box::new(HirExpression::Block {
-                        statements: vec![HirStatement::Expression {
-                            expression: HirExpression::Literal {
-                                value: integer_literal(*dst, false),
-                                span,
-                            },
-                            terminated: false,
-                            span,
-                        }],
-                        result_type: Type::Integer(*dst),
-                        span,
-                    })),
-                    result_type: Type::Integer(*dst),
-                    span,
-                },
-                _ => return Ok(None),
-            }));
+            return Ok(self.lower_numeric_from_expr(target, source, lowered, span));
         }
         if trait_name == "TryFrom"
             && member == "try_from"
@@ -727,5 +740,171 @@ impl<'a> FunctionLowerer<'a> {
             format!("no concrete implementation for `<{target} as {trait_name}>::{member}`"),
             call.span(),
         ))
+    }
+
+    pub(super) fn lower_try_expression(
+        &mut self,
+        operand: &'a Expr,
+        span: Span,
+    ) -> Result<HirExpression, CompileError> {
+        let operand_ty = self
+            .expression_type(operand)
+            .map(|ty| self.resolved_signature_type(&ty))
+            .map(|ty| self.declaration_types.resolve_canonical(&ty));
+        let return_ty = self
+            .return_type
+            .as_ref()
+            .map(|ty| self.resolved_signature_type(ty))
+            .map(|ty| self.declaration_types.resolve_canonical(&ty));
+
+        let (Some(Type::Result(ok_ty, err_in)), Some(full_return_ty @ Type::Result(_, _))) =
+            (operand_ty, return_ty)
+        else {
+            return Ok(HirExpression::Try {
+                operand: Box::new(self.expression(operand)?),
+                span,
+            });
+        };
+        let Type::Result(_, ref err_out) = full_return_ty else {
+            unreachable!();
+        };
+        let err_in = self.declaration_types.resolve_canonical(&err_in);
+        let err_out = self.declaration_types.resolve_canonical(err_out);
+
+        // Fast path: identical error types use the single-instruction `TryResult` opcode.
+        if err_in == err_out || !err_in.is_concrete_type() || !err_out.is_concrete_type() {
+            return Ok(HirExpression::Try {
+                operand: Box::new(self.expression(operand)?),
+                span,
+            });
+        }
+
+        let scrutinee_type = Type::Result(ok_ty.clone(), Box::new(err_in.clone()));
+        let lowered_operand = self.expression(operand)?;
+
+        let ok_local = self.mutable.len();
+        self.mutable.push(false);
+        self.local_types.push((*ok_ty).clone());
+
+        let err_local = self.mutable.len();
+        self.mutable.push(false);
+        self.local_types.push(err_in.clone());
+
+        let err_expr = HirExpression::Local {
+            local: err_local,
+            span,
+        };
+        let from_trait = Type::Named {
+            name: "core::convert::From".into(),
+            arguments: vec![err_in.clone()],
+        };
+        let qualified_trait = self
+            .declaration_types
+            .trait_instance(&err_out, &from_trait)
+            .unwrap_or(from_trait);
+
+        let converted_err = if let Some((implementation, _)) = self
+            .declaration_types
+            .builtin_impl_method(&err_out, Some(&qualified_trait), "from")
+        {
+            let name = rils_frontend::builtin_impl_function_name(implementation, "from");
+            let function = self.symbol_id(self.functions, &name).ok_or_else(|| {
+                CompileError::unsupported(
+                    format!("exported declaration `{name}` has no compiled body"),
+                    span,
+                )
+            })?;
+            let function = self.instantiate_function(
+                function,
+                std::slice::from_ref(&err_in),
+                Some(&err_out),
+                &[],
+                span,
+            )?;
+            HirExpression::Call {
+                function,
+                arguments: vec![err_expr],
+                span,
+            }
+        } else if let Some(callable) =
+            self.source_trait_callable(&err_out, &qualified_trait, "from")
+        {
+            let function = self.instantiate_function(
+                callable.function,
+                std::slice::from_ref(&err_in),
+                Some(&err_out),
+                &[],
+                span,
+            )?;
+            HirExpression::Call {
+                function,
+                arguments: vec![err_expr],
+                span,
+            }
+        } else if let Some(numeric) =
+            self.lower_numeric_from_expr(&err_out, &err_in, err_expr, span)
+        {
+            numeric
+        } else {
+            return Err(CompileError::new(
+                format!(
+                    "`?` cannot convert error type `{err_in}` into `{err_out}` (`{err_out}` does not implement `From<{err_in}>`)"
+                ),
+                span,
+            ));
+        };
+
+        let result_owner = self.nominal_type_id(
+            &rils_frontend::semantic::NominalOwner::Builtin("Result"),
+            span,
+        )?;
+        Ok(HirExpression::Match {
+            value: Box::new(lowered_operand),
+            scrutinee_type,
+            arms: vec![
+                HirMatchArm {
+                    pattern: HirPattern::Variant {
+                        id: rils_frontend::semantic::VariantId {
+                            owner: result_owner,
+                            index: 0,
+                            native: Some(rils_builtins::SumBranch::Ok),
+                        },
+                        fields: Some(vec![HirPattern::Binding(ok_local)]),
+                    },
+                    guard: None,
+                    expression: HirExpression::Local {
+                        local: ok_local,
+                        span,
+                    },
+                    span,
+                },
+                HirMatchArm {
+                    pattern: HirPattern::Variant {
+                        id: rils_frontend::semantic::VariantId {
+                            owner: result_owner,
+                            index: 1,
+                            native: Some(rils_builtins::SumBranch::Err),
+                        },
+                        fields: Some(vec![HirPattern::Binding(err_local)]),
+                    },
+                    guard: None,
+                    expression: HirExpression::Block {
+                        statements: vec![HirStatement::Return {
+                            value: Some(HirExpression::ResultErr {
+                                value: Box::new(converted_err),
+                                result_type: full_return_ty,
+                                span,
+                            }),
+                            span,
+                        }],
+                        result_type: (*ok_ty).clone(),
+                        span,
+                    },
+                    span,
+                },
+            ],
+            result_type: (*ok_ty).clone(),
+            span,
+        })
     }
 }
