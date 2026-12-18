@@ -1767,7 +1767,22 @@ fn std_env_module_functions_and_var_error_contract() {
     );
     assert_eq!(
         builtin_module_members("std::env"),
-        &["VarError", "args", "current_dir", "temp_dir", "var", "vars"]
+        &[
+            "VarError",
+            "arch",
+            "args",
+            "current_dir",
+            "current_exe",
+            "dll_extension",
+            "dll_prefix",
+            "dll_suffix",
+            "exe_suffix",
+            "family",
+            "os",
+            "temp_dir",
+            "var",
+            "vars",
+        ]
     );
     assert!(
         rils_builtins::builtin_module_documentation("std::env").is_some(),
@@ -1778,11 +1793,42 @@ fn std_env_module_functions_and_var_error_contract() {
         "standard host capabilities must include `std::env`"
     );
 
-    for name in ["args", "var", "vars", "current_dir", "temp_dir"] {
+    for name in [
+        "args",
+        "var",
+        "vars",
+        "current_dir",
+        "current_exe",
+        "temp_dir",
+    ] {
         let path = format!("std::env::{name}");
         let decl = builtin(&path).unwrap_or_else(|| panic!("missing `{path}`"));
         assert_eq!(decl.kind, BuiltinKind::Function);
         assert_eq!(decl.backend, BuiltinBackend::Host("std::env"));
+        assert!(
+            decl.signature.is_some(),
+            "`{path}` must declare a signature"
+        );
+        assert!(
+            !decl.documentation.is_empty(),
+            "`{path}` must declare documentation"
+        );
+    }
+
+    for name in [
+        "os",
+        "family",
+        "arch",
+        "exe_suffix",
+        "dll_prefix",
+        "dll_suffix",
+        "dll_extension",
+    ] {
+        let path = format!("std::env::{name}");
+        let decl = builtin(&path).unwrap_or_else(|| panic!("missing `{path}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Runtime);
+        assert_eq!(rils_builtins::native_symbol_capability(&path), None);
         assert!(
             decl.signature.is_some(),
             "`{path}` must declare a signature"
@@ -2205,11 +2251,12 @@ fn core_path_std_path_and_fs_path_queries_contract() {
         assert_eq!(rils_builtins::native_symbol_capability(func), None);
     }
 
-    // New `std::fs` path-probing helpers are gated by `std::fs`.
+    // New `std::fs` path-probing and recursive removal helpers are gated by `std::fs`.
     for func in [
         "std::fs::is_file",
         "std::fs::is_dir",
         "std::fs::canonicalize",
+        "std::fs::remove_dir_all",
     ] {
         let decl = builtin(func).unwrap_or_else(|| panic!("missing `{func}`"));
         assert_eq!(decl.kind, BuiltinKind::Function);

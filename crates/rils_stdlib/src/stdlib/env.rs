@@ -8,6 +8,8 @@ use rils_syntax::{
     format::{FormatKind, FormatSpec},
 };
 
+pub mod context;
+
 /// Scoped host overrides for `std::env` queries, avoiding process-wide mutation.
 #[derive(Clone, Debug, Default)]
 pub struct EnvConfig {
@@ -149,9 +151,37 @@ mod native {
     pub fn temp_dir() -> String {
         std::env::temp_dir().to_string_lossy().into_owned().into()
     }
+
+    /// Returns the full filesystem path of the current running executable.
+    #[rils_fn]
+    pub fn current_exe() -> Result<String, rils_stdlib::stdlib::io::Error> {
+        match std::env::current_exe() {
+            Ok(path) => match path.to_str() {
+                Some(text) => Result::Ok(String::from(text)),
+                None => Result::Err(io_error(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "current executable path is not valid UTF-8",
+                ))),
+            },
+            Err(cause) => Result::Err(io_error(cause)),
+        }
+    }
 }
 
-pub use native::{args, current_dir, temp_dir, var, vars};
+#[decl_rils(std::env)]
+#[rils_context_entry(std::env::os, rils_stdlib::stdlib::env::context::os)]
+#[rils_context_entry(std::env::family, rils_stdlib::stdlib::env::context::family)]
+#[rils_context_entry(std::env::arch, rils_stdlib::stdlib::env::context::arch)]
+#[rils_context_entry(std::env::exe_suffix, rils_stdlib::stdlib::env::context::exe_suffix)]
+#[rils_context_entry(std::env::dll_prefix, rils_stdlib::stdlib::env::context::dll_prefix)]
+#[rils_context_entry(std::env::dll_suffix, rils_stdlib::stdlib::env::context::dll_suffix)]
+#[rils_context_entry(
+    std::env::dll_extension,
+    rils_stdlib::stdlib::env::context::dll_extension
+)]
+mod platform_entries {}
+
+pub use native::{args, current_dir, current_exe, temp_dir, var, vars};
 pub use var_error::VarError;
 
 fn is_var_error(ty: &Type) -> bool {

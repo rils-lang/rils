@@ -99,6 +99,12 @@ mod native {
         convert(path, std::fs::remove_dir(path))
     }
 
+    /// Removes a directory and all of its contents recursively.
+    #[rils_fn]
+    pub fn remove_dir_all(path: &str) -> Result<(), rils_stdlib::stdlib::io::Error> {
+        convert(path, std::fs::remove_dir_all(path))
+    }
+
     /// Lists directory entries.
     #[rils_fn]
     pub fn read_dir(path: &str) -> Result<Vec<String>, rils_stdlib::stdlib::io::Error> {
@@ -121,5 +127,5 @@ mod native {
 
 pub use native::{
     append, canonicalize, create_dir_all, is_dir, is_file, read_dir, read_to_string, remove_dir,
-    remove_file, try_exists, write,
+    remove_dir_all, remove_file, try_exists, write,
 };
