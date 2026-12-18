@@ -5,7 +5,6 @@ fn print_usage() {
     println!();
     println!("Usage:");
     println!("  rils run tools/rils-scripts -- <SCRIPT> [ARGS...]");
-    println!("  rils run tools/rils-scripts/src/bin/<script>.rils -- [ARGS...]");
     println!();
     println!("Scripts:");
     println!("  release-rils   build release artifacts and optionally publish crates");

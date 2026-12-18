@@ -1,8 +1,0 @@
-let raw_args = std::env::args();
-let mut forwarded: Vec<string> = Vec::new();
-let mut i = 1usize;
-while i < raw_args.len() {
-    forwarded.push(raw_args[i].clone());
-    i = i + 1usize;
-}
-rils_scripts::release_rils::run(&forwarded)
