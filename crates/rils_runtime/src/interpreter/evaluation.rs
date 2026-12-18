@@ -443,10 +443,14 @@ impl Interpreter {
                 }
                 let left = self.evaluate(left, environment.clone())?;
                 let right = self.evaluate(right, environment.clone())?;
+                let is_shift = matches!(operator, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
                 if let Some((trait_name, method)) =
                     rils_builtins::binary_operator_contract(*operator)
                     && !Type::of_value(&left).is_some_and(|ty| {
-                        ty.is_numeric() && Type::of_value(&right).as_ref() == Some(&ty)
+                        ty.is_numeric()
+                            && Type::of_value(&right).as_ref() == Some(&ty)
+                            && (!is_shift
+                                || ty == Type::Integer(rils_frontend::types::IntegerType::U32))
                     })
                     && let Some(rhs) = Type::of_value(&right)
                 {

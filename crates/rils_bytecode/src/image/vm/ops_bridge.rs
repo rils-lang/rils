@@ -734,6 +734,9 @@ impl VirtualMachine<'_> {
                 let a = unsafe { *left_ptr.cast::<bool>() };
                 let b = unsafe { *right_ptr.cast::<bool>() };
                 let res = match operator {
+                    BinaryOp::BitAnd => Some(a & b),
+                    BinaryOp::BitOr => Some(a | b),
+                    BinaryOp::BitXor => Some(a ^ b),
                     BinaryOp::Equal => Some(a == b),
                     BinaryOp::NotEqual => Some(a != b),
                     BinaryOp::Less => Some(!a && b),
@@ -746,6 +749,38 @@ impl VirtualMachine<'_> {
                     unsafe { ptr::write(dst_ptr.cast::<bool>(), r) };
                     return Ok(());
                 }
+            }
+            (VmLayoutKind::Integer(kind), VmLayoutKind::Integer(IntegerType::U32))
+                if matches!(operator, BinaryOp::ShiftLeft | BinaryOp::ShiftRight) =>
+            {
+                let shift = unsafe { ptr::read(right_ptr.cast::<u32>()) };
+                macro_rules! raw_shift {
+                    ($t:ty) => {{
+                        let a = unsafe { ptr::read(left_ptr.cast::<$t>()) };
+                        let r = match operator {
+                            BinaryOp::ShiftLeft => a.checked_shl(shift),
+                            BinaryOp::ShiftRight => a.checked_shr(shift),
+                            _ => unreachable!(),
+                        }
+                        .ok_or_else(|| BytecodeError::new("integer overflow", span))?;
+                        unsafe { ptr::write(dst_ptr.cast::<$t>(), r) };
+                    }};
+                }
+                match kind {
+                    IntegerType::I8 => raw_shift!(i8),
+                    IntegerType::I16 => raw_shift!(i16),
+                    IntegerType::I32 => raw_shift!(i32),
+                    IntegerType::I64 => raw_shift!(i64),
+                    IntegerType::I128 => raw_shift!(i128),
+                    IntegerType::Isize => raw_shift!(isize),
+                    IntegerType::U8 => raw_shift!(u8),
+                    IntegerType::U16 => raw_shift!(u16),
+                    IntegerType::U32 => raw_shift!(u32),
+                    IntegerType::U64 => raw_shift!(u64),
+                    IntegerType::U128 => raw_shift!(u128),
+                    IntegerType::Usize => raw_shift!(usize),
+                }
+                return Ok(());
             }
             (VmLayoutKind::Char, VmLayoutKind::Char) => {
                 let a = unsafe { ptr::read(left_ptr.cast::<char>()) };

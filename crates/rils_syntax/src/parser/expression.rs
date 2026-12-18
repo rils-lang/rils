@@ -95,7 +95,7 @@ impl Parser<'_> {
     }
 
     pub(super) fn comparison(&mut self) -> Result<Expr, ParseError> {
-        let mut expression = self.term()?;
+        let mut expression = self.bitwise_or()?;
         loop {
             let operator = if self.take(&TokenKind::Greater).is_some() {
                 BinaryOp::Greater
@@ -105,6 +105,45 @@ impl Parser<'_> {
                 BinaryOp::Less
             } else if self.take(&TokenKind::LessEqual).is_some() {
                 BinaryOp::LessEqual
+            } else {
+                break;
+            };
+            expression = self.binary(expression, operator, Self::bitwise_or)?;
+        }
+        Ok(expression)
+    }
+
+    pub(super) fn bitwise_or(&mut self) -> Result<Expr, ParseError> {
+        let mut expression = self.bitwise_xor()?;
+        while self.take(&TokenKind::Pipe).is_some() {
+            expression = self.binary(expression, BinaryOp::BitOr, Self::bitwise_xor)?;
+        }
+        Ok(expression)
+    }
+
+    pub(super) fn bitwise_xor(&mut self) -> Result<Expr, ParseError> {
+        let mut expression = self.bitwise_and()?;
+        while self.take(&TokenKind::Caret).is_some() {
+            expression = self.binary(expression, BinaryOp::BitXor, Self::bitwise_and)?;
+        }
+        Ok(expression)
+    }
+
+    pub(super) fn bitwise_and(&mut self) -> Result<Expr, ParseError> {
+        let mut expression = self.shift()?;
+        while self.take(&TokenKind::Ampersand).is_some() {
+            expression = self.binary(expression, BinaryOp::BitAnd, Self::shift)?;
+        }
+        Ok(expression)
+    }
+
+    pub(super) fn shift(&mut self) -> Result<Expr, ParseError> {
+        let mut expression = self.term()?;
+        loop {
+            let operator = if self.take_adjacent_pair(&TokenKind::Less) {
+                BinaryOp::ShiftLeft
+            } else if self.take_adjacent_pair(&TokenKind::Greater) {
+                BinaryOp::ShiftRight
             } else {
                 break;
             };

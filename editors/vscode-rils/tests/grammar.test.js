@@ -253,3 +253,23 @@ test("TextMate path rules leave crate, super, and self to keyword highlighting",
   assert.ok(new RegExp(keywordRule.match, "u").test("super"));
   assert.ok(new RegExp(selfRule.match, "u").test("self"));
 });
+
+test("TextMate operator and trait rules highlight bitwise operators and core::ops traits", () => {
+  const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
+  const opRule = grammar.repository.operators.patterns.find(
+    rule => rule.name === "keyword.operator.rils"
+  );
+  const typeRule = grammar.repository.types.patterns.find(
+    rule => rule.name === "entity.name.type.rils"
+  );
+  assert.ok(opRule && typeRule);
+  const opPattern = new RegExp(opRule.match, "u");
+  for (const op of ["&", "|", "^", "!"]) {
+    assert.ok(opPattern.test(op), `expected operator rule to match \`${op}\``);
+  }
+  const typePattern = new RegExp(typeRule.match, "u");
+  for (const traitName of ["BitAnd", "BitOr", "BitXor", "Shl", "Shr"]) {
+    assert.ok(typePattern.test(traitName), `expected type rule to match \`${traitName}\``);
+  }
+});

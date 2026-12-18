@@ -1,0 +1,119 @@
+use core::ops::{BitAnd, BitOr, BitXor, Shl, Shr};
+
+struct Flags {
+    bits: u32,
+}
+
+impl BitAnd for Flags {
+    type Output = Flags;
+    fn bitand(self, rhs: Flags) -> Flags {
+        Flags { bits: self.bits & rhs.bits }
+    }
+}
+
+impl BitOr for Flags {
+    type Output = Flags;
+    fn bitor(self, rhs: Flags) -> Flags {
+        Flags { bits: self.bits | rhs.bits }
+    }
+}
+
+impl BitXor for Flags {
+    type Output = Flags;
+    fn bitxor(self, rhs: Flags) -> Flags {
+        Flags { bits: self.bits ^ rhs.bits }
+    }
+}
+
+impl Shl<u32> for Flags {
+    type Output = Flags;
+    fn shl(self, rhs: u32) -> Flags {
+        Flags { bits: self.bits << rhs }
+    }
+}
+
+impl Shr<u32> for Flags {
+    type Output = Flags;
+    fn shr(self, rhs: u32) -> Flags {
+        Flags { bits: self.bits >> rhs }
+    }
+}
+
+fn xor_pair<T: BitXor<Output = T>>(a: T, b: T) -> T {
+    a ^ b
+}
+
+fn test_primitives() -> bool {
+    // Unsuffixed literal inference with bitwise, shift, and unary `!`
+    let inv_u8: u8 = !0;
+    assert!(inv_u8 == 255u8);
+    let inv_i16: i16 = !0;
+    assert!(inv_i16 == -1i16);
+    let shifted_u64: u64 = 1 << 40;
+    assert!(shifted_u64 == 1_099_511_627_776u64);
+    let shifted_back: u64 = shifted_u64 >> 40;
+    assert!(shifted_back == 1u64);
+    let masked_u16: u16 = 0xabcd & 0x00ff;
+    assert!(masked_u16 == 0x00cdu16);
+
+    // Signed arithmetic right shift vs unsigned logical right shift
+    assert!((-16i8 >> 2) == -4i8);
+    assert!((-1i64 >> 63) == -1i64);
+    assert!((240u8 >> 2) == 60u8);
+    assert!((0x8000_0000u32 >> 31) == 1u32);
+
+    // Trait method and UFCS parity
+    let a: u32 = 0b1100_1010u32;
+    let b: u32 = 0b1010_0110u32;
+    assert!((a & b) == a.bitand(b) && (a & b) == <u32 as BitAnd>::bitand(a, b));
+    assert!((a | b) == a.bitor(b) && (a | b) == <u32 as BitOr>::bitor(a, b));
+    assert!((a ^ b) == a.bitxor(b) && (a ^ b) == <u32 as BitXor>::bitxor(a, b));
+    assert!((a << 3) == a.shl(3u32) && (a << 3) == <u32 as Shl<u32>>::shl(a, 3u32));
+    assert!((a >> 2) == a.shr(2u32) && (a >> 2) == <u32 as Shr<u32>>::shr(a, 2u32));
+
+    // Rust precedence: shift > & > ^ > | > comparison > equality
+    let x: i32 = 6;
+    assert!(x & 1 == 0);
+    assert!(x & 2 == 2);
+    assert!((1i32 << 2 + 1) == 8i32);
+    assert!((16i32 >> 1 + 1) == 4i32);
+    assert!((1i32 | 2i32 & 0i32) == 1i32);
+    assert!((3i32 ^ 1i32 & 0i32) == 3i32);
+    assert!((1i32 | 3i32 ^ 1i32) == 3i32);
+    assert!((1i32 | 2i32) < 4i32);
+
+    // Coexistence with nested generics `>>` and UFCS `< <T as ...>`
+    let mut nested: Vec<Option<i32>> = Vec::<Option<i32>>::new();
+    nested.push(Some(1 << 4));
+    assert!(nested.len() == 1);
+    assert!(1i32 < <i32 as core::ops::Add>::add(1i32, 2i32));
+
+    // Bool bitwise operators (non-short-circuiting)
+    let mut touched = 0i32;
+    let rhs_false = {
+        touched = touched + 1;
+        false
+    };
+    assert!((false & rhs_false) == false);
+    assert!(touched == 1);
+    assert!((true & true) == true);
+    assert!((true | false) == true);
+    assert!((false | false) == false);
+    assert!((true ^ true) == false);
+    assert!((true ^ false) == true);
+    assert!(<bool as BitXor>::bitxor(true, false));
+
+    // Custom struct & generic bounded call
+    let f1 = Flags { bits: 0b0101u32 };
+    let f2 = Flags { bits: 0b0011u32 };
+    assert!((f1 & f2).bits == 0b0001u32);
+    assert!((Flags { bits: 0b0101u32 } | Flags { bits: 0b0011u32 }).bits == 0b0111u32);
+    assert!(xor_pair(Flags { bits: 0b0101u32 }, Flags { bits: 0b0011u32 }).bits == 0b0110u32);
+    assert!((Flags { bits: 1u32 } << 5u32).bits == 32u32);
+    assert!((Flags { bits: 32u32 } >> 3u32).bits == 4u32);
+    assert!(xor_pair(0x0fu8, 0xffu8) == 0xf0u8);
+
+    true
+}
+
+test_primitives()

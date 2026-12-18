@@ -161,16 +161,63 @@ impl Inferencer<'_> {
                 self.record_compatible_type(expression, &expected);
             }
             (
+                Expr::Unary {
+                    operator: crate::ast::UnaryOp::Not,
+                    operand,
+                    ..
+                },
+                _,
+            ) if expected.is_integer() || expected == Type::Bool => {
+                self.apply_expected_type_mode(operand, &expected, false);
+                self.record_compatible_type(expression, &expected);
+            }
+            (
                 Expr::Binary {
                     left,
-                    operator,
+                    operator: crate::ast::BinaryOp::ShiftLeft | crate::ast::BinaryOp::ShiftRight,
                     right,
                     ..
                 },
                 _,
-            ) if (expected.is_integer() || expected.is_float())
-                && rils_builtins::binary_operator_contract(*operator).is_some() =>
-            {
+            ) if expected.is_integer() => {
+                self.apply_expected_type_mode(left, &expected, false);
+                self.apply_expected_type_mode(
+                    right,
+                    &Type::Integer(crate::types::IntegerType::U32),
+                    false,
+                );
+                self.record_compatible_type(expression, &expected);
+            }
+            (
+                Expr::Binary {
+                    left,
+                    operator:
+                        crate::ast::BinaryOp::BitAnd
+                        | crate::ast::BinaryOp::BitOr
+                        | crate::ast::BinaryOp::BitXor,
+                    right,
+                    ..
+                },
+                _,
+            ) if expected.is_integer() || expected == Type::Bool => {
+                self.apply_expected_type_mode(left, &expected, false);
+                self.apply_expected_type_mode(right, &expected, false);
+                self.record_compatible_type(expression, &expected);
+            }
+            (
+                Expr::Binary {
+                    left,
+                    operator:
+                        crate::ast::BinaryOp::Add
+                        | crate::ast::BinaryOp::Subtract
+                        | crate::ast::BinaryOp::Multiply
+                        | crate::ast::BinaryOp::Divide
+                        | crate::ast::BinaryOp::Remainder,
+                    right,
+                    ..
+                },
+                _,
+            ) if expected.is_integer() || expected.is_float() => {
                 self.apply_expected_type_mode(left, &expected, false);
                 self.apply_expected_type_mode(right, &expected, false);
                 self.record_compatible_type(expression, &expected);

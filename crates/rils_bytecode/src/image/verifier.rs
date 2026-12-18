@@ -658,6 +658,7 @@ impl BytecodeModule {
                 Instruction::FloatBinary {
                     destination,
                     left,
+                    operator,
                     right,
                     ..
                 } => {
@@ -667,6 +668,19 @@ impl BytecodeModule {
                     {
                         return Err(BytecodeError::new(
                             "invalid float binary operands",
+                            instruction.span,
+                        ));
+                    }
+                    if matches!(
+                        operator,
+                        BinaryOp::BitAnd
+                            | BinaryOp::BitOr
+                            | BinaryOp::BitXor
+                            | BinaryOp::ShiftLeft
+                            | BinaryOp::ShiftRight
+                    ) {
+                        return Err(BytecodeError::new(
+                            "invalid float binary operator",
                             instruction.span,
                         ));
                     }

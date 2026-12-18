@@ -88,6 +88,11 @@ mod native {
                 Multiply => ArithmeticResult::Number(<Self as ::core::ops::Mul>::mul(self, right)),
                 Divide => ArithmeticResult::Number(self.__rils_try_Div_div(right)?),
                 Remainder => ArithmeticResult::Number(self.__rils_try_Rem_rem(right)?),
+                BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => {
+                    return Err(
+                        "bitwise operators are not supported on floating-point values".into(),
+                    );
+                }
                 Greater => ArithmeticResult::Bool(::core::cmp::PartialOrd::gt(&self.0, &right.0)),
                 GreaterEqual => {
                     ArithmeticResult::Bool(::core::cmp::PartialOrd::ge(&self.0, &right.0))

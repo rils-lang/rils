@@ -244,6 +244,27 @@ impl Parser<'_> {
         Some(token.clone())
     }
 
+    pub(super) fn take_adjacent_pair(&mut self, kind: &TokenKind) -> bool {
+        let Some(first) = self.stream.cursor_at(self.position).peek() else {
+            return false;
+        };
+        if &first.kind != kind {
+            return false;
+        }
+        let Some(second) = self.stream.cursor_at(self.position + 1).peek() else {
+            return false;
+        };
+        if &second.kind != kind {
+            return false;
+        }
+        if first.span.source != second.span.source || first.span.end != second.span.start {
+            return false;
+        }
+        self.advance();
+        self.advance();
+        true
+    }
+
     pub(super) fn check(&self, kind: &TokenKind) -> bool {
         self.stream.cursor_at(self.position).check(kind)
     }

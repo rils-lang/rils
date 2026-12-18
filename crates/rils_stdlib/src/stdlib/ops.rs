@@ -3,7 +3,10 @@
 use rils_stdlib_macros::decl_rils;
 
 pub mod arithmetic;
-pub use arithmetic::{RilsAdd, RilsDiv, RilsMul, RilsRem, RilsSub};
+pub use arithmetic::{
+    RilsAdd, RilsBitAnd, RilsBitOr, RilsBitXor, RilsDiv, RilsMul, RilsRem, RilsShl, RilsShr,
+    RilsSub,
+};
 pub mod unary;
 pub use unary::{RilsNeg, RilsNot};
 
