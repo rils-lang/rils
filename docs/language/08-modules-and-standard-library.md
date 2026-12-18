@@ -363,6 +363,8 @@ fn load(path: &str) -> Result<string, Error> {
 | 函数 | 返回类型 |
 | --- | --- |
 | `read_to_string(path: &str)` | `Result<string, Error>` |
+| `read(path: &str)` | `Result<Vec<u8>, Error>`，读取文件原始字节 |
+| `copy(from: &str, to: &str)` | `Result<u64, Error>`，复制文件内容与权限并返回复制字节数 |
 | `write(path: &str, text: &str)` | `Result<(), Error>` |
 | `append(path: &str, text: &str)` | `Result<(), Error>` |
 | `try_exists(path: &str)` | `Result<bool, Error>` |

@@ -264,6 +264,8 @@ true
         "std::fs::is_file(\"a\")",
         "std::fs::is_dir(\"a\")",
         "std::fs::canonicalize(\"a\")",
+        "std::fs::read(\"a\")",
+        "std::fs::copy(\"a\", \"b\")",
         "std::fs::remove_dir_all(\"a\")",
     ] {
         let compiled_denied = compile(denied).unwrap();
@@ -287,12 +289,20 @@ true
         );
     }
 
-    // Verify `std::fs::remove_dir_all` removes nested trees with `&PathBuf` via Deref.
+    // Verify `std::fs::read`, `std::fs::copy`, and `std::fs::remove_dir_all` with `&PathBuf` via Deref.
     let remove_dir_source = format!(
         r#"
 use std::path::PathBuf;
-let target = PathBuf::from("{dir_literal}").join("sub");
+let root = PathBuf::from("{dir_literal}");
+let target = root.join("sub");
+let src_file = target.join("note.txt");
+let copied_file = target.join("note-copy.txt");
 assert!(std::fs::is_dir(&target));
+let bytes = std::fs::read(&src_file).unwrap();
+assert!(!bytes.is_empty());
+let copied_len = std::fs::copy(&src_file, &copied_file).unwrap();
+assert!(copied_len == (bytes.len() as u64));
+assert!(std::fs::read(&copied_file).unwrap() == bytes);
 std::fs::remove_dir_all(&target).unwrap();
 assert!(!std::fs::is_dir(&target));
 true
