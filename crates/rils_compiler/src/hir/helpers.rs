@@ -445,12 +445,13 @@ impl<'a> FunctionLowerer<'a> {
     }
 
     pub(super) fn resolve_iterator_type(&self, iterable_type: &Type) -> Type {
-        if let Some(Type::Function { return_type, .. }) =
-            rils_frontend::standard_library::builtin_trait_member_type(
-                "IntoIterator",
-                iterable_type,
-                "into_iter",
-            )
+        if !matches!(iterable_type, Type::Reference { .. })
+            && let Some(Type::Function { return_type, .. }) =
+                rils_frontend::standard_library::builtin_trait_member_type(
+                    "IntoIterator",
+                    iterable_type,
+                    "into_iter",
+                )
             && return_type.is_concrete_type()
         {
             return self.resolved_signature_type(&return_type);

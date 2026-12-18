@@ -46,6 +46,10 @@ let mut point: Point = Point {
     x: 3.0,
     y: 4.0,
 };
+// 同名局部变量可使用字段初始化简写（结构体与记录枚举变体均支持）：
+let x = 1.0;
+let y = 2.0;
+let short = Point { x, y };
 
 println!("{}", point.x);
 point.x = 10.0;
@@ -160,7 +164,7 @@ let values: [i32; 3] = [7, 8, 9];
 let result = first(&values);
 ```
 
-数组和切片可调用 `len()`、`is_empty()`、`contains()`、`get()`、`get_mut()`、`first()`、`first_mut()`、`last()`、`last_mut()`、`iter()`、`iter_mut()` 与 `to_vec()`（要求 `T: Clone`，克隆元素构造新 `Vec<T>`）；固定数组 `[T; N]` 还提供 `as_slice() -> &[T]` 与 `as_mut_slice() -> &mut [T]`，`[string]` / `[&str]` 与 `[string; N]` / `[&str; N]` 还提供 `join(separator: &str) -> string`。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。拥有型数组 `[T; N]` 实现消费式 `IntoIterator<Item = T>`；共享/可变切片 `&[T]` 与 `&mut [T]` 分别实现借用式 `IntoIterator<Item = &T, IntoIter = Iter<&T>>` 与 `IntoIterator<Item = &mut T, IntoIter = Iter<&mut T>>`，可直接用于 `for x in slice` 或 `slice.into_iter()`（对 `&[T; N]` 仍拒绝消费式 `into_iter()`，需使用 `iter()` 或 `as_slice()`）。
+数组和切片可调用 `len()`、`is_empty()`、`contains()`、`get()`、`get_mut()`、`first()`、`first_mut()`、`last()`、`last_mut()`、`iter()`、`iter_mut()` 与 `to_vec()`（要求 `T: Clone`，克隆元素构造新 `Vec<T>`）；固定数组 `[T; N]` 还提供 `as_slice() -> &[T]` 与 `as_mut_slice() -> &mut [T]`，`[string]` / `[&str]` 与 `[string; N]` / `[&str; N]` 还提供 `join(separator: &str) -> string`。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。拥有型数组 `[T; N]` 实现消费式 `IntoIterator<Item = T>`；共享/可变切片 `&[T]`、`&mut [T]` 与固定数组引用 `&[T; N]`、`&mut [T; N]`，以及 `&Vec<T>`/`&mut Vec<T>`、`&HashMap<K, V>`/`&mut HashMap<K, V>`、`&BTreeMap<K, V>`/`&mut BTreeMap<K, V>`、`&VecDeque<T>`/`&mut VecDeque<T>`、`&HashSet<T>`、`&BTreeSet<T>` 与 `&BinaryHeap<T>` 均实现了借用式 `IntoIterator`，可直接用于 `for x in &collection` / `for x in &mut collection`（在循环体内遵守词法借用与独占可变借用约束）。
 
 数组和切片的成员分别来自标准库声明，不继承 `Vec` 的成员；`push()`、`clear()`、`truncate()` 等改变长度的方法不可用于数组或切片。固定数组的元素布局和长度保持不变。
 

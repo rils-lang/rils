@@ -256,7 +256,12 @@ impl FunctionLowerer<'_> {
                 }
             }
             Type::Reference { inner, .. } => {
-                if matches!(inner.as_ref(), Type::Slice(_)) && ty.is_concrete_type() {
+                if ty.is_concrete_type()
+                    && (matches!(inner.as_ref(), Type::Slice(_))
+                        || self
+                            .declaration_types
+                            .implements_trait(ty, "core::iter::IntoIterator"))
+                {
                     self.generated.observe_concrete_type(ty);
                     self.generated
                         .concrete_types

@@ -98,15 +98,15 @@ impl Interpreter {
         {
             return self.call_user_function_with_types(function, arguments, span, expected, &[]);
         }
-        if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
-            return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
-        }
         if let Some(selector) = callee.as_callable::<TraitMethodSelector>()
             && let Some(receiver) = arguments.first()
             && let Some(function) =
                 self.selected_builtin_impl_function(&selector, receiver, span)?
         {
             return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
+        if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
+            return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
         }
         if let Some(method) = callee.as_callable::<crate::value::BuiltinBoundMethod>()
             && matches!(method.method, BuiltinMethod::Native(symbol) if crate::runtime_builtins::requires_owned_native_call(symbol))

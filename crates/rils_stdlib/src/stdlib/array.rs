@@ -197,6 +197,26 @@ mod native {
             out
         }
     }
+
+    #[rils_source_impl]
+    impl<T, const N: usize> core::iter::IntoIterator for &[T; N] {
+        type Item = &T;
+        type IntoIter = core::iter::Iter<&T>;
+        /// Borrows each element of the array as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&T> {
+            self.iter()
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T, const N: usize> core::iter::IntoIterator for &mut [T; N] {
+        type Item = &mut T;
+        type IntoIter = core::iter::Iter<&mut T>;
+        /// Mutably borrows each element of the array as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&mut T> {
+            self.iter_mut()
+        }
+    }
 }
 
 pub use native::Array;
