@@ -21,14 +21,13 @@ fn cli_app() -> App {
         .flag("allow-dirty", "", "allow uncommitted files for a local trial run")
         .flag("publish", "", "publish all workspace packages with publish metadata to crates.io")
         .flag("plan", "", "print version, publish order, and artifact directory without building")
+        .flag("self-test", "", "run internal release-rils self-tests")
 }
 
-fn load_workspace_metadata(
-    root: &PathBuf,
-    cargo: &str,
+fn parse_workspace_metadata(
+    stdout: &str,
 ) -> Result<(PathBuf, HashMap<string, PackageInfo>), string> {
-    let stdout = run_command(root, cargo, &["metadata", "--format-version", "1", "--no-deps"], true)?;
-    let doc = json::parse(&stdout)?;
+    let doc = json::parse(stdout)?;
     let root_id = doc.root();
 
     let Some(target_str) = doc.get_str(root_id, "target_directory") else {
@@ -95,6 +94,14 @@ fn load_workspace_metadata(
         return Err("workspace has no publishable packages".to_string());
     }
     Ok((target_dir, publishable))
+}
+
+fn load_workspace_metadata(
+    root: &PathBuf,
+    cargo: &str,
+) -> Result<(PathBuf, HashMap<string, PackageInfo>), string> {
+    let stdout = run_command(root, cargo, &["metadata", "--format-version", "1", "--no-deps"], true)?;
+    parse_workspace_metadata(&stdout)
 }
 
 fn workspace_version(packages: &HashMap<string, PackageInfo>) -> Result<string, string> {
@@ -243,6 +250,58 @@ fn wait_for_crate(curl: &str, package: &str, version: &str) -> Result<(), string
     ))
 }
 
+fn run_self_tests() -> Result<(), string> {
+    // 1. publish_order ignores dev-dependency cycles.
+    let dev_cycle_json = r#"{
+        "target_directory": "/tmp/target",
+        "packages": [
+            {
+                "name": "core_lib",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "app_lib", "path": "../app_lib", "kind": "dev"}]
+            },
+            {
+                "name": "app_lib",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "core_lib", "path": "../core_lib", "kind": null}]
+            }
+        ]
+    }"#;
+    let (_, dev_pkgs) = parse_workspace_metadata(dev_cycle_json)?;
+    let order = publish_order(&dev_pkgs)?;
+    assert!(order.len() == 2 && order[0] == "core_lib" && order[1] == "app_lib");
+
+    // 2. publish_order rejects normal dependency cycles.
+    let normal_cycle_json = r#"{
+        "target_directory": "/tmp/target",
+        "packages": [
+            {
+                "name": "a",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "b", "path": "../b", "kind": null}]
+            },
+            {
+                "name": "b",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "a", "path": "../a", "kind": null}]
+            }
+        ]
+    }"#;
+    let (_, cycle_pkgs) = parse_workspace_metadata(normal_cycle_json)?;
+    let err = match publish_order(&cycle_pkgs) {
+        Ok(_) => return Err("expected dependency cycle error".to_string()),
+        Err(msg) => msg,
+    };
+    assert!(err.contains("dependency cycle"));
+
+    println!("release_rils_tests ok");
+    Ok(())
+}
+
 pub fn run(args: &Vec<string>) -> Result<(), string> {
     let matches = match cli_app().parse(args)? {
         ParseOutcome::Help(text) => {
@@ -251,6 +310,9 @@ pub fn run(args: &Vec<string>) -> Result<(), string> {
         }
         ParseOutcome::Matched(matches) => matches,
     };
+    if matches.flag("self-test") {
+        return run_self_tests();
+    }
     let allow_dirty = matches.flag("allow-dirty");
     let publish = matches.flag("publish");
     let plan_only = matches.flag("plan");
