@@ -637,4 +637,28 @@ fn cross_file_reexport_and_dependency_crate_docs_work_end_to_end() {
             && crate_hover.contains("Dep crate root documentation."),
         "{crate_hover}"
     );
+
+    // 8. Private `mod hidden;` hover uses `mod hidden` (not `module hidden`), matching `pub mod sub;`.
+    let private_mod_hover = hover_text(
+        &server,
+        &dep_lib_uri,
+        &dep_lib_text,
+        dep_lib_text.find("mod hidden;").unwrap() + "mod ".len() + 1,
+    );
+    assert_eq!(
+        private_mod_hover, "```rils\nmod hidden\n```",
+        "{private_mod_hover}"
+    );
+    let public_mod_hover = hover_text(
+        &server,
+        &dep_lib_uri,
+        &dep_lib_text,
+        dep_lib_text.find("pub mod sub;").unwrap() + "pub mod ".len() + 1,
+    );
+    assert!(
+        public_mod_hover.starts_with("```rils\npub mod sub\n```")
+            && public_mod_hover.contains("Outer submodule doc.")
+            && public_mod_hover.contains("Inner submodule documentation."),
+        "{public_mod_hover}"
+    );
 }

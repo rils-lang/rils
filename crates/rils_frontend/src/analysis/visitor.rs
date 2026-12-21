@@ -113,6 +113,7 @@ impl Analyzer {
                     );
                 }
                 self.define(name, *name_span, SymbolKind::Module);
+                self.set_last_detail(format!("mod {name}"));
                 if let Some(statements) = statements {
                     self.module_path.push(name.clone());
                     self.with_scope(*span, |analyzer| analyzer.module_statements(statements));
@@ -489,12 +490,9 @@ impl Analyzer {
         if let Some(visibility) = visibility
             && let Some(symbol) = self.result.symbols.get_mut(first_symbol)
             && symbol.is_definition
+            && let Some(detail) = &mut symbol.detail
         {
-            if let Some(detail) = &mut symbol.detail {
-                *detail = format!("{visibility} {detail}");
-            } else if symbol.kind == SymbolKind::Module {
-                symbol.detail = Some(format!("{visibility} mod {}", symbol.name));
-            }
+            *detail = format!("{visibility} {detail}");
         }
     }
 
