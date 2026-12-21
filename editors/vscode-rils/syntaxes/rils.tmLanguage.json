@@ -16,7 +16,8 @@
     {"include": "#types"},
     {"include": "#functions"},
     {"include": "#operators"},
-    {"include": "#punctuation"}
+    {"include": "#punctuation"},
+    {"include": "#identifiers"}
   ],
   "repository": {
     "attributes": {
@@ -431,6 +432,14 @@
         {
           "name": "punctuation.section.brackets.rils",
           "match": "[\\[\\]]"
+        }
+      ]
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "variable.other.rils",
+          "match": "\\b[_\\p{L}][_\\p{L}\\p{N}]*\\b"
         }
       ]
     }

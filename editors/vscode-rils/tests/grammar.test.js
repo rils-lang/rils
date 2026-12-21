@@ -295,3 +295,17 @@ test("TextMate comment rules highlight outer /// and inner //! doc comments whil
     assert.ok(linePattern.test(sample), `line comment rule should match \`${sample}\``);
   }
 });
+
+test("TextMate fallback identifier rule highlights bare identifiers such as crate names", () => {
+  const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
+  assert.deepEqual(grammar.patterns[grammar.patterns.length - 1], {
+    include: "#identifiers",
+  });
+  const [identRule] = grammar.repository.identifiers.patterns;
+  assert.equal(identRule.name, "variable.other.rils");
+  const identPattern = new RegExp(`^(?:${identRule.match})$`, "u");
+  for (const sample of ["toml", "json", "cli", "manifest", "_tmp_1"]) {
+    assert.ok(identPattern.test(sample), `identifier rule should match \`${sample}\``);
+  }
+});
