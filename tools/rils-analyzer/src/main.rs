@@ -54,6 +54,7 @@ fn project_session_name(project: &Project) -> String {
 mod builtin_documents;
 mod completion;
 mod doc_comments;
+mod doc_links;
 mod inlay_hints;
 mod navigation;
 mod rename;

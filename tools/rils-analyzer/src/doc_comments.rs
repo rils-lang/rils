@@ -21,7 +21,8 @@ impl Server {
             return None;
         }
         let text = self.source_text(def_span.source)?;
-        extract_outer_doc(text, def_span, kind)
+        let raw = extract_outer_doc(text, def_span, kind)?;
+        Some(self.render_doc_markdown(def_span.source, raw))
     }
 
     /// Resolve Markdown documentation for a `SelectedMethod`, preferring built-in
@@ -60,12 +61,14 @@ impl Server {
     ) -> Option<String> {
         let outer = decl_span.and_then(|span| self.symbol_doc(SymbolKind::Module, span));
         let inner = target_source
-            .and_then(|source| self.source_text(source))
-            .and_then(extract_inner_file_doc)
+            .and_then(|source| {
+                let raw = extract_inner_file_doc(self.source_text(source)?)?;
+                Some(self.render_doc_markdown(source, raw))
+            })
             .or_else(|| {
                 decl_span.and_then(|span| {
-                    self.source_text(span.source)
-                        .and_then(|text| extract_inner_module_doc(text, span))
+                    let raw = extract_inner_module_doc(self.source_text(span.source)?, span)?;
+                    Some(self.render_doc_markdown(span.source, raw))
                 })
             });
         combine_docs(outer, inner)
@@ -85,7 +88,8 @@ impl Server {
             .find(|module| module.path == crate_name)
             .and_then(|module| module.source)?;
         let text = self.source_text(source)?;
-        extract_inner_file_doc(text)
+        let raw = extract_inner_file_doc(text)?;
+        Some(self.render_doc_markdown(source, raw))
     }
 
     /// Resolve documentation for a module `SymbolOccurrence` (such as `mod foo;`
@@ -119,13 +123,17 @@ impl Server {
         }
         let outer = decl_span.and_then(|span| self.symbol_doc(SymbolKind::Module, span));
         let inner = target_source
-            .and_then(|source| self.source_text(source))
-            .and_then(extract_inner_file_doc)
-            .or(standalone_inner)
+            .and_then(|source| {
+                let raw = extract_inner_file_doc(self.source_text(source)?)?;
+                Some(self.render_doc_markdown(source, raw))
+            })
+            .or_else(|| {
+                standalone_inner.map(|raw| self.render_doc_markdown(SourceId::UNKNOWN, raw))
+            })
             .or_else(|| {
                 decl_span.and_then(|span| {
-                    self.source_text(span.source)
-                        .and_then(|text| extract_inner_module_doc(text, span))
+                    let raw = extract_inner_module_doc(self.source_text(span.source)?, span)?;
+                    Some(self.render_doc_markdown(span.source, raw))
                 })
             });
         combine_docs(outer, inner)

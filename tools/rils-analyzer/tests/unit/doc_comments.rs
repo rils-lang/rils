@@ -398,7 +398,7 @@ fn cross_file_reexport_and_dependency_crate_docs_work_end_to_end() {
         concat!(
             "//! Dep crate root documentation.\n",
             "//!\n",
-            "//! Provides `Item` and `sub`.\n",
+            "//! Provides [`Item`], [`Item::scale`], [`sub::compute`], and [`UnresolvedType`].\n",
             "\n",
             "mod hidden;\n",
             "/// Outer submodule doc.\n",
@@ -462,7 +462,7 @@ fn cross_file_reexport_and_dependency_crate_docs_work_end_to_end() {
     server.load_workspace().unwrap();
     let main_uri = path_to_file_uri(&app_main_path);
 
-    // 1. Dependency crate root `dep` hover includes `//!` crate doc.
+    // 1. Dependency crate root `dep` hover includes `//!` crate doc and resolves intra-doc links.
     let dep_hover = hover_text(
         &server,
         &main_uri,
@@ -472,7 +472,13 @@ fn cross_file_reexport_and_dependency_crate_docs_work_end_to_end() {
     assert!(
         dep_hover.contains("```rils\ndep\n```")
             && dep_hover.contains("Dep crate root documentation.")
-            && dep_hover.contains("Provides `Item` and `sub`."),
+            && dep_hover.contains("[`Item`](file://")
+            && dep_hover.contains("hidden.rils#L")
+            && dep_hover.contains("[`Item::scale`](file://")
+            && dep_hover.contains("[`sub::compute`](file://")
+            && dep_hover.contains("sub.rils#L")
+            && dep_hover.contains("`UnresolvedType`")
+            && !dep_hover.contains("[`UnresolvedType`]"),
         "{dep_hover}"
     );
 

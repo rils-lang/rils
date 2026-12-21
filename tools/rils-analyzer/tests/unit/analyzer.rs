@@ -2633,6 +2633,12 @@ fn hover_formats_dependency_methods_crates_and_parameters_cleanly() {
         crate_hover.contains("Pure-Rils TOML parser"),
         "expected `//!` crate doc comment on `toml`, got:\n{crate_hover}"
     );
+    assert!(
+        crate_hover.contains("[`TomlDoc`](file://")
+            && crate_hover.contains("dom.rils#L")
+            && !crate_hover.contains("[`TomlDoc`] "),
+        "expected intra-doc link `[`TomlDoc`]` to resolve to a clickable `file://` link, got:\n{crate_hover}"
+    );
 
     // 3. Function parameter hover omits the leading `parameter ` word (at both def & use).
     let param_def_hover = hover_at("pub fn run(args: &Vec<string>)", "pub fn run(".len() + 1);
