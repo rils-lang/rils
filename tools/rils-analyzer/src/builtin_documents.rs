@@ -162,6 +162,17 @@ impl Server {
         }
 
         let export = self.resolve_qualified_module_export(doc, offset, &resolved)?;
+        let is_dependency_root = export.module_path.is_empty()
+            && self
+                .project_for_source(doc.source_id)
+                .and_then(|project| self.project_semantics(project))
+                .is_some_and(|index| index.module_graph().is_dependency_package(&export.name));
+        if is_dependency_root {
+            return Some((
+                super::navigation::hover_contents(None, &export.name, ""),
+                span,
+            ));
+        }
         let context = (!export.module_path.is_empty()).then(|| export.module_path.clone());
         Some((
             super::navigation::hover_contents(context, &format!("mod {}", export.name), ""),

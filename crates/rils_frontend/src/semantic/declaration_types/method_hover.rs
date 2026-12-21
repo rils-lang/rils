@@ -309,7 +309,12 @@ impl DeclarationTypeResolver {
         if let Type::Named { name, .. } = target
             && self.is_declared_type(name)
         {
-            return if name.starts_with("crate::") {
+            return if name.starts_with("crate::")
+                || name
+                    .split("::")
+                    .next()
+                    .is_some_and(|first| self.is_dependency_package(first))
+            {
                 name.clone()
             } else {
                 format!("crate::{name}")

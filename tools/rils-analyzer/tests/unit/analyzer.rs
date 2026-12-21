@@ -2555,6 +2555,87 @@ fn workspace_rils_scripts_project_has_no_analyzer_diagnostics() {
 }
 
 #[test]
+fn hover_formats_dependency_methods_crates_and_parameters_cleanly() {
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .unwrap();
+    let scripts_dir = repository.join("tools/rils-scripts");
+    let (connection, _client) = Connection::memory();
+    let mut server = Server {
+        connection,
+        documents: HashMap::new(),
+        workspace_documents: HashSet::new(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: workspace_projects(&scripts_dir).unwrap(),
+        compilation: CompilationSession::default(),
+        next_source_id: 1,
+    };
+    server.load_workspace().unwrap();
+
+    let uri = server
+        .documents
+        .keys()
+        .find(|uri| uri.ends_with("/generate_test_suites.rils"))
+        .expect("generate_test_suites.rils loaded in workspace")
+        .clone();
+    let text = server.documents[&uri].text.clone();
+    // Ensure hover preparation runs as it does for an open document.
+    server
+        .open_document(uri.clone(), text.clone(), Some(1))
+        .expect("open generate_test_suites.rils");
+
+    let hover_at = |needle: &str, extra: usize| -> String {
+        let offset = text
+            .find(needle)
+            .unwrap_or_else(|| panic!("missing `{needle}` in generate_test_suites.rils"))
+            + extra;
+        let [line, character] = position(&text, offset);
+        let response = server
+            .hover(&json!({
+                "textDocument": { "uri": uri },
+                "position": { "line": line, "character": character },
+            }))
+            .expect("hover request");
+        response["contents"]["value"]
+            .as_str()
+            .unwrap_or_else(|| panic!("expected hover markdown at `{needle}`, got {response}"))
+            .to_owned()
+    };
+
+    // 1. Method on an external dependency type must not be prefixed with `crate::`.
+    let method_hover = hover_at("manifest.get_str(", "manifest.".len() + 2);
+    assert!(
+        method_hover.starts_with("```rils\ntoml::dom::TomlDoc\n```"),
+        "expected `toml::dom::TomlDoc` owner without `crate::`, got:\n{method_hover}"
+    );
+    assert!(
+        !method_hover.contains("crate::toml"),
+        "unexpected `crate::toml` in method hover:\n{method_hover}"
+    );
+
+    // 2. External dependency crate hover shows only the crate identifier itself.
+    let crate_hover = hover_at("toml::parse(", 2);
+    assert_eq!(
+        crate_hover, "```rils\ntoml\n```",
+        "expected bare crate ident hover, got:\n{crate_hover}"
+    );
+
+    // 3. Function parameter hover omits the leading `parameter ` word (at both def & use).
+    let param_def_hover = hover_at("pub fn run(args: &Vec<string>)", "pub fn run(".len() + 1);
+    assert_eq!(
+        param_def_hover, "```rils\nargs: &Vec<string>\n```",
+        "expected parameter def hover without `parameter `, got:\n{param_def_hover}"
+    );
+    let param_use_hover = hover_at("cli_app().parse(args)", "cli_app().parse(".len() + 1);
+    assert_eq!(
+        param_use_hover, "```rils\nargs: &Vec<string>\n```",
+        "expected parameter use hover without `parameter `, got:\n{param_use_hover}"
+    );
+}
+
+#[test]
 fn loads_binary_host_manifest_from_initialization_options() {
     let mut contract = HostContract::new();
     contract

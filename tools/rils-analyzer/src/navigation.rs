@@ -386,6 +386,12 @@ impl Server {
             }
             return Ok(Value::Null);
         };
+        if let Some(crate_name) = self.dependency_crate_hover_name(document.source_id, symbol) {
+            return Ok(json!({
+                "contents": hover_contents(None, &crate_name, ""),
+                "range": range(&document.text, symbol.span)
+            }));
+        }
         if symbol.kind == SymbolKind::Module
             && symbol.definition_span.is_none()
             && let Some((contents, span)) = self.qualified_module_hover(document, offset, true)
@@ -472,7 +478,7 @@ impl Server {
                     function_declaration(&symbol.name, inferred)
                 }
                 (_, Some(inferred)) if symbol.kind == SymbolKind::Parameter => {
-                    format!("parameter {}: {inferred}", symbol.name)
+                    format!("{}: {inferred}", symbol.name)
                 }
                 (_, Some(inferred)) if symbol.kind == SymbolKind::Variable => {
                     format!("let {}: {inferred}", symbol.name)
@@ -569,6 +575,25 @@ impl Server {
             .and_then(|declaration| declaration.enum_definition.as_ref())
             .filter(|definition| definition.variants.contains_key(variant))
             .map(|_| owner.to_owned())
+    }
+
+    fn dependency_crate_hover_name(
+        &self,
+        current_source: SourceId,
+        symbol: &SymbolOccurrence,
+    ) -> Option<String> {
+        if symbol.kind != SymbolKind::Module {
+            return None;
+        }
+        let project = self.project_for_source(current_source)?;
+        let index = self.project_semantics(project)?;
+        let candidate = symbol
+            .detail
+            .as_deref()
+            .and_then(|detail| detail.strip_prefix("module "))
+            .unwrap_or(symbol.name.as_str());
+        (!candidate.contains("::") && index.module_graph().is_dependency_package(candidate))
+            .then(|| candidate.to_owned())
     }
 
     fn hover_path(&self, current_source: SourceId, symbol: &SymbolOccurrence) -> Option<String> {
