@@ -164,3 +164,191 @@ fn noncopy_composite_result_payload_uses_native_layout() {
         }
     }
 }
+
+#[test]
+fn try_operator_rejects_mismatched_carriers_and_invalid_uses_across_backends() {
+    for (label, source, expected_fragment) in [
+        (
+            "Result::Ok in Option function",
+            r#"
+                fn test() -> Option<()> {
+                    let value = Result::<(), ()>::Ok(());
+                    let inner = value?;
+                    Some(inner)
+                }
+                test()
+            "#,
+            "can only be used on `Result` in a function that returns `Result`, found return type `Option<()>`",
+        ),
+        (
+            "Result::Err in Option function",
+            r#"
+                fn test() -> Option<()> {
+                    let value = Result::<(), ()>::Err(());
+                    let _ = value?;
+                    Some(())
+                }
+                test()
+            "#,
+            "can only be used on `Result` in a function that returns `Result`, found return type `Option<()>`",
+        ),
+        (
+            "Option::Some in Result function",
+            r#"
+                fn test() -> Result<(), ()> {
+                    let value = Some(());
+                    let _ = value?;
+                    Ok(())
+                }
+                test()
+            "#,
+            "can only be used on `Option` in a function that returns `Option`, found return type `Result<(), ()>`",
+        ),
+        (
+            "Option::None in Result function",
+            r#"
+                fn test() -> Result<(), ()> {
+                    let value: Option<()> = None;
+                    let _ = value?;
+                    Ok(())
+                }
+                test()
+            "#,
+            "can only be used on `Option` in a function that returns `Option`, found return type `Result<(), ()>`",
+        ),
+        (
+            "Result in unit function",
+            r#"
+                fn test() -> () {
+                    let value = Result::<(), ()>::Ok(());
+                    let _ = value?;
+                }
+                test()
+            "#,
+            "can only be used on `Result` in a function that returns `Result`, found return type `()`",
+        ),
+        (
+            "Option in i32 function",
+            r#"
+                fn test() -> i32 {
+                    let value = Some(1);
+                    value?
+                }
+                test()
+            "#,
+            "can only be used on `Option` in a function that returns `Option`, found return type `i32`",
+        ),
+        (
+            "non-carrier operand",
+            r#"
+                fn test() -> Result<i32, string> {
+                    let x = 42;
+                    Ok(x?)
+                }
+                test()
+            "#,
+            "can only be applied to `Result` or `Option`, found `i32`",
+        ),
+        (
+            "top-level try outside function",
+            r#"
+                let value = Result::<i32, string>::Ok(1);
+                value?
+            "#,
+            "can only be used inside a function",
+        ),
+        (
+            "Result in type-aliased Option function",
+            r#"
+                type MaybeUnit = Option<()>;
+                fn test() -> MaybeUnit {
+                    let value = Result::<(), ()>::Ok(());
+                    let _ = value?;
+                    Some(())
+                }
+                test()
+            "#,
+            "can only be used on `Result` in a function that returns `Result`, found return type `Option<()>`",
+        ),
+        (
+            "Result in generic Option function",
+            r#"
+                fn test<T>() -> Option<T> {
+                    let value = Result::<(), ()>::Ok(());
+                    let _ = value?;
+                    None
+                }
+                test::<i32>()
+            "#,
+            "can only be used on `Result` in a function that returns `Result`, found return type `Option<T>`",
+        ),
+    ] {
+        let analysis = rils::analysis::analyze(source).expect("source parses");
+        assert!(
+            analysis
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains(expected_fragment)),
+            "{label}: expected analyzer diagnostic containing `{expected_fragment}`, got {:?}",
+            analysis.diagnostics
+        );
+        let compile_err = compile(source)
+            .err()
+            .unwrap_or_else(|| panic!("{label}: compile should fail"));
+        assert!(
+            compile_err.to_string().contains(expected_fragment),
+            "{label}: expected compile error containing `{expected_fragment}`, got `{compile_err}`"
+        );
+        let eval_err = eval_value(source).expect_err(&format!("{label}: eval should fail"));
+        assert!(
+            eval_err.to_string().contains(expected_fragment),
+            "{label}: expected eval error containing `{expected_fragment}`, got `{eval_err}`"
+        );
+    }
+}
+
+#[test]
+fn try_operator_supports_option_propagation_across_interpreter_vm_and_reloaded_bytecode() {
+    let source = r#"
+        fn parse_and_double(raw: Option<i32>) -> Option<i32> {
+            let n = raw?;
+            Some(n * 2)
+        }
+
+        fn greet(name: Option<string>) -> Option<string> {
+            let text = name?;
+            Some(format!("hi {}", text))
+        }
+
+        fn identity_opt<T>(value: Option<T>) -> Option<T> {
+            let inner = value?;
+            Some(inner)
+        }
+
+        fn inferred_opt(a: Option<i32>, b: Option<i32>) {
+            let x = a?;
+            let y = b?;
+            Some(x + y)
+        }
+
+        let r1 = parse_and_double(Some(21));
+        let r2 = parse_and_double(None);
+        let r3 = greet(Some("rils".to_string()));
+        let r4 = greet(None);
+        let r5 = identity_opt(Some(7));
+        let r6 = identity_opt::<i32>(None);
+        let r7 = inferred_opt(Some(10), Some(32));
+        let r8 = inferred_opt(Some(10), None);
+        format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", r1, r2, r3, r4, r5, r6, r7, r8)
+    "#;
+    let expected = "Some(42)|None|Some(\"hi rils\")|None|Some(7)|None|Some(42)|None";
+    let compiled = compile(source).unwrap();
+    let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+    for (backend, value) in [
+        ("interpreter", eval_value(source).unwrap()),
+        ("VM", compiled.execute_value().unwrap()),
+        ("loaded VM", loaded.execute_value().unwrap()),
+    ] {
+        assert_eq!(value.to_string(), expected, "mismatch in {backend}");
+    }
+}

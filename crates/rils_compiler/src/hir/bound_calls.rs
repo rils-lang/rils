@@ -757,13 +757,113 @@ impl<'a> FunctionLowerer<'a> {
             .map(|ty| self.resolved_signature_type(ty))
             .map(|ty| self.declaration_types.resolve_canonical(&ty));
 
-        let (Some(Type::Result(ok_ty, err_in)), Some(full_return_ty @ Type::Result(_, _))) =
-            (operand_ty, return_ty)
-        else {
-            return Ok(HirExpression::Try {
-                operand: Box::new(self.expression(operand)?),
-                span,
-            });
+        let (ok_ty, err_in, full_return_ty) = match (operand_ty, return_ty) {
+            (Some(Type::Option(some_ty)), Some(Type::Option(return_item_ty))) => {
+                let scrutinee_type = Type::Option(some_ty.clone());
+                let lowered_operand = self.expression(operand)?;
+                let some_local = self.mutable.len();
+                self.mutable.push(false);
+                self.local_types.push((*some_ty).clone());
+                let option_owner = self.nominal_type_id(
+                    &rils_frontend::semantic::NominalOwner::Builtin("Option"),
+                    span,
+                )?;
+                return Ok(HirExpression::Match {
+                    value: Box::new(lowered_operand),
+                    scrutinee_type,
+                    arms: vec![
+                        HirMatchArm {
+                            pattern: HirPattern::Variant {
+                                id: rils_frontend::semantic::VariantId {
+                                    owner: option_owner,
+                                    index: 1,
+                                    native: Some(rils_builtins::SumBranch::Some),
+                                },
+                                fields: Some(vec![HirPattern::Binding(some_local)]),
+                            },
+                            guard: None,
+                            expression: HirExpression::Local {
+                                local: some_local,
+                                span,
+                            },
+                            span,
+                        },
+                        HirMatchArm {
+                            pattern: HirPattern::Variant {
+                                id: rils_frontend::semantic::VariantId {
+                                    owner: option_owner,
+                                    index: 0,
+                                    native: Some(rils_builtins::SumBranch::None),
+                                },
+                                fields: None,
+                            },
+                            guard: None,
+                            expression: HirExpression::Block {
+                                statements: vec![HirStatement::Return {
+                                    value: Some(HirExpression::OptionNone {
+                                        item_type: (*return_item_ty).clone(),
+                                        span,
+                                    }),
+                                    span,
+                                }],
+                                result_type: (*some_ty).clone(),
+                                span,
+                            },
+                            span,
+                        },
+                    ],
+                    result_type: (*some_ty).clone(),
+                    span,
+                });
+            }
+            (Some(Type::Result(ok_ty, err_in)), Some(full_return_ty @ Type::Result(_, _))) => {
+                (ok_ty, err_in, full_return_ty)
+            }
+            (Some(Type::Result(_, _)), Some(other))
+                if !matches!(
+                    other,
+                    Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+                ) =>
+            {
+                return Err(CompileError::new(
+                    format!(
+                        "the `?` operator can only be used on `Result` in a function that returns `Result`, found return type `{other}`"
+                    ),
+                    span,
+                ));
+            }
+            (Some(Type::Option(_)), Some(other))
+                if !matches!(
+                    other,
+                    Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+                ) =>
+            {
+                return Err(CompileError::new(
+                    format!(
+                        "the `?` operator can only be used on `Option` in a function that returns `Option`, found return type `{other}`"
+                    ),
+                    span,
+                ));
+            }
+            (Some(other), _)
+                if !matches!(
+                    other,
+                    Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+                ) =>
+            {
+                return Err(CompileError::new(
+                    format!(
+                        "the `?` operator can only be applied to `Result` or `Option`, found `{other}`"
+                    ),
+                    span,
+                ));
+            }
+            _ => {
+                return Ok(HirExpression::Try {
+                    operand: Box::new(self.expression(operand)?),
+                    span,
+                });
+            }
         };
         let Type::Result(_, ref err_out) = full_return_ty else {
             unreachable!();

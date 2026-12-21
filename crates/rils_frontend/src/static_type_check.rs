@@ -527,59 +527,118 @@ impl<'a> Checker<'a> {
                 span,
             } => {
                 self.expression(object);
+                if self.return_types.is_empty() {
+                    let diagnostic = AnalysisDiagnostic::error(
+                        "the `?` operator can only be used inside a function",
+                        *span,
+                    );
+                    self.generic_type_diagnostics.push(diagnostic.clone());
+                    self.diagnostics.push(diagnostic);
+                    return;
+                }
                 let operand_ty = self.declaration_types.resolve_canonical(&self.ty(object));
                 let return_ty = self
                     .return_types
                     .last()
                     .and_then(|entry| entry.as_ref())
                     .map(|ty| self.declaration_types.resolve_canonical(ty));
-                if let (Type::Result(_, err_in), Some(Type::Result(_, err_out))) =
-                    (operand_ty, return_ty)
-                {
-                    let err_in = self.declaration_types.resolve_canonical(&err_in);
-                    let err_out = self.declaration_types.resolve_canonical(&err_out);
-                    let both_known = !matches!(
-                        err_in,
-                        Type::Unknown | Type::IntegerInference(_) | Type::FloatInference(_)
-                    ) && !matches!(
-                        err_out,
-                        Type::Unknown | Type::IntegerInference(_) | Type::FloatInference(_)
-                    );
-                    if both_known && err_in != err_out {
-                        let assumptions = self
-                            .generic_bounds
-                            .iter()
-                            .map(|(name, bounds)| {
-                                (
-                                    name.clone(),
-                                    Type::BoundVariable {
-                                        name: name.clone(),
-                                        bounds: bounds
-                                            .iter()
-                                            .map(|bound| self.syntax_type(bound))
-                                            .collect(),
-                                    },
-                                )
-                            })
-                            .collect();
-                        let check_in = err_in.substitute(&assumptions);
-                        let check_out = err_out.substitute(&assumptions);
-                        let required = Type::Named {
-                            name: "core::convert::From".into(),
-                            arguments: vec![check_in],
-                        };
-                        if self
-                            .declaration_types
-                            .trait_obligation(&check_out, &required)
-                            != crate::semantic::TraitObligation::Satisfied
+                match operand_ty {
+                    Type::Result(_, err_in) => match return_ty {
+                        Some(Type::Result(_, err_out)) => {
+                            let err_in = self.declaration_types.resolve_canonical(&err_in);
+                            let err_out = self.declaration_types.resolve_canonical(&err_out);
+                            let both_known = !matches!(
+                                err_in,
+                                Type::Unknown | Type::IntegerInference(_) | Type::FloatInference(_)
+                            ) && !matches!(
+                                err_out,
+                                Type::Unknown | Type::IntegerInference(_) | Type::FloatInference(_)
+                            );
+                            if both_known && err_in != err_out {
+                                let assumptions = self
+                                    .generic_bounds
+                                    .iter()
+                                    .map(|(name, bounds)| {
+                                        (
+                                            name.clone(),
+                                            Type::BoundVariable {
+                                                name: name.clone(),
+                                                bounds: bounds
+                                                    .iter()
+                                                    .map(|bound| self.syntax_type(bound))
+                                                    .collect(),
+                                            },
+                                        )
+                                    })
+                                    .collect();
+                                let check_in = err_in.substitute(&assumptions);
+                                let check_out = err_out.substitute(&assumptions);
+                                let required = Type::Named {
+                                    name: "core::convert::From".into(),
+                                    arguments: vec![check_in],
+                                };
+                                if self
+                                    .declaration_types
+                                    .trait_obligation(&check_out, &required)
+                                    != crate::semantic::TraitObligation::Satisfied
+                                {
+                                    let diagnostic = AnalysisDiagnostic::error(
+                                        format!(
+                                            "`?` cannot convert error type `{err_in}` into `{err_out}` (`{err_out}` does not implement `From<{err_in}>`)"
+                                        ),
+                                        *span,
+                                    );
+                                    self.generic_type_diagnostics.push(diagnostic.clone());
+                                    self.diagnostics.push(diagnostic);
+                                }
+                            }
+                        }
+                        Some(other)
+                            if !matches!(
+                                other,
+                                Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+                            ) =>
                         {
-                            self.diagnostics.push(AnalysisDiagnostic::error(
+                            let diagnostic = AnalysisDiagnostic::error(
                                 format!(
-                                    "`?` cannot convert error type `{err_in}` into `{err_out}` (`{err_out}` does not implement `From<{err_in}>`)"
+                                    "the `?` operator can only be used on `Result` in a function that returns `Result`, found return type `{other}`"
                                 ),
                                 *span,
-                            ));
+                            );
+                            self.generic_type_diagnostics.push(diagnostic.clone());
+                            self.diagnostics.push(diagnostic);
                         }
+                        _ => {}
+                    },
+                    Type::Option(_) => match return_ty {
+                        Some(Type::Option(_)) | None => {}
+                        Some(other)
+                            if !matches!(
+                                other,
+                                Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }
+                            ) =>
+                        {
+                            let diagnostic = AnalysisDiagnostic::error(
+                                format!(
+                                    "the `?` operator can only be used on `Option` in a function that returns `Option`, found return type `{other}`"
+                                ),
+                                *span,
+                            );
+                            self.generic_type_diagnostics.push(diagnostic.clone());
+                            self.diagnostics.push(diagnostic);
+                        }
+                        _ => {}
+                    },
+                    Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. } => {}
+                    other => {
+                        let diagnostic = AnalysisDiagnostic::error(
+                            format!(
+                                "the `?` operator can only be applied to `Result` or `Option`, found `{other}`"
+                            ),
+                            *span,
+                        );
+                        self.generic_type_diagnostics.push(diagnostic.clone());
+                        self.diagnostics.push(diagnostic);
                     }
                 }
             }
