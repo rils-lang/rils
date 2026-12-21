@@ -271,9 +271,14 @@ pub(super) fn rewrite_intra_doc_links(
             }
             continue;
         }
-        if let Some(opened) = opening_fence(line) {
-            fence = Some(opened);
-            out.push_str(line);
+        if let Some((fence_byte, fence_len)) = opening_fence(line) {
+            fence = Some((fence_byte, fence_len));
+            if line.trim().len() == fence_len {
+                out.push_str(line.trim_end());
+                out.push_str("rils");
+            } else {
+                out.push_str(line);
+            }
             continue;
         }
         rewrite_line(line, &defined_refs, &resolver, &mut out);
@@ -544,6 +549,13 @@ mod tests {
         assert!(
             rewritten.contains("```rils\nlet x = [`TomlDoc`];\n```"),
             "{rewritten}"
+        );
+
+        let bare_fence =
+            rewrite_intra_doc_links("Example:\n```\nlet a = 1;\n```\n```json\n{}\n```", |_| None);
+        assert_eq!(
+            bare_fence,
+            "Example:\n```rils\nlet a = 1;\n```\n```json\n{}\n```"
         );
     }
 

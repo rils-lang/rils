@@ -386,6 +386,15 @@ impl Server {
             }
             return Ok(Value::Null);
         };
+        if symbol.kind == SymbolKind::Module && symbol.name == "crate" {
+            let doc = self
+                .current_crate_doc(document.source_id)
+                .unwrap_or_default();
+            return Ok(json!({
+                "contents": hover_contents(None, "crate", &doc),
+                "range": range(&document.text, symbol.span)
+            }));
+        }
         if let Some(crate_name) = self.dependency_crate_hover_name(document.source_id, symbol) {
             let doc = self
                 .dependency_crate_doc(document.source_id, &crate_name)

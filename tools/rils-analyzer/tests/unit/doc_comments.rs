@@ -621,4 +621,20 @@ fn cross_file_reexport_and_dependency_crate_docs_work_end_to_end() {
             "expected `{expected_doc}` for `{needle}`: {sig}"
         );
     }
+
+    // 7. Hovering `crate` in `dep/src/lib.rils` omits the `module ` prefix and shows crate `//!` docs.
+    let dep_lib_uri = path_to_file_uri(&dep.join("src/lib.rils"));
+    let dep_lib_text = fs::read_to_string(dep.join("src/lib.rils")).unwrap();
+    let crate_hover = hover_text(
+        &server,
+        &dep_lib_uri,
+        &dep_lib_text,
+        dep_lib_text.find("crate::hidden").unwrap() + 1,
+    );
+    assert!(
+        crate_hover.starts_with("```rils\ncrate\n```")
+            && !crate_hover.contains("module crate")
+            && crate_hover.contains("Dep crate root documentation."),
+        "{crate_hover}"
+    );
 }

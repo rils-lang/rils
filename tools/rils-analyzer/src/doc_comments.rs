@@ -92,6 +92,29 @@ impl Server {
         Some(self.render_doc_markdown(source, raw))
     }
 
+    /// Extract inner `//!` crate documentation from the package root owning `current_source`.
+    pub(super) fn current_crate_doc(&self, current_source: SourceId) -> Option<String> {
+        let root_source = self
+            .project_for_source(current_source)
+            .and_then(|project| self.project_semantics(project))
+            .and_then(|index| {
+                let root_path = index
+                    .module(current_source)
+                    .and_then(|module| index.module_graph().package_name(module.id))
+                    .unwrap_or("");
+                index
+                    .module_graph()
+                    .modules()
+                    .find(|module| module.path == root_path)
+                    .and_then(|module| module.source)
+                    .or_else(|| index.entry_source())
+            })
+            .unwrap_or(current_source);
+        let text = self.source_text(root_source)?;
+        let raw = extract_inner_file_doc(text)?;
+        Some(self.render_doc_markdown(root_source, raw))
+    }
+
     /// Resolve documentation for a module `SymbolOccurrence` (such as `mod foo;`
     /// or `use crate::foo;`).
     pub(super) fn module_symbol_doc(
