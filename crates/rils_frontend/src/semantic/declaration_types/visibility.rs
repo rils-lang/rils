@@ -11,6 +11,7 @@ pub(super) struct StructFields {
 #[derive(Clone, Debug)]
 pub(super) struct DeclaredField {
     pub index: usize,
+    pub span: crate::Span,
     pub visibility: Visibility,
     pub scope: crate::exports::ExportVisibility,
 }

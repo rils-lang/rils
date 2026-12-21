@@ -72,6 +72,9 @@
 
 ### Added
 
+- `rils-analyzer` 与 VS Code 插件新增 Rust 风格 Markdown 文档注释支持（`///` 外部文档注释与 `//!` 内部文件/模块/包根文档注释）：
+  - 支持函数、固有与 trait 方法、`struct`、`enum`、`trait`、`type` 别名、结构体字段、枚举变体、`const`/`static`、用户宏、模块（合并 `mod` 外侧 `///` 与目标模块内侧 `//!`）以及外部依赖包根（`lib.rils` 顶部 `//!`）；自动跳过单行与多行 `#[...]` 属性、排除 `////` 注释与局部 `let`/参数，并按 Rustdoc 公共缩进规则保留 Markdown 标题、列表与代码块。
+  - 在同文件、跨文件、`pub use` 重导出及外部依赖包场景下，全面接入 Hover、补全（未限定、限定路径、点号成员/字段/trait、记录字面量字段、关联路径）与签名帮助；VS Code TextMate 语法同步高亮 `///` 与 `//!`（并排除 `////`）。
 - 新增整数与布尔位运算符 `&`、`|`、`^`、`<<`、`>>` 及对应 `core::ops::{BitAnd, BitOr, BitXor, Shl, Shr}` trait（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）：
   - **词法与 Rust 优先级**：新增 `^` 词法标记，保持 `<`/`>` 单标记并在表达式移位解析时按相邻 span 拼接 `<<`/`>>`（不破坏嵌套泛型 `Vec<Option<i32>>` 与 UFCS），优先级按 Rust 规则置于比较运算与加减之间（`<<`/`>>` > `&` > `^` > `|`）。
   - **全宽度整数与 `bool` 实现**：全部 12 种整数类型实现 `BitAnd`/`BitOr`/`BitXor` 与检查式 `Shl<u32>`/`Shr<u32>`（移位量无后缀字面量自动推导为 `u32`，移位量 `>= BITS` 统一报告 `integer overflow`），`bool` 实现非短路 `BitAnd`/`BitOr`/`BitXor`；同步补齐一元 `!` 对整数的期望类型传播（`let x: u8 = !0;`）、VM 跨宽度移位与 `bool` 位运算零装箱快路径、VS Code TextMate 语法高亮，并用原生位运算符简化 `tools/rils-scripts` 中的纯 Rils SHA-256。

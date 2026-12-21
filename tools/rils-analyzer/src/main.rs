@@ -53,6 +53,7 @@ fn project_session_name(project: &Project) -> String {
 
 mod builtin_documents;
 mod completion;
+mod doc_comments;
 mod inlay_hints;
 mod navigation;
 mod rename;
@@ -95,3 +96,7 @@ mod workspace_symbol_and_rename_tests;
 #[cfg(test)]
 #[path = "../tests/unit/explicit_mod_and_package_roots.rs"]
 mod explicit_mod_and_package_roots_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/doc_comments.rs"]
+mod doc_comment_tests;
