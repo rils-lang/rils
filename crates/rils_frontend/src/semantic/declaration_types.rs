@@ -648,6 +648,7 @@ impl DeclarationTypeResolver {
                                         field.name.clone(),
                                         visibility::DeclaredField {
                                             index,
+                                            span: field.span,
                                             visibility: field.visibility.clone(),
                                             scope,
                                         },

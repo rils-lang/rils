@@ -387,8 +387,11 @@ impl Server {
             return Ok(Value::Null);
         };
         if let Some(crate_name) = self.dependency_crate_hover_name(document.source_id, symbol) {
+            let doc = self
+                .dependency_crate_doc(document.source_id, &crate_name)
+                .unwrap_or_default();
             return Ok(json!({
-                "contents": hover_contents(None, &crate_name, ""),
+                "contents": hover_contents(None, &crate_name, &doc),
                 "range": range(&document.text, symbol.span)
             }));
         }
@@ -398,9 +401,12 @@ impl Server {
         {
             return Ok(json!({"contents": contents, "range": range(&document.text, span)}));
         }
-        if let Some(method) = analysis.method_hover(symbol.span) {
+        if let Some(method) = analysis.selected_method(symbol.span) {
+            let documentation = self
+                .selected_method_doc(document, method, &symbol.name)
+                .unwrap_or_default();
             return Ok(json!({
-                "contents": hover_contents(Some(method.owner.clone()), &method.detail, method.documentation),
+                "contents": hover_contents(Some(method.hover.owner.clone()), &method.hover.detail, &documentation),
                 "range": range(&document.text, symbol.span)
             }));
         }
@@ -504,11 +510,15 @@ impl Server {
         let source_docs;
         let documentation = if let Some(item) = declaration {
             item.documentation.trim()
-        } else if symbol.is_definition
-            && symbol.definition_span == Some(symbol.span)
-            && matches!(symbol.kind, SymbolKind::Type | SymbolKind::Trait)
-        {
-            source_docs = declaration_docs(&document.text, symbol.span);
+        } else if let Some(doc) = if symbol.kind == SymbolKind::Module {
+            self.module_symbol_doc(document.source_id, symbol)
+        } else {
+            symbol
+                .definition_span
+                .or(symbol.is_definition.then_some(symbol.span))
+                .and_then(|span| self.symbol_doc(symbol.kind, span))
+        } {
+            source_docs = doc;
             &source_docs
         } else {
             ""
@@ -681,30 +691,6 @@ pub(super) fn host_type_detail(declaration: &rils_host::HostTypeDeclaration) -> 
     // implementation inherits UnityEngine.Object. Keep the hover in
     // Rils terms and hide the managed class hierarchy.
     format!("struct {type_name}")
-}
-
-fn declaration_docs(text: &str, span: Span) -> String {
-    let Some((before, prefix)) = text[..span.start].rsplit_once('\n') else {
-        return String::new();
-    };
-    // A preceding doc comment belongs to the item starting this line, never an
-    // inline declaration or a generic parameter inside that item.
-    if !matches!(
-        prefix.split_whitespace().last(),
-        Some("struct" | "enum" | "trait" | "type")
-    ) || prefix.contains(['{', '}', ';'])
-    {
-        return String::new();
-    }
-    let mut lines: Vec<_> = before
-        .lines()
-        .rev()
-        .skip_while(|line| line.trim().starts_with("#[") && line.trim().ends_with(']'))
-        .map_while(|line| line.trim_start().strip_prefix("///"))
-        .map(|doc| doc.strip_prefix(' ').unwrap_or(doc))
-        .collect();
-    lines.reverse();
-    lines.join("\n")
 }
 
 pub(super) fn hover_contents(

@@ -168,14 +168,22 @@ impl Server {
                 .and_then(|project| self.project_semantics(project))
                 .is_some_and(|index| index.module_graph().is_dependency_package(&export.name));
         if is_dependency_root {
+            let crate_doc = self
+                .dependency_crate_doc(doc.source_id, &export.name)
+                .unwrap_or_default();
             return Some((
-                super::navigation::hover_contents(None, &export.name, ""),
+                super::navigation::hover_contents(None, &export.name, &crate_doc),
                 span,
             ));
         }
         let context = (!export.module_path.is_empty()).then(|| export.module_path.clone());
+        let module_doc = self.export_doc(doc.source_id, &export).unwrap_or_default();
         Some((
-            super::navigation::hover_contents(context, &format!("mod {}", export.name), ""),
+            super::navigation::hover_contents(
+                context,
+                &format!("mod {}", export.name),
+                &module_doc,
+            ),
             span,
         ))
     }

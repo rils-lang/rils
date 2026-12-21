@@ -1,15 +1,29 @@
 //! Module completion consumes the same export graph as name analysis.
 use super::*;
 
+pub(super) struct ProjectCompletionQuery<'a> {
+    pub(super) current_source: SourceId,
+    pub(super) exports: &'a rils_frontend::exports::ExportTable,
+    pub(super) declarations: Option<&'a DeclarationTypeResolver>,
+    pub(super) current: &'a [String],
+    pub(super) qualifier: &'a str,
+    pub(super) member_prefix: &'a str,
+}
+
 pub(super) fn add_project_completions(
-    exports: &rils_frontend::exports::ExportTable,
-    declarations: Option<&DeclarationTypeResolver>,
-    current: &[String],
-    qualifier: &str,
-    member_prefix: &str,
+    server: &Server,
+    query: &ProjectCompletionQuery<'_>,
     module_names: &mut HashSet<String>,
     items: &mut Vec<Value>,
 ) {
+    let ProjectCompletionQuery {
+        current_source,
+        exports,
+        declarations,
+        current,
+        qualifier,
+        member_prefix,
+    } = *query;
     let path = qualifier
         .split("::")
         .filter(|part| !part.is_empty())
@@ -49,10 +63,14 @@ pub(super) fn add_project_completions(
             SymbolKind::Type => 22,
             _ => 6,
         };
-        items.push(json!({
+        let mut item = json!({
             "label": export.name, "filterText": export.name, "insertText": export.name,
             "kind": kind, "detail": export.detail,
             "sortText": format!("1_{}", export.name),
-        }));
+        });
+        if let Some(doc) = server.export_doc(current_source, export) {
+            item["documentation"] = doc_comments::markdown_doc(&doc);
+        }
+        items.push(item);
     }
 }

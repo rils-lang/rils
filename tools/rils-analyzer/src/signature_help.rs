@@ -20,7 +20,7 @@ impl Server {
         };
         let current_analysis = analysis(document).or_else(|| recovered.map(|view| &view.analysis));
         if context.is_macro {
-            if let Some(response) = macro_signature_help(
+            if let Some(response) = self.macro_signature_help(
                 current_analysis,
                 document.source_id,
                 &document.text,
@@ -30,13 +30,15 @@ impl Server {
             }
             return Ok(Value::Null);
         }
+        let declarations = recovered
+            .map(|view| &view.declarations)
+            .or_else(|| self.completion_declarations(document));
         let selected = context.callee.and_then(|(start, end)| {
             let span = Span::in_source(document.source_id, start, end);
             let method = current_analysis?.selected_method(span)?;
-            Some((
-                document.text.get(start..end)?.to_owned(),
-                method.signature.clone(),
-            ))
+            let name = document.text.get(start..end)?;
+            let doc = self.selected_method_doc(document, method, name);
+            Some((name.to_owned(), method.signature.clone(), doc))
         });
         let signatures = if let Some(method) = selected {
             vec![method]
@@ -47,6 +49,9 @@ impl Server {
             context.open,
         ) {
             signatures
+                .into_iter()
+                .map(|(name, signature)| (name, signature, None))
+                .collect()
         } else if let Some((name, signature)) = current_analysis
             .and_then(|analysis| {
                 bound_signature_at_call(analysis, document.source_id, &document.text, context.open)
@@ -65,9 +70,6 @@ impl Server {
                 })
             })
             .or_else(|| {
-                let declarations = recovered
-                    .map(|view| &view.declarations)
-                    .or_else(|| self.completion_declarations(document));
                 current_analysis.and_then(|analysis| {
                     builtin_signature_at_call(
                         analysis,
@@ -79,13 +81,20 @@ impl Server {
                 })
             })
         {
-            vec![(name, signature)]
+            let doc = self.call_signature_doc(
+                current_analysis,
+                declarations,
+                document.source_id,
+                &document.text,
+                &context,
+            );
+            vec![(name, signature, doc)]
         } else {
             return Ok(Value::Null);
         };
         let active_signature = signatures
             .iter()
-            .position(|(_, signature)| {
+            .position(|(_, signature, _)| {
                 signature
                     .parameters
                     .as_ref()
@@ -104,7 +113,7 @@ impl Server {
         };
         let signature_items = signatures
             .iter()
-            .map(|(name, signature)| {
+            .map(|(name, signature, doc)| {
                 let labels = signature
                     .parameters
                     .as_ref()
@@ -112,10 +121,14 @@ impl Server {
                     .flatten()
                     .map(ToString::to_string)
                     .collect::<Vec<_>>();
-                json!({
+                let mut item = json!({
                     "label": signature_declaration(name, signature),
                     "parameters": labels.iter().map(|label| json!({ "label": label })).collect::<Vec<_>>()
-                })
+                });
+                if let Some(doc) = doc {
+                    item["documentation"] = doc_comments::markdown_doc(doc);
+                }
+                item
             })
             .collect::<Vec<_>>();
         Ok(json!({
@@ -204,6 +217,65 @@ impl Server {
             })
             .collect::<Vec<_>>();
         (!signatures.is_empty()).then_some(signatures)
+    }
+
+    fn call_signature_doc(
+        &self,
+        analysis: Option<&DocumentAnalysis>,
+        declarations: Option<&DeclarationTypeResolver>,
+        source: SourceId,
+        text: &str,
+        context: &CallContext,
+    ) -> Option<String> {
+        let analysis = analysis?;
+        if let Some((start, end)) = context.callee
+            && let Some(symbol) = analysis.symbols.iter().find(|symbol| {
+                symbol.span.source == source && symbol.span.start <= start && end <= symbol.span.end
+            })
+        {
+            if let Some(doc) = symbol
+                .definition_span
+                .and_then(|span| self.symbol_doc(symbol.kind, span))
+            {
+                return Some(doc);
+            }
+            if let Some(rils_frontend::analysis::ExternalFunction::Builtin(path)) =
+                &symbol.external_function
+                && let Some(decl) = rils_builtins::builtin_function(path)
+                && !decl.documentation.trim().is_empty()
+            {
+                return Some(decl.documentation.trim().to_owned());
+            }
+        }
+        if let Some((_, rils_frontend::ResolvedCall::Definition(def_id))) = analysis
+            .typeck_results
+            .resolved_call_containing(source, context.open)
+            && let Some(def) = analysis.def_map.definition(*def_id)
+            && let Some(doc) = self.symbol_doc(def.kind, def.span)
+        {
+            return Some(doc);
+        }
+        if let Some(name) = identifier_before(text, context.open)
+            && let Some(dot) = text[..context.open]
+                .trim_end()
+                .len()
+                .checked_sub(name.len() + 1)
+            && text.as_bytes().get(dot) == Some(&b'.')
+        {
+            let mut candidates = analysis
+                .bound_trait_members_at(source, dot)
+                .iter()
+                .filter(|(_, member, _)| member == name);
+            if let Some((owner, member, _)) = candidates.next()
+                && candidates.next().is_none()
+                && let Some(span) =
+                    declarations.and_then(|decls| decls.trait_member_span(owner, member))
+                && let Some(doc) = self.symbol_doc(SymbolKind::Method, span)
+            {
+                return Some(doc);
+            }
+        }
+        None
     }
 }
 
@@ -563,123 +635,130 @@ fn active_call<'a>(tokens: impl Iterator<Item = &'a Token>) -> Option<CallContex
         })
 }
 
-fn macro_signature_help(
-    current_analysis: Option<&DocumentAnalysis>,
-    source: rils_frontend::SourceId,
-    text: &str,
-    context: &CallContext,
-) -> Option<Value> {
-    let (start, end) = context.callee?;
-    let name = text.get(start..end)?;
-    if let Some(declaration) = rils_builtins::macro_declaration(name)
-        && let Some(entry) = declaration.entry
-        && !entry.macro_signatures.is_empty()
-    {
-        let active_signature = if context.has_semicolon {
-            entry
+impl Server {
+    fn macro_signature_help(
+        &self,
+        current_analysis: Option<&DocumentAnalysis>,
+        source: rils_frontend::SourceId,
+        text: &str,
+        context: &CallContext,
+    ) -> Option<Value> {
+        let (start, end) = context.callee?;
+        let name = text.get(start..end)?;
+        if let Some(declaration) = rils_builtins::macro_declaration(name)
+            && let Some(entry) = declaration.entry
+            && !entry.macro_signatures.is_empty()
+        {
+            let active_signature = if context.has_semicolon {
+                entry
+                    .macro_signatures
+                    .iter()
+                    .position(|sig| sig.separator.contains(';'))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let active_sig = &entry.macro_signatures[active_signature];
+            let active_parameter = if active_sig.parameters.is_empty() {
+                0
+            } else if active_sig.separator.contains(';') {
+                usize::from(context.has_semicolon).min(active_sig.parameters.len() - 1)
+            } else {
+                context.argument.min(active_sig.parameters.len() - 1)
+            };
+            let doc = (!declaration.documentation.is_empty()).then_some(declaration.documentation);
+            let signatures = entry
                 .macro_signatures
                 .iter()
-                .position(|sig| sig.separator.contains(';'))
-                .unwrap_or(0)
-        } else {
-            0
-        };
-        let active_sig = &entry.macro_signatures[active_signature];
-        let active_parameter = if active_sig.parameters.is_empty() {
-            0
-        } else if active_sig.separator.contains(';') {
-            usize::from(context.has_semicolon).min(active_sig.parameters.len() - 1)
-        } else {
-            context.argument.min(active_sig.parameters.len() - 1)
-        };
-        let doc = (!declaration.documentation.is_empty()).then_some(declaration.documentation);
-        let signatures = entry
-            .macro_signatures
-            .iter()
-            .map(|sig| {
-                let (open, close) = sig.delimiters;
-                let label = format!(
-                    "macro {name}!{open}{}{close} -> {}",
-                    sig.parameters.join(sig.separator),
-                    sig.return_type
-                );
-                let mut item = json!({
-                    "label": label,
-                    "parameters": sig
-                        .parameters
-                        .iter()
-                        .map(|param| json!({ "label": param }))
-                        .collect::<Vec<_>>(),
-                });
-                if let Some(doc) = doc {
-                    item["documentation"] = json!({
-                        "kind": "markdown",
-                        "value": doc,
+                .map(|sig| {
+                    let (open, close) = sig.delimiters;
+                    let label = format!(
+                        "macro {name}!{open}{}{close} -> {}",
+                        sig.parameters.join(sig.separator),
+                        sig.return_type
+                    );
+                    let mut item = json!({
+                        "label": label,
+                        "parameters": sig
+                            .parameters
+                            .iter()
+                            .map(|param| json!({ "label": param }))
+                            .collect::<Vec<_>>(),
                     });
+                    if let Some(doc) = doc {
+                        item["documentation"] = json!({
+                            "kind": "markdown",
+                            "value": doc,
+                        });
+                    }
+                    item
+                })
+                .collect::<Vec<_>>();
+            return Some(json!({
+                "signatures": signatures,
+                "activeSignature": active_signature,
+                "activeParameter": active_parameter,
+            }));
+        }
+        // User-defined script macro in the current document: extract the first matcher header.
+        let def_span = current_analysis?.symbols.iter().find_map(|symbol| {
+            (symbol.kind == SymbolKind::Macro
+                && symbol.is_definition
+                && symbol.span.source == source
+                && symbol.name == name)
+                .then_some(symbol.span)
+        })?;
+        let rest = text.get(def_span.end..)?.trim_start();
+        let matcher_source = rest.strip_prefix('{').map_or(rest, str::trim_start);
+        let (open_ch, close_ch) = match matcher_source.chars().next()? {
+            '(' => ('(', ')'),
+            '[' => ('[', ']'),
+            '{' => ('{', '}'),
+            _ => return None,
+        };
+        let mut depth = 0usize;
+        let mut close_rel = None;
+        for (index, ch) in matcher_source.char_indices() {
+            if ch == open_ch {
+                depth += 1;
+            } else if ch == close_ch {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    close_rel = Some(index);
+                    break;
                 }
-                item
-            })
-            .collect::<Vec<_>>();
-        return Some(json!({
-            "signatures": signatures,
-            "activeSignature": active_signature,
-            "activeParameter": active_parameter,
-        }));
-    }
-    // User-defined script macro in the current document: extract the first matcher header.
-    let def_span = current_analysis?.symbols.iter().find_map(|symbol| {
-        (symbol.kind == SymbolKind::Macro
-            && symbol.is_definition
-            && symbol.span.source == source
-            && symbol.name == name)
-            .then_some(symbol.span)
-    })?;
-    let rest = text.get(def_span.end..)?.trim_start();
-    let matcher_source = rest.strip_prefix('{').map_or(rest, str::trim_start);
-    let (open_ch, close_ch) = match matcher_source.chars().next()? {
-        '(' => ('(', ')'),
-        '[' => ('[', ']'),
-        '{' => ('{', '}'),
-        _ => return None,
-    };
-    let mut depth = 0usize;
-    let mut close_rel = None;
-    for (index, ch) in matcher_source.char_indices() {
-        if ch == open_ch {
-            depth += 1;
-        } else if ch == close_ch {
-            depth = depth.saturating_sub(1);
-            if depth == 0 {
-                close_rel = Some(index);
-                break;
             }
         }
-    }
-    let close_rel = close_rel?;
-    let params_raw = matcher_source[1..close_rel].trim();
-    let parameters: Vec<String> = if params_raw.is_empty() {
-        Vec::new()
-    } else {
-        params_raw
-            .split(',')
-            .map(|part| part.trim().to_owned())
-            .filter(|part| !part.is_empty())
-            .collect()
-    };
-    let label = format!("macro {name}!{open_ch}{}{close_ch}", parameters.join(", "));
-    let active_parameter = if parameters.is_empty() {
-        0
-    } else {
-        context.argument.min(parameters.len() - 1)
-    };
-    Some(json!({
-        "signatures": [{
+        let close_rel = close_rel?;
+        let params_raw = matcher_source[1..close_rel].trim();
+        let parameters: Vec<String> = if params_raw.is_empty() {
+            Vec::new()
+        } else {
+            params_raw
+                .split(',')
+                .map(|part| part.trim().to_owned())
+                .filter(|part| !part.is_empty())
+                .collect()
+        };
+        let label = format!("macro {name}!{open_ch}{}{close_ch}", parameters.join(", "));
+        let active_parameter = if parameters.is_empty() {
+            0
+        } else {
+            context.argument.min(parameters.len() - 1)
+        };
+        let mut signature_item = json!({
             "label": label,
             "parameters": parameters.iter().map(|param| json!({ "label": param })).collect::<Vec<_>>(),
-        }],
-        "activeSignature": 0,
-        "activeParameter": active_parameter,
-    }))
+        });
+        if let Some(doc) = self.symbol_doc(SymbolKind::Macro, def_span) {
+            signature_item["documentation"] = doc_comments::markdown_doc(&doc);
+        }
+        Some(json!({
+            "signatures": [signature_item],
+            "activeSignature": 0,
+            "activeParameter": active_parameter,
+        }))
+    }
 }
 
 enum Delimiter {

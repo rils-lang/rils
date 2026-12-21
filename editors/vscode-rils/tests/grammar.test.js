@@ -273,3 +273,25 @@ test("TextMate operator and trait rules highlight bitwise operators and core::op
     assert.ok(typePattern.test(traitName), `expected type rule to match \`${traitName}\``);
   }
 });
+
+test("TextMate comment rules highlight outer /// and inner //! doc comments while excluding ////", () => {
+  const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
+  const [docRule, lineRule] = grammar.repository.comments.patterns;
+  assert.equal(docRule.name, "comment.line.documentation.rils");
+  assert.equal(lineRule.name, "comment.line.double-slash.rils");
+  const docPattern = new RegExp(`^(?:${docRule.match})$`, "u");
+  const linePattern = new RegExp(`^(?:${lineRule.match})$`, "u");
+
+  for (const sample of ["/// Outer doc", "///", "//! Inner doc", "//!"]) {
+    assert.ok(docPattern.test(sample), `expected doc comment rule to match \`${sample}\``);
+  }
+  for (const sample of ["//// Four slashes", "///// Five slashes", "// Regular comment"]) {
+    assert.equal(
+      docPattern.test(sample),
+      false,
+      `doc comment rule must not match \`${sample}\``
+    );
+    assert.ok(linePattern.test(sample), `line comment rule should match \`${sample}\``);
+  }
+});

@@ -49,8 +49,15 @@ impl Server {
             };
             let items = fields
                 .into_iter()
-                .filter(|(name, _)| name.starts_with(&prefix) && !slot.used.contains(name))
-                .map(|(name, detail)| declared_completion(&name, SymbolKind::Field, &detail))
+                .filter(|(name, _, _)| name.starts_with(&prefix) && !slot.used.contains(name))
+                .map(|(name, detail, span)| {
+                    let mut item = declared_completion(&name, SymbolKind::Field, &detail);
+                    attach_doc(
+                        &mut item,
+                        span.and_then(|span| self.symbol_doc(SymbolKind::Field, span)),
+                    );
+                    item
+                })
                 .collect::<Vec<_>>();
             return Ok(json!(items));
         }
@@ -118,26 +125,36 @@ impl Server {
                         || analysis.native_trait_members(receiver_type),
                         |c| c.native_traits.as_slice(),
                     );
-                    inherent_items.extend(
-                        inherent_slice
-                            .iter()
-                            .filter(|(name, _)| {
-                                name.starts_with(&member_prefix)
-                                    && active_declarations.is_none_or(|decls| {
-                                        decls
-                                            .inherent_method_access(
-                                                receiver_type,
-                                                name,
-                                                module_at(dot_offset),
-                                                document.source_id,
-                                            )
-                                            .is_none_or(|(_, visible)| visible)
-                                    })
-                            })
-                            .map(|(name, detail)| {
-                                json!({"label": detail, "filterText": name, "insertText": name, "kind": 2, "detail": detail})
-                            }),
-                    );
+                    inherent_items.extend(inherent_slice.iter().filter_map(|(name, detail)| {
+                        if !name.starts_with(&member_prefix) {
+                            return None;
+                        }
+                        let access = active_declarations.and_then(|decls| {
+                            decls.inherent_method_access(
+                                receiver_type,
+                                name,
+                                module_at(dot_offset),
+                                document.source_id,
+                            )
+                        });
+                        if access.is_some_and(|(_, visible)| !visible) {
+                            return None;
+                        }
+                        let mut item = json!({
+                            "label": detail,
+                            "filterText": name,
+                            "insertText": name,
+                            "kind": 2,
+                            "detail": detail,
+                        });
+                        let span = active_declarations
+                            .and_then(|decls| decls.inherent_method_span(receiver_type, name));
+                        attach_doc(
+                            &mut item,
+                            span.and_then(|span| self.symbol_doc(SymbolKind::Method, span)),
+                        );
+                        Some(item)
+                    }));
                     inherent_items.extend(
                         fields
                             .iter()
@@ -157,6 +174,17 @@ impl Server {
                                 };
                                 let mut item =
                                     declared_completion(name, SymbolKind::Field, &detail);
+                                if index.is_none() {
+                                    let span = active_declarations.and_then(|decls| {
+                                        decls.field_definition_span(receiver_type, name)
+                                    });
+                                    attach_doc(
+                                        &mut item,
+                                        span.and_then(|span| {
+                                            self.symbol_doc(SymbolKind::Field, span)
+                                        }),
+                                    );
+                                }
                                 if let Some(index) = index {
                                     item["sortText"] = json!(format!("{index:020}"));
                                 }
@@ -181,8 +209,20 @@ impl Server {
                                         decls.trait_completion_detail(owner, name, signature)
                                     })
                                     .unwrap_or_else(|| function_declaration(name, signature));
-                                json!({"label": label, "filterText": name, "insertText": name,
-                                "kind": 2, "detail": format!("{owner}::{name}")})
+                                let mut item = json!({
+                                    "label": label,
+                                    "filterText": name,
+                                    "insertText": name,
+                                    "kind": 2,
+                                    "detail": format!("{owner}::{name}"),
+                                });
+                                let span = active_declarations
+                                    .and_then(|decls| decls.trait_member_span(owner, name));
+                                attach_doc(
+                                    &mut item,
+                                    span.and_then(|span| self.symbol_doc(SymbolKind::Method, span)),
+                                );
+                                item
                             }),
                     );
                     inherent_items.extend(native_traits.iter().filter_map(|(owner, name)| {
@@ -350,6 +390,7 @@ impl Server {
                 )
             });
             let items = unqualified_completions(
+                self,
                 editor_analysis.or_else(|| {
                     recovered
                         .as_ref()
@@ -392,8 +433,12 @@ impl Server {
                 }
                 items
             })
-            .filter(|(name, _, _)| name.starts_with(&member_prefix))
-            .map(|(name, kind, detail)| declared_completion(&name, kind, &detail))
+            .filter(|(name, _, _, _)| name.starts_with(&member_prefix))
+            .map(|(name, kind, detail, span)| {
+                let mut item = declared_completion(&name, kind, &detail);
+                attach_doc(&mut item, span.and_then(|span| self.symbol_doc(kind, span)));
+                item
+            })
             .collect::<Vec<_>>();
         let resolved = editor_analysis.and_then(|analysis| {
             analysis.builtin_associated_owner_at(document.source_id, owner_end)
@@ -612,11 +657,15 @@ impl Server {
             &exports
         };
         crate::project_completion::add_project_completions(
-            completion_exports,
-            decls,
-            module_at(owner_end),
-            &qualifier,
-            &member_prefix,
+            self,
+            &crate::project_completion::ProjectCompletionQuery {
+                current_source: document.source_id,
+                exports: completion_exports,
+                declarations: decls,
+                current: module_at(owner_end),
+                qualifier: &qualifier,
+                member_prefix: &member_prefix,
+            },
             &mut module_names,
             &mut items,
         );
@@ -627,6 +676,7 @@ impl Server {
 }
 
 fn unqualified_completions(
+    server: &Server,
     document_analysis: Option<&DocumentAnalysis>,
     source_id: SourceId,
     source: &str,
@@ -701,6 +751,25 @@ fn unqualified_completions(
             if let Some(detail) = symbol.detail {
                 item["detail"] = json!(detail);
             }
+            let doc = if symbol.kind == SymbolKind::Module {
+                let dep_doc = symbol
+                    .canonical_path
+                    .as_deref()
+                    .filter(|path| !path.contains("::"))
+                    .and_then(|crate_name| server.dependency_crate_doc(source_id, crate_name));
+                dep_doc.or_else(|| {
+                    let target_source = symbol
+                        .canonical_path
+                        .as_deref()
+                        .and_then(|path| server.module_source_by_path(source_id, path));
+                    server.module_doc(target_source, symbol.definition_span)
+                })
+            } else {
+                symbol
+                    .definition_span
+                    .and_then(|span| server.symbol_doc(symbol.kind, span))
+            };
+            attach_doc(&mut item, doc);
             items.push(item);
         }
     }
@@ -730,6 +799,12 @@ fn completion_kind(kind: SymbolKind) -> u32 {
         SymbolKind::Field => 5,
         SymbolKind::Variant => 20,
         SymbolKind::Module => 9,
+    }
+}
+
+fn attach_doc(item: &mut Value, doc: Option<String>) {
+    if let Some(doc) = doc {
+        item["documentation"] = doc_comments::markdown_doc(&doc);
     }
 }
 

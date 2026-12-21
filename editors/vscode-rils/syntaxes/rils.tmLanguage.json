@@ -38,7 +38,7 @@
       "patterns": [
         {
           "name": "comment.line.documentation.rils",
-          "match": "///.*$"
+          "match": "(?:///(?!/)|//!).*$"
         },
         {
           "name": "comment.line.double-slash.rils",

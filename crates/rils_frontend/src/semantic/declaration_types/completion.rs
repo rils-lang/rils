@@ -32,7 +32,7 @@ impl DeclarationTypeResolver {
         path: &str,
         module: &[String],
         source: crate::SourceId,
-    ) -> Option<Vec<(String, String)>> {
+    ) -> Option<Vec<(String, String, Option<crate::Span>)>> {
         if self.inaccessible_type_path(path, module).is_some() {
             return None;
         }
@@ -48,8 +48,13 @@ impl DeclarationTypeResolver {
                 self.resolved_variant_fields(variant, &owner)?
                     .into_iter()
                     .map(|(name, ty)| {
+                        let span = variant
+                            .fields
+                            .iter()
+                            .find(|member| member.name == name)
+                            .map(|member| member.span);
                         let detail = crate::analysis::field_detail(&name, &ty);
-                        (name, detail)
+                        (name, detail, span)
                     })
                     .collect(),
             );
@@ -61,10 +66,41 @@ impl DeclarationTypeResolver {
                 .filter_map(|(name, field_type)| {
                     let detail =
                         self.visible_field_detail(&ty, &name, &field_type, module, source)?;
-                    Some((name, detail))
+                    let span = self.field_definition_span(&ty, &name);
+                    Some((name, detail, span))
                 })
                 .collect(),
         )
+    }
+
+    pub fn field_definition_span(&self, ty: &Type, field: &str) -> Option<crate::Span> {
+        let ty = self.peel_deref_for_field(ty, field);
+        let Type::Named { name, .. } = &ty else {
+            return None;
+        };
+        if let Some(owner) = self.fields.get(name) {
+            return owner.members.get(field).map(|member| member.span);
+        }
+        let (namespace, _) = name.rsplit_once("::").unwrap_or(("", name));
+        let export = self.exports.get(namespace)?.iter().find(|item| {
+            item.canonical_path == *name && item.kind == crate::analysis::SymbolKind::Type
+        })?;
+        export
+            .fields
+            .iter()
+            .find(|member| member.name == field)
+            .map(|member| member.span)
+    }
+
+    pub fn inherent_method_span(&self, receiver: &Type, name: &str) -> Option<crate::Span> {
+        let (resolved, _) = self.resolve_member_target(receiver, name);
+        self.source_method_span(&resolved, name)
+            .or_else(|| self.source_method_span(receiver, name))
+    }
+
+    pub fn trait_member_span(&self, required: &Type, member: &str) -> Option<crate::Span> {
+        self.trait_member_symbol(required, member)
+            .and_then(|(_, span)| span)
     }
 
     pub fn visible_field_detail(
@@ -85,7 +121,7 @@ impl DeclarationTypeResolver {
         path: &str,
         module: &[String],
         source: crate::SourceId,
-    ) -> Vec<(String, SymbolKind, String)> {
+    ) -> Vec<(String, SymbolKind, String, Option<crate::Span>)> {
         if self.inaccessible_type_path(path, module).is_some() {
             return Vec::new();
         }
@@ -97,6 +133,7 @@ impl DeclarationTypeResolver {
                     .flatten()
             })
         {
+            let is_source = self.traits.contains_key(name);
             return contract
                 .methods
                 .iter()
@@ -105,6 +142,7 @@ impl DeclarationTypeResolver {
                         method.name.clone(),
                         SymbolKind::Method,
                         trait_method_detail(method),
+                        is_source.then_some(method.name_span),
                     )
                 })
                 .chain(contract.associated_types.iter().map(|item| {
@@ -112,6 +150,7 @@ impl DeclarationTypeResolver {
                         item.name.clone(),
                         SymbolKind::Type,
                         associated_type_detail(item),
+                        is_source.then_some(item.name_span),
                     )
                 }))
                 .collect();
@@ -122,7 +161,7 @@ impl DeclarationTypeResolver {
             // Query the defining enum's namespace. Re-export aliases only change
             // the unqualified spelling of a variant, not its name on the enum.
             let namespace = name.strip_prefix("crate::").unwrap_or(name);
-            let mut items: Vec<(String, SymbolKind, String)> = self
+            let mut items: Vec<(String, SymbolKind, String, Option<crate::Span>)> = self
                 .exports
                 .get(namespace)
                 .into_iter()
@@ -135,6 +174,7 @@ impl DeclarationTypeResolver {
                         item.detail
                             .clone()
                             .unwrap_or_else(|| item.canonical_path.clone()),
+                        item.span,
                     )
                 })
                 .collect();
@@ -160,6 +200,7 @@ impl DeclarationTypeResolver {
                             member.name.to_owned(),
                             SymbolKind::Variant,
                             format!("{}::{}", decl.path, member.name),
+                            None,
                         )
                     })
             })

@@ -178,7 +178,7 @@ impl DeclarationTypeResolver {
         owner: &Type,
         module: &[String],
         source: crate::SourceId,
-    ) -> Vec<(String, crate::analysis::SymbolKind, String)> {
+    ) -> Vec<(String, crate::analysis::SymbolKind, String, Option<Span>)> {
         let Type::Named {
             name: canonical_owner,
             arguments,
@@ -225,7 +225,7 @@ impl DeclarationTypeResolver {
                     };
                     methods
                         .entry(name.clone())
-                        .or_insert_with(|| (kind, method.detail.clone()));
+                        .or_insert_with(|| (kind, method.detail.clone(), Some(method.definition)));
                 }
             }
         };
@@ -242,7 +242,7 @@ impl DeclarationTypeResolver {
         }
         methods
             .into_iter()
-            .map(|(name, (kind, detail))| (name, kind, detail))
+            .map(|(name, (kind, detail, span))| (name, kind, detail, span))
             .collect()
     }
     /// Resolve a stored source signature by its declaration, including the impl target.
