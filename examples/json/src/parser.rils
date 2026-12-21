@@ -286,6 +286,9 @@ fn push_utf8_scalar(out: &mut Vec<u8>, cp: u32) {
     }
 }
 
+/// Parse a JSON document string into an arena-backed [`JsonDoc`].
+///
+/// Returns `Err(message)` with the byte offset on syntax errors or trailing tokens.
 pub fn parse(input: &str) -> Result<JsonDoc, string> {
     let mut parser = Parser::new(input);
     let root = parser.parse_value()?;

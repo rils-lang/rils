@@ -127,12 +127,14 @@ fn write_node(doc: &JsonDoc, id: usize, out: &mut Vec<u8>, indent_step: usize, d
     }
 }
 
+/// Serialize `doc` into compact JSON with deterministically sorted object keys.
 pub fn stringify(doc: &JsonDoc) -> string {
     let mut out: Vec<u8> = Vec::new();
     write_node(doc, doc.root(), &mut out, 0usize, 0usize);
     string::from_utf8(out).unwrap()
 }
 
+/// Serialize `doc` into pretty-printed JSON using `indent` spaces per nesting level.
 pub fn stringify_pretty(doc: &JsonDoc, indent: usize) -> string {
     let mut out: Vec<u8> = Vec::new();
     write_node(doc, doc.root(), &mut out, indent, 0usize);

@@ -1,14 +1,26 @@
+//! Arena-backed TOML DOM types and typed field accessors.
+
 use std::collections::HashMap;
 
+/// A single value node stored inside a [`TomlDoc`] arena.
 pub enum TomlNode {
+    /// UTF-8 string value.
     Str(string),
+    /// Boolean value (`true` / `false`).
     Bool(bool),
+    /// 64-bit signed integer value.
     Int(i64),
+    /// Raw floating-point lexical representation.
     Float(string),
+    /// Ordered list of child node IDs.
     Array(Vec<usize>),
+    /// Key-to-node-ID mapping for a TOML table.
     Table(HashMap<string, usize>),
 }
 
+/// Arena-backed TOML document produced by [`toml::parse`].
+///
+/// Child values are referenced by integer node IDs starting from [`TomlDoc::root`].
 pub struct TomlDoc {
     nodes: Vec<TomlNode>,
     root_id: usize,
@@ -19,18 +31,22 @@ impl TomlDoc {
         TomlDoc { nodes, root_id }
     }
 
+    /// Return the node ID of the document's root table.
     pub fn root(&self) -> usize {
         self.root_id
     }
 
+    /// Return the total number of nodes stored in this document arena.
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Borrow the [`TomlNode`] at `id`.
     pub fn node(&self, id: usize) -> &TomlNode {
         &self.nodes[id]
     }
 
+    /// Return the string value at `id`, or `None` if it is not a [`TomlNode::Str`].
     pub fn as_str(&self, id: usize) -> Option<&str> {
         match &self.nodes[id] {
             TomlNode::Str(text) => Some(text.as_str()),
@@ -38,6 +54,7 @@ impl TomlDoc {
         }
     }
 
+    /// Return the boolean value at `id`, or `None` if it is not a [`TomlNode::Bool`].
     pub fn as_bool(&self, id: usize) -> Option<bool> {
         match &self.nodes[id] {
             TomlNode::Bool(val) => Some(*val),
@@ -45,6 +62,7 @@ impl TomlDoc {
         }
     }
 
+    /// Return the integer value at `id`, or `None` if it is not a [`TomlNode::Int`].
     pub fn as_int(&self, id: usize) -> Option<i64> {
         match &self.nodes[id] {
             TomlNode::Int(val) => Some(*val),
@@ -52,6 +70,7 @@ impl TomlDoc {
         }
     }
 
+    /// Return the array element IDs at `id`, or `None` if it is not a [`TomlNode::Array`].
     pub fn as_array(&self, id: usize) -> Option<&Vec<usize>> {
         match &self.nodes[id] {
             TomlNode::Array(items) => Some(items),
@@ -59,6 +78,7 @@ impl TomlDoc {
         }
     }
 
+    /// Return the table entries at `id`, or `None` if it is not a [`TomlNode::Table`].
     pub fn as_table(&self, id: usize) -> Option<&HashMap<string, usize>> {
         match &self.nodes[id] {
             TomlNode::Table(map) => Some(map),
@@ -66,6 +86,7 @@ impl TomlDoc {
         }
     }
 
+    /// Look up child node ID `key` on table node `id`.
     pub fn get_field(&self, id: usize, key: &str) -> Option<usize> {
         match &self.nodes[id] {
             TomlNode::Table(map) => map.get_cloned(key),
@@ -73,6 +94,7 @@ impl TomlDoc {
         }
     }
 
+    /// Look up string field `key` on table node `id`.
     pub fn get_str(&self, id: usize, key: &str) -> Option<&str> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_str(field_id),
@@ -80,6 +102,7 @@ impl TomlDoc {
         }
     }
 
+    /// Look up boolean field `key` on table node `id`.
     pub fn get_bool(&self, id: usize, key: &str) -> Option<bool> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_bool(field_id),
@@ -87,6 +110,7 @@ impl TomlDoc {
         }
     }
 
+    /// Look up array field `key` on table node `id`.
     pub fn get_array(&self, id: usize, key: &str) -> Option<&Vec<usize>> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_array(field_id),
@@ -94,6 +118,7 @@ impl TomlDoc {
         }
     }
 
+    /// Look up nested table field `key` on table node `id`.
     pub fn get_table(&self, id: usize, key: &str) -> Option<&HashMap<string, usize>> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_table(field_id),

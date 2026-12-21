@@ -509,6 +509,9 @@ impl Parser {
     }
 }
 
+/// Parse a TOML document string into an arena-backed [`TomlDoc`].
+///
+/// Returns `Err(message)` with the byte offset on syntax or duplicate-key errors.
 pub fn parse(input: &str) -> Result<TomlDoc, string> {
     let mut parser = Parser::new(input);
     parser.parse_document()?;

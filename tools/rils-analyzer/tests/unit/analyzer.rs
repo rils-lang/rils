@@ -2614,12 +2614,24 @@ fn hover_formats_dependency_methods_crates_and_parameters_cleanly() {
         !method_hover.contains("crate::toml"),
         "unexpected `crate::toml` in method hover:\n{method_hover}"
     );
+    assert!(
+        method_hover.contains("Look up string field"),
+        "expected doc comment on `TomlDoc::get_str`, got:\n{method_hover}"
+    );
 
-    // 2. External dependency crate hover shows only the crate identifier itself.
+    // 2. External dependency crate hover shows only the crate identifier itself (plus crate docs).
     let crate_hover = hover_at("toml::parse(", 2);
-    assert_eq!(
-        crate_hover, "```rils\ntoml\n```",
-        "expected bare crate ident hover, got:\n{crate_hover}"
+    assert!(
+        crate_hover.starts_with("```rils\ntoml\n```"),
+        "expected bare crate ident hover header, got:\n{crate_hover}"
+    );
+    assert!(
+        !crate_hover.contains("module toml"),
+        "unexpected `module ` prefix in crate hover:\n{crate_hover}"
+    );
+    assert!(
+        crate_hover.contains("Pure-Rils TOML parser"),
+        "expected `//!` crate doc comment on `toml`, got:\n{crate_hover}"
     );
 
     // 3. Function parameter hover omits the leading `parameter ` word (at both def & use).

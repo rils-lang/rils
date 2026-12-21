@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::spec::{App, ArgKind, OptionSpec};
 
+/// Parsed flag, option, and positional values returned by [`App::parse`].
 pub struct Matches {
     flags: HashSet<string>,
     single_values: HashMap<string, string>,
@@ -10,16 +11,21 @@ pub struct Matches {
     all_positionals: Vec<string>,
 }
 
+/// Result of parsing command-line arguments with [`App::parse`].
 pub enum ParseOutcome {
+    /// `-h` or `--help` was requested; contains the formatted help text.
     Help(string),
+    /// Arguments parsed successfully into [`Matches`].
     Matched(Matches),
 }
 
 impl Matches {
+    /// Return `true` if boolean flag `name` was set.
     pub fn flag(&self, name: &str) -> bool {
         self.flags.contains(name)
     }
 
+    /// Return the value of single option `name` (or its default), if present.
     pub fn value(&self, name: &str) -> Option<&str> {
         match self.single_values.get(name) {
             Some(val) => Some(val.as_str()),
@@ -27,6 +33,7 @@ impl Matches {
         }
     }
 
+    /// Return all values collected for multi-option `name`.
     pub fn values(&self, name: &str) -> Vec<string> {
         match self.multi_values.get(name) {
             Some(list) => list.clone(),
@@ -34,6 +41,7 @@ impl Matches {
         }
     }
 
+    /// Return the two-element pair `(first, second)` for pair-option `name`, if present.
     pub fn pair(&self, name: &str) -> Option<(&str, &str)> {
         match self.multi_values.get(name) {
             Some(list) => {
@@ -47,6 +55,7 @@ impl Matches {
         }
     }
 
+    /// Return the value of named positional argument `name`, if present.
     pub fn positional(&self, name: &str) -> Option<&str> {
         match self.named_positionals.get(name) {
             Some(val) => Some(val.as_str()),
@@ -54,6 +63,7 @@ impl Matches {
         }
     }
 
+    /// Borrow all positional arguments in order, including extra positionals.
     pub fn positionals(&self) -> &Vec<string> {
         &self.all_positionals
     }

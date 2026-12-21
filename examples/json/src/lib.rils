@@ -1,3 +1,16 @@
+//! Pure-Rils JSON parser, arena-backed DOM, and serializer.
+//!
+//! Provides [`parse`] to decode JSON text into a [`JsonDoc`], typed accessors
+//! and mutators on [`JsonDoc`], and [`stringify`] / [`stringify_pretty`] for
+//! compact or indented output.
+//!
+//! ```rils
+//! let doc = json::parse("{\"ok\": true}")?;
+//! let ok = doc.get_bool(doc.root(), "ok");
+//! let text = json::stringify_pretty(&doc, 2);
+//! ```
+
+/// Arena-backed JSON document and node types.
 pub mod dom;
 mod parser;
 mod writer;

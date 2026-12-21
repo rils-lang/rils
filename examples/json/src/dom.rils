@@ -1,14 +1,24 @@
+//! Arena-backed JSON DOM types, accessors, and builders.
+
 use std::collections::HashMap;
 
+/// A single JSON value node stored inside a [`JsonDoc`] arena.
 pub enum JsonNode {
+    /// JSON `null`.
     Null,
+    /// JSON boolean (`true` or `false`).
     Bool(bool),
+    /// Raw JSON number lexical representation.
     Number(string),
+    /// UTF-8 JSON string value.
     Str(string),
+    /// Ordered list of child node IDs.
     Array(Vec<usize>),
+    /// Key-to-node-ID mapping for a JSON object.
     Object(HashMap<string, usize>),
 }
 
+/// Arena-backed JSON document with integer node IDs.
 pub struct JsonDoc {
     nodes: Vec<JsonNode>,
     root_id: usize,
@@ -22,6 +32,7 @@ impl JsonDoc {
         }
     }
 
+    /// Create a new [`JsonDoc`] whose root node is an empty JSON object `{}`.
     pub fn empty_object() -> JsonDoc {
         JsonDoc {
             nodes: vec![JsonNode::Object(HashMap::new())],
@@ -29,26 +40,32 @@ impl JsonDoc {
         }
     }
 
+    /// Replace the document's root node ID.
     pub fn set_root(&mut self, root_id: usize) {
         self.root_id = root_id;
     }
 
+    /// Return the root node ID of this document.
     pub fn root(&self) -> usize {
         self.root_id
     }
 
+    /// Return the total number of nodes stored in this arena.
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Borrow the [`JsonNode`] at `id`.
     pub fn node(&self, id: usize) -> &JsonNode {
         &self.nodes[id]
     }
 
+    /// Return `true` if node `id` is [`JsonNode::Null`].
     pub fn is_null(&self, id: usize) -> bool {
         matches!(&self.nodes[id], JsonNode::Null)
     }
 
+    /// Return the boolean value at `id`, or `None` if it is not a boolean.
     pub fn as_bool(&self, id: usize) -> Option<bool> {
         match &self.nodes[id] {
             JsonNode::Bool(value) => Some(*value),
@@ -56,6 +73,7 @@ impl JsonDoc {
         }
     }
 
+    /// Return the raw number text at `id`, or `None` if it is not a number.
     pub fn as_number(&self, id: usize) -> Option<&str> {
         match &self.nodes[id] {
             JsonNode::Number(raw) => Some(raw.as_str()),
@@ -63,6 +81,7 @@ impl JsonDoc {
         }
     }
 
+    /// Return the string value at `id`, or `None` if it is not a string.
     pub fn as_str(&self, id: usize) -> Option<&str> {
         match &self.nodes[id] {
             JsonNode::Str(text) => Some(text.as_str()),
@@ -70,6 +89,7 @@ impl JsonDoc {
         }
     }
 
+    /// Return the element IDs at `id`, or `None` if it is not an array.
     pub fn as_array(&self, id: usize) -> Option<&Vec<usize>> {
         match &self.nodes[id] {
             JsonNode::Array(items) => Some(items),
@@ -77,6 +97,7 @@ impl JsonDoc {
         }
     }
 
+    /// Return the key-value map at `id`, or `None` if it is not an object.
     pub fn as_object(&self, id: usize) -> Option<&HashMap<string, usize>> {
         match &self.nodes[id] {
             JsonNode::Object(map) => Some(map),
@@ -84,6 +105,7 @@ impl JsonDoc {
         }
     }
 
+    /// Look up child node ID `key` on object node `id`.
     pub fn get_field(&self, id: usize, key: &str) -> Option<usize> {
         match &self.nodes[id] {
             JsonNode::Object(map) => map.get_cloned(key),
@@ -91,6 +113,7 @@ impl JsonDoc {
         }
     }
 
+    /// Look up string field `key` on object node `id`.
     pub fn get_str(&self, id: usize, key: &str) -> Option<&str> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_str(field_id),
@@ -98,6 +121,7 @@ impl JsonDoc {
         }
     }
 
+    /// Look up boolean field `key` on object node `id`.
     pub fn get_bool(&self, id: usize, key: &str) -> Option<bool> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_bool(field_id),
@@ -105,6 +129,7 @@ impl JsonDoc {
         }
     }
 
+    /// Look up raw number text for field `key` on object node `id`.
     pub fn get_number(&self, id: usize, key: &str) -> Option<&str> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_number(field_id),
@@ -112,6 +137,7 @@ impl JsonDoc {
         }
     }
 
+    /// Parse numeric node `id` as an `i64`.
     pub fn as_i64(&self, id: usize) -> Option<i64> {
         match self.as_number(id) {
             Some(raw) => match raw.parse::<i64>() {
@@ -122,6 +148,7 @@ impl JsonDoc {
         }
     }
 
+    /// Parse numeric node `id` as an `f64`.
     pub fn as_f64(&self, id: usize) -> Option<f64> {
         match self.as_number(id) {
             Some(raw) => match raw.parse::<f64>() {
@@ -132,6 +159,7 @@ impl JsonDoc {
         }
     }
 
+    /// Look up field `key` on object node `id` and parse it as `i64`.
     pub fn get_i64(&self, id: usize, key: &str) -> Option<i64> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_i64(field_id),
@@ -139,6 +167,7 @@ impl JsonDoc {
         }
     }
 
+    /// Look up field `key` on object node `id` and parse it as `f64`.
     pub fn get_f64(&self, id: usize, key: &str) -> Option<f64> {
         match self.get_field(id, key) {
             Some(field_id) => self.as_f64(field_id),
@@ -146,24 +175,29 @@ impl JsonDoc {
         }
     }
 
+    /// Append a node to the arena and return its new node ID.
     pub fn push_node(&mut self, node: JsonNode) -> usize {
         let id = self.nodes.len();
         self.nodes.push(node);
         id
     }
 
+    /// Append a `null` node and return its ID.
     pub fn push_null(&mut self) -> usize {
         self.push_node(JsonNode::Null)
     }
 
+    /// Append a boolean node and return its ID.
     pub fn push_bool(&mut self, value: bool) -> usize {
         self.push_node(JsonNode::Bool(value))
     }
 
+    /// Append an integer number node and return its ID.
     pub fn push_i64(&mut self, value: i64) -> usize {
         self.push_node(JsonNode::Number(format!("{}", value)))
     }
 
+    /// Append a finite floating-point number node (or `null` if non-finite) and return its ID.
     pub fn push_f64(&mut self, value: f64) -> usize {
         if !value.is_finite() {
             return self.push_null();
@@ -171,18 +205,22 @@ impl JsonDoc {
         self.push_node(JsonNode::Number(format!("{}", value)))
     }
 
+    /// Append a string node and return its ID.
     pub fn push_str(&mut self, value: &str) -> usize {
         self.push_node(JsonNode::Str(value.to_string()))
     }
 
+    /// Append an empty JSON object node and return its ID.
     pub fn push_object(&mut self) -> usize {
         self.push_node(JsonNode::Object(HashMap::new()))
     }
 
+    /// Append a JSON array node with element IDs `items` and return its ID.
     pub fn push_array(&mut self, items: Vec<usize>) -> usize {
         self.push_node(JsonNode::Array(items))
     }
 
+    /// Deep-copy the subtree rooted at `node_id` from `other` into this document.
     pub fn import_subtree(&mut self, other: &JsonDoc, node_id: usize) -> usize {
         match other.node(node_id) {
             JsonNode::Null => self.push_null(),
@@ -207,6 +245,7 @@ impl JsonDoc {
         }
     }
 
+    /// Insert or replace `key` on object node `obj_id` with existing node `value_id`.
     pub fn set_field(&mut self, obj_id: usize, key: string, value_id: usize) -> Result<(), string> {
         match &mut self.nodes[obj_id] {
             JsonNode::Object(map) => {
@@ -217,31 +256,37 @@ impl JsonDoc {
         }
     }
 
+    /// Set `key` on object node `obj_id` to `null`.
     pub fn set_null_field(&mut self, obj_id: usize, key: &str) -> Result<(), string> {
         let value_id = self.push_null();
         self.set_field(obj_id, key.to_string(), value_id)
     }
 
+    /// Set `key` on object node `obj_id` to boolean `value`.
     pub fn set_bool_field(&mut self, obj_id: usize, key: &str, value: bool) -> Result<(), string> {
         let value_id = self.push_bool(value);
         self.set_field(obj_id, key.to_string(), value_id)
     }
 
+    /// Set `key` on object node `obj_id` to integer `value`.
     pub fn set_i64_field(&mut self, obj_id: usize, key: &str, value: i64) -> Result<(), string> {
         let value_id = self.push_i64(value);
         self.set_field(obj_id, key.to_string(), value_id)
     }
 
+    /// Set `key` on object node `obj_id` to floating-point `value` (or `null` if non-finite).
     pub fn set_f64_field(&mut self, obj_id: usize, key: &str, value: f64) -> Result<(), string> {
         let value_id = self.push_f64(value);
         self.set_field(obj_id, key.to_string(), value_id)
     }
 
+    /// Set `key` on object node `obj_id` to string `value`.
     pub fn set_str_field(&mut self, obj_id: usize, key: &str, value: &str) -> Result<(), string> {
         let value_id = self.push_node(JsonNode::Str(value.to_string()));
         self.set_field(obj_id, key.to_string(), value_id)
     }
 
+    /// Remove `key` from object node `obj_id`, returning `true` if it was present.
     pub fn remove_field(&mut self, obj_id: usize, key: &str) -> bool {
         match &mut self.nodes[obj_id] {
             JsonNode::Object(map) => map.remove(key).is_some(),

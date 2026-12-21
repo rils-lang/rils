@@ -1,41 +1,72 @@
+//! Declarative CLI application schema and help renderer.
+
 use crate::parser::{ParseOutcome, parse_args};
 
+/// Parsing arity and storage kind for a CLI option.
 pub enum ArgKind {
+    /// Boolean switch taking no value.
     Flag,
+    /// Option taking a single value (last occurrence wins).
     SingleOption,
+    /// Repeatable option collecting all values into a `Vec`.
     MultiOption,
+    /// Option consuming two consecutive argument tokens as a `(first, second)` pair.
     PairOption,
 }
 
+/// Specification for a single flag or option on an [`App`].
 pub struct OptionSpec {
+    /// Parsing kind for this option.
     pub kind: ArgKind,
+    /// Long option name without leading `--`.
     pub long_name: string,
+    /// Optional single-character short name without leading `-`.
     pub short_name: string,
+    /// Placeholder label rendered in `--help` output.
     pub value_name: string,
+    /// Help text description shown next to this option.
     pub help: string,
+    /// Optional default value used when the option is not provided.
     pub default_value: Option<string>,
+    /// Whether omitting this option produces a parse error.
     pub required: bool,
+    /// Non-empty whitelist of allowed values for this option.
     pub choices: Vec<string>,
 }
 
+/// Specification for a named positional argument.
 pub struct PositionalSpec {
+    /// Positional argument identifier.
     pub name: string,
+    /// Help text description.
     pub help: string,
+    /// Whether this positional argument is required.
     pub required: bool,
 }
 
+/// Specification for a listed subcommand in `--help` output.
 pub struct SubcommandSpec {
+    /// Subcommand name.
     pub name: string,
+    /// Short description of the subcommand.
     pub help: string,
 }
 
+/// Builder describing a CLI command's options, positionals, subcommands, and help text.
 pub struct App {
+    /// Program or subcommand display name.
     pub name: string,
+    /// Summary line printed at the top of `--help`.
     pub about_text: string,
+    /// Optional footer printed at the bottom of `--help`.
     pub footer_text: string,
+    /// Registered flags and options.
     pub options: Vec<OptionSpec>,
+    /// Registered named positional arguments.
     pub positionals: Vec<PositionalSpec>,
+    /// Registered subcommands.
     pub subcommands: Vec<SubcommandSpec>,
+    /// Whether extra unnamed positional arguments are accepted.
     pub allow_extra: bool,
 }
 
@@ -50,6 +81,7 @@ fn pad_right(text: &str, width: usize) -> string {
 }
 
 impl App {
+    /// Create a new CLI specification with the given program or subcommand `name`.
     pub fn new(name: &str) -> App {
         App {
             name: name.to_string(),
@@ -62,16 +94,19 @@ impl App {
         }
     }
 
+    /// Set the summary description shown at the top of `--help`.
     pub fn about(mut self, text: &str) -> App {
         self.about_text = text.to_string();
         self
     }
 
+    /// Set footer text appended to the end of `--help`.
     pub fn footer(mut self, text: &str) -> App {
         self.footer_text = text.to_string();
         self
     }
 
+    /// Register a boolean flag (`--long_name` / optional `-short_name`).
     pub fn flag(mut self, long_name: &str, short_name: &str, help: &str) -> App {
         self.options.push(OptionSpec {
             kind: ArgKind::Flag,
@@ -86,6 +121,7 @@ impl App {
         self
     }
 
+    /// Register an optional single-value option.
     pub fn option(
         mut self,
         long_name: &str,
@@ -106,6 +142,7 @@ impl App {
         self
     }
 
+    /// Register a single-value option with a `default_value`.
     pub fn option_default(
         mut self,
         long_name: &str,
@@ -127,6 +164,7 @@ impl App {
         self
     }
 
+    /// Register a required single-value option.
     pub fn option_required(
         mut self,
         long_name: &str,
@@ -147,6 +185,7 @@ impl App {
         self
     }
 
+    /// Register a single-value option restricted to `choices`.
     pub fn option_choices(
         mut self,
         long_name: &str,
@@ -172,6 +211,7 @@ impl App {
         self
     }
 
+    /// Register a single-value option restricted to `choices` with a `default_value`.
     pub fn option_choices_default(
         mut self,
         long_name: &str,
@@ -198,6 +238,7 @@ impl App {
         self
     }
 
+    /// Register an option that consumes two consecutive arguments as a pair.
     pub fn pair_option(
         mut self,
         long_name: &str,
@@ -218,6 +259,7 @@ impl App {
         self
     }
 
+    /// Register a repeatable option collecting every occurrence.
     pub fn multi_option(
         mut self,
         long_name: &str,
@@ -238,6 +280,7 @@ impl App {
         self
     }
 
+    /// Register a named positional argument.
     pub fn positional(mut self, name: &str, help: &str, required: bool) -> App {
         self.positionals.push(PositionalSpec {
             name: name.to_string(),
@@ -247,11 +290,13 @@ impl App {
         self
     }
 
+    /// Allow additional unnamed positional arguments beyond registered positionals.
     pub fn allow_extra_positionals(mut self) -> App {
         self.allow_extra = true;
         self
     }
 
+    /// Register a subcommand entry for `--help` output.
     pub fn subcommand(mut self, name: &str, help: &str) -> App {
         self.subcommands.push(SubcommandSpec {
             name: name.to_string(),
@@ -260,10 +305,12 @@ impl App {
         self
     }
 
+    /// Parse `args` according to this specification, returning [`ParseOutcome::Help`] on `-h`/`--help`.
     pub fn parse(&self, args: &Vec<string>) -> Result<ParseOutcome, string> {
         parse_args(self, args)
     }
 
+    /// Format the full `--help` message for this command.
     pub fn render_help(&self) -> string {
         let mut lines: Vec<string> = Vec::new();
         if !self.about_text.is_empty() {
