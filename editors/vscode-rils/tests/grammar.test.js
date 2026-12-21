@@ -277,9 +277,10 @@ test("TextMate operator and trait rules highlight bitwise operators and core::op
 test("TextMate comment rules highlight outer /// and inner //! doc comments while excluding ////", () => {
   const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
   const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
-  const [docRule, lineRule] = grammar.repository.comments.patterns;
-  assert.equal(docRule.name, "comment.line.documentation.rils");
-  assert.equal(lineRule.name, "comment.line.double-slash.rils");
+  const commentRules = grammar.repository.comments.patterns;
+  const docRule = commentRules.find(rule => rule.name === "comment.line.documentation.rils");
+  const lineRule = commentRules.find(rule => rule.name === "comment.line.double-slash.rils");
+  assert.ok(docRule && lineRule);
   const docPattern = new RegExp(`^(?:${docRule.match})$`, "u");
   const linePattern = new RegExp(`^(?:${lineRule.match})$`, "u");
 
@@ -294,6 +295,32 @@ test("TextMate comment rules highlight outer /// and inner //! doc comments whil
     );
     assert.ok(linePattern.test(sample), `line comment rule should match \`${sample}\``);
   }
+
+  const codeblockRules = commentRules.filter(rule => rule.name === "meta.doc.codeblock.rils");
+  assert.equal(codeblockRules.length, 2, "expected outer /// and inner //! doc codeblock rules");
+  const [outerBlock, innerBlock] = codeblockRules;
+  const outerBegin = new RegExp(outerBlock.begin, "u");
+  const outerEnd = new RegExp(outerBlock.end, "u");
+  const innerBegin = new RegExp(innerBlock.begin, "u");
+  const innerEnd = new RegExp(innerBlock.end, "u");
+
+  for (const sample of ["/// ```", "  /// ```rils", "/// ``` rils  "]) {
+    assert.ok(outerBegin.test(sample), `outer codeblock begin should match \`${sample}\``);
+  }
+  for (const sample of ["/// ```json", "//// ```", "//! ```"]) {
+    assert.equal(outerBegin.test(sample), false, `outer codeblock begin must not match \`${sample}\``);
+  }
+  assert.ok(outerEnd.test("/// ```"), "outer codeblock end should close on `/// ``` `");
+  assert.ok(outerEnd.test("pub fn foo() {}"), "outer codeblock end should exit on non-doc line");
+  assert.equal(outerEnd.test("/// let x = 1;"), false, "outer codeblock end must stay open on doc code line");
+
+  for (const sample of ["//! ```", "//! ```rils", "  //! ``` rils"]) {
+    assert.ok(innerBegin.test(sample), `inner codeblock begin should match \`${sample}\``);
+  }
+  assert.equal(innerBegin.test("//! ```toml"), false);
+  assert.ok(innerEnd.test("//! ```"));
+  assert.ok(innerEnd.test("pub mod dom;"));
+  assert.equal(innerEnd.test("//! let doc = toml::parse(\"a = 1\");"), false);
 });
 
 test("TextMate fallback identifier rule highlights bare identifiers such as crate names", () => {

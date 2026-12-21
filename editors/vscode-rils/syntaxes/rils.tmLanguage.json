@@ -38,6 +38,48 @@
     "comments": {
       "patterns": [
         {
+          "name": "meta.doc.codeblock.rils",
+          "begin": "^\\s*(///(?!/))\\s*(```)(?:\\s*(rils))?\\s*$",
+          "beginCaptures": {
+            "1": {"name": "comment.line.documentation.rils"},
+            "2": {"name": "punctuation.definition.markdown.rils"},
+            "3": {"name": "fenced_code.block.language.rils"}
+          },
+          "end": "^\\s*(?:(///(?!/))\\s*(```)\\s*$|(?!(?:\\s*///(?!/))))",
+          "endCaptures": {
+            "1": {"name": "comment.line.documentation.rils"},
+            "2": {"name": "punctuation.definition.markdown.rils"}
+          },
+          "patterns": [
+            {
+              "name": "comment.line.documentation.rils",
+              "match": "^\\s*///(?!/)"
+            },
+            {"include": "#doc-code"}
+          ]
+        },
+        {
+          "name": "meta.doc.codeblock.rils",
+          "begin": "^\\s*(//!)\\s*(```)(?:\\s*(rils))?\\s*$",
+          "beginCaptures": {
+            "1": {"name": "comment.line.documentation.rils"},
+            "2": {"name": "punctuation.definition.markdown.rils"},
+            "3": {"name": "fenced_code.block.language.rils"}
+          },
+          "end": "^\\s*(?:(//!)\\s*(```)\\s*$|(?!(?:\\s*//!)))",
+          "endCaptures": {
+            "1": {"name": "comment.line.documentation.rils"},
+            "2": {"name": "punctuation.definition.markdown.rils"}
+          },
+          "patterns": [
+            {
+              "name": "comment.line.documentation.rils",
+              "match": "^\\s*//!"
+            },
+            {"include": "#doc-code"}
+          ]
+        },
+        {
           "name": "comment.line.documentation.rils",
           "match": "(?:///(?!/)|//!).*$"
         },
@@ -45,6 +87,28 @@
           "name": "comment.line.double-slash.rils",
           "match": "//.*$"
         }
+      ]
+    },
+    "doc-code": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.rils",
+          "match": "//.*$"
+        },
+        {"include": "#strings"},
+        {"include": "#characters"},
+        {"include": "#numbers"},
+        {"include": "#attributes"},
+        {"include": "#declarations"},
+        {"include": "#qualified-paths"},
+        {"include": "#macro-syntax"},
+        {"include": "#keywords"},
+        {"include": "#constants"},
+        {"include": "#types"},
+        {"include": "#functions"},
+        {"include": "#operators"},
+        {"include": "#punctuation"},
+        {"include": "#identifiers"}
       ]
     },
     "strings": {
