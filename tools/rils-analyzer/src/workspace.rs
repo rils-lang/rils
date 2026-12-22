@@ -33,7 +33,7 @@ pub(crate) fn discover_workspace_projects(root: &Path) -> Result<WorkspaceLoad, 
     // repository can contain fixtures or tooling scripts whose paths are not
     // valid module identifiers.  Do not let one such file prevent explicit
     // nested `rils.toml` projects from loading (for example the examples
-    // workspace contains both `task_board` and `telemetry_pipeline`).
+    // workspace contains both `base64` and `minigrep`).
     let mut projects = Vec::new();
     let mut errors = Vec::new();
     match Project::from_root(root) {

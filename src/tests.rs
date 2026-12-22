@@ -3437,14 +3437,6 @@ fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
         ("minigrep/src/main.rils", ok_unit),
         ("references.rils", Value::from(crate::value::native_i32(7))),
         (
-            "task_board/src/main.rils",
-            Value::from(crate::value::native_i32(1222)),
-        ),
-        (
-            "telemetry_pipeline/src/main.rils",
-            Value::from(crate::value::native_i32(7703)),
-        ),
-        (
             "toml/src/main.rils",
             Value::from(crate::value::native_i32(23)),
         ),

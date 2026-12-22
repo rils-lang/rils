@@ -135,49 +135,6 @@ rils run examples/minigrep -- -i --highlight coral "fn " examples/minigrep/src/l
 
 无参数运行时执行内置内存自测并返回 `Ok(())`。
 
-### task_board
-
-从任务看板服务提取的领域逻辑，覆盖跨模块名义类型、trait 评分策略、消费式汇总、可变 facade、
-Default 派生和报告输出：
-
-```text
-task_board/
-├── rils.toml
-└── src/
-    ├── domain.rils   # Task、Priority、TaskState 与 Scored
-    ├── kanban.rils   # Board 聚合与 Summary
-    ├── limits.rils   # 容量策略
-    ├── logbook.rils  # 输出与稳定校验值
-    └── main.rils     # 组合入口
-```
-
-```console
-rils run examples/task_board
-```
-
-入口返回 `1222`。
-
-### telemetry_pipeline
-
-从遥测采集流水线提取的批处理逻辑，覆盖自定义迭代器、事件 enum、Vec、`Result` 传播、Default
-聚合状态和成功/失败批次：
-
-```text
-telemetry_pipeline/
-├── rils.toml
-└── src/
-    ├── event.rils      # 事件模型与构造 facade
-    ├── generator.rils  # Window 与 SampleRange
-    ├── ingest.rils     # Metrics 和可失败聚合
-    └── main.rils       # 批次生成与校验入口
-```
-
-```console
-rils run examples/telemetry_pipeline
-```
-
-入口返回 `7703`。
-
 ### toml
 
 基于索引节点池（`Vec<TomlNode>`）实现的 TOML 解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），支持标准表、数组表（`[[test]]`）、内联表、点分键、多行数组、基本/字面字符串与注释，已被 [tools/rils-scripts](../tools/rils-scripts/README.md) 用于解析工作区 `Cargo.toml`：
