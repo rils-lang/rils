@@ -34,7 +34,9 @@ pub struct BorrowedIndexedIteratorValue {
 }
 
 pub enum IndexedIteratorStorage {
-    NativeArray,
+    NativeArray {
+        expected_len: usize,
+    },
     Native {
         ledger: Rc<rils_value::SequenceBorrowLedger>,
         _lease: SequenceIteratorLease,
@@ -75,9 +77,9 @@ impl BorrowedIndexedIteratorValue {
 
     pub(crate) fn next_native(&self) -> Result<Option<DynamicValue>, String> {
         match &self.storage {
-            IndexedIteratorStorage::NativeArray => {
+            IndexedIteratorStorage::NativeArray { expected_len } => {
                 self.source.with_native_view(|view| {
-                    if !matches!(view.layout()?.rils_type(), Type::Array { element, length } if **element == self.element_type && *length == self.length) {
+                    if !matches!(view.layout()?.rils_type(), Type::Array { element, length } if **element == self.element_type && *length == *expected_len) {
                         return Err("iterator source has been replaced".into());
                     }
                     Ok::<_, String>(())

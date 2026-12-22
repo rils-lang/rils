@@ -2641,14 +2641,14 @@ fn hover_formats_dependency_methods_crates_and_parameters_cleanly() {
     );
 
     // 3. Function parameter hover omits the leading `parameter ` word (at both def & use).
-    let param_def_hover = hover_at("pub fn run(args: &Vec<string>)", "pub fn run(".len() + 1);
+    let param_def_hover = hover_at("pub fn run(args: &[string])", "pub fn run(".len() + 1);
     assert_eq!(
-        param_def_hover, "```rils\nargs: &Vec<string>\n```",
+        param_def_hover, "```rils\nargs: &[string]\n```",
         "expected parameter def hover without `parameter `, got:\n{param_def_hover}"
     );
     let param_use_hover = hover_at("cli_app().parse(args)", "cli_app().parse(".len() + 1);
     assert_eq!(
-        param_use_hover, "```rils\nargs: &Vec<string>\n```",
+        param_use_hover, "```rils\nargs: &[string]\n```",
         "expected parameter use hover without `parameter `, got:\n{param_use_hover}"
     );
 }

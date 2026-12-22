@@ -84,7 +84,7 @@ impl ReferenceValue {
                 .try_borrow()
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
                 .with_value(|value| with_raw_read(value, callback)),
-            ReferenceTarget::DynamicIndexedElement { .. } | ReferenceTarget::DynamicField(_) => {
+            ReferenceTarget::DynamicIndexedElement(_) | ReferenceTarget::DynamicField(_) => {
                 self.with_native_view(|view| callback(Read::View(view)))
             }
             ReferenceTarget::External(external) => {

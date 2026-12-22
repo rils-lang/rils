@@ -1,0 +1,6 @@
+fn main() -> usize {
+    let mut v = vec![1, 2, 3];
+    let s = &v[0..2];
+    v.push(4);
+    s.len()
+}

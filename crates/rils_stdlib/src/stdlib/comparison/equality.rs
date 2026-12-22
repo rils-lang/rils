@@ -130,11 +130,21 @@ pub(super) fn equal<C: NativeCallContext>(
         };
     }
     let compare_as_slices = context.is_slice(left) && context.is_slice(right);
+    let left_window = if compare_as_slices {
+        context.slice_window(left)?
+    } else {
+        None
+    };
+    let right_window = if compare_as_slices {
+        context.slice_window(right)?
+    } else {
+        None
+    };
     let comparison = context.read_pair(left, right, |left, right| {
         if compare_as_slices
             && let (NativeRead::View(left), NativeRead::View(right)) = (&left, &right)
         {
-            return plan_slice_views(left, right);
+            return plan_slice_views(left, right, left_window, right_window);
         }
         plan(left, right, equal_leaf).map(ComparisonPairs::from)
     })?;
@@ -199,27 +209,32 @@ fn plan(
 fn plan_slice_views(
     left: &DynamicValueRef<'_>,
     right: &DynamicValueRef<'_>,
+    left_window: Option<(usize, usize)>,
+    right_window: Option<(usize, usize)>,
 ) -> Result<ComparisonPairs, String> {
     let left_indexed = left.indexed()?;
     let right_indexed = right.indexed()?;
-    if left_indexed.len() != right_indexed.len() {
+    let (left_start, left_end) = left_window.unwrap_or((0, left_indexed.len()));
+    let (right_start, right_end) = right_window.unwrap_or((0, right_indexed.len()));
+    let len = left_end - left_start;
+    if len != right_end - right_start {
         return Ok(ComparisonPairs::Result(false));
     }
     let left_seq = left.layout()?.is_sequence();
     let right_seq = right.layout()?.is_sequence();
     Ok(ComparisonPairs::Children(
-        (0..left_indexed.len())
+        (0..len)
             .map(|i| {
                 (
                     if left_seq {
-                        DynamicPathStep::Index(i)
+                        DynamicPathStep::Index(left_start + i)
                     } else {
-                        DynamicPathStep::Field(i)
+                        DynamicPathStep::Field(left_start + i)
                     },
                     if right_seq {
-                        DynamicPathStep::Index(i)
+                        DynamicPathStep::Index(right_start + i)
                     } else {
-                        DynamicPathStep::Field(i)
+                        DynamicPathStep::Field(right_start + i)
                     },
                 )
             })

@@ -67,6 +67,7 @@ impl ReferenceValue {
                         _guard: Some(ReferenceGuards::pair(self.clone(), reference.clone())),
                         owns_storage_lease: false,
                         slice_view: reference.slice_view,
+                        slice_range: reference.slice_range,
                     },
                     _ => {
                         let mut projection = reference.reborrow(mutable)?;
@@ -198,7 +199,7 @@ impl ReferenceValue {
         }
         if matches!(
             &self.target,
-            ReferenceTarget::DynamicField(_) | ReferenceTarget::DynamicIndexedElement { .. }
+            ReferenceTarget::DynamicField(_) | ReferenceTarget::DynamicIndexedElement(_)
         ) {
             return self.with_native_view(|view| {
                 view.with_rust::<crate::value::NativeObject, _>(Clone::clone)

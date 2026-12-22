@@ -111,7 +111,42 @@ impl Inferencer<'_> {
                 }
             }
             (Expr::Borrow { target, .. }, Type::Reference { inner, .. }) => {
-                self.apply_expected_type_mode(target, inner, false);
+                if let Type::Slice(elem) = inner.as_ref() {
+                    let target_id = self.expression_ids.id(target);
+                    let target_ty = self
+                        .result
+                        .expression_types_by_id
+                        .get(&target_id)
+                        .cloned()
+                        .map(|ty| self.resolve_type(&ty));
+                    if let Some(Type::Named { name, .. }) = &target_ty
+                        && crate::standard_library::builtin_owner_name(target_ty.as_ref().unwrap())
+                            == Some("Vec")
+                    {
+                        let vec_expected = Type::Named {
+                            name: name.clone(),
+                            arguments: vec![(**elem).clone()],
+                        };
+                        self.apply_expected_type_mode(target, &vec_expected, false);
+                    } else {
+                        self.apply_expected_type_mode(target, inner, false);
+                    }
+                } else if matches!(inner.as_ref(), Type::Str) {
+                    let target_id = self.expression_ids.id(target);
+                    let target_ty = self
+                        .result
+                        .expression_types_by_id
+                        .get(&target_id)
+                        .cloned()
+                        .map(|ty| self.resolve_type(&ty));
+                    if target_ty == Some(Type::String) {
+                        self.apply_expected_type_mode(target, &Type::String, false);
+                    } else {
+                        self.apply_expected_type_mode(target, inner, false);
+                    }
+                } else {
+                    self.apply_expected_type_mode(target, inner, false);
+                }
                 self.record_compatible_type(expression, &expected);
             }
             (
@@ -228,6 +263,15 @@ impl Inferencer<'_> {
             ) if expected.is_integer() || expected.is_float() => {
                 self.apply_expected_type_mode(left, &expected, false);
                 self.apply_expected_type_mode(right, &expected, false);
+                self.record_compatible_type(expression, &expected);
+            }
+            (Expr::Range { start, end, .. }, Type::Named { arguments, .. })
+                if crate::standard_library::builtin_owner_name(&expected) == Some("Range")
+                    && arguments.len() == 1 =>
+            {
+                let item = &arguments[0];
+                self.apply_expected_type_mode(start, item, false);
+                self.apply_expected_type_mode(end, item, false);
                 self.record_compatible_type(expression, &expected);
             }
             (Expr::RecordLiteral { path, fields, .. }, Type::Named { name, arguments })

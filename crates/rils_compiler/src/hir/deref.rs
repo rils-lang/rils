@@ -136,7 +136,7 @@ impl<'a> FunctionLowerer<'a> {
     /// Peels a single reference or `Deref`/`DerefMut` layer from `current_ref: &current_ty`
     /// (or `&mut current_ty`), returning `Ok(Ok((next_ref, next_ty)))` on progress or
     /// `Ok(Err(current_ref))` when `current_ty` is not further dereferenceable.
-    fn step_ref_deref(
+    pub(super) fn step_ref_deref(
         &mut self,
         current_ref: HirExpression,
         current_ty: &Type,

@@ -13,6 +13,11 @@ use crate::image::{
 pub(in crate::image) enum SlicePlan {
     Len,
     IsEmpty,
+    Slice {
+        mutable: bool,
+        stride: usize,
+        fallback_import: u32,
+    },
     Iter {
         mutable: bool,
     },
@@ -117,6 +122,39 @@ pub(in crate::image) fn link_slice(
         {
             Some(SlicePlan::IsEmpty)
         }
+        "slice" | "slice_mut"
+            if args.len() == 2
+                && matches!(
+                    layouts.get(args[1].layout_id).kind,
+                    VmLayoutKind::RustLeaf | VmLayoutKind::Opaque
+                ) =>
+        {
+            let want_mut = member_name == "slice_mut";
+            let VmLayoutKind::SliceRef {
+                item: src_item,
+                stride,
+                mutable: src_mut,
+            } = layouts.get(args[0].layout_id).kind
+            else {
+                return None;
+            };
+            let VmLayoutKind::SliceRef {
+                item: dst_item,
+                mutable: dst_mut,
+                ..
+            } = layouts.get(dst.layout_id).kind
+            else {
+                return None;
+            };
+            if src_item != dst_item || dst_mut != want_mut || (want_mut && !src_mut) {
+                return None;
+            }
+            Some(SlicePlan::Slice {
+                mutable: want_mut,
+                stride: stride as usize,
+                fallback_import,
+            })
+        }
         "iter" | "iter_mut"
             if args.len() == 1
                 && matches!(
@@ -206,6 +244,36 @@ impl VirtualMachine<'_> {
                 let empty = slice.len == 0;
                 self.exec_drop_register(base, args[0]);
                 unsafe { ptr::write(dst_ptr.cast::<bool>(), empty) };
+                Ok(())
+            }
+            SlicePlan::Slice {
+                mutable,
+                stride,
+                fallback_import,
+            } => {
+                let slice = read_slice(args[0]);
+                if matches!(slice.guard_kind(), VmRefKind::Dynamic(_)) {
+                    return self.exec_call_native(base, dst, *fallback_import, args, span);
+                }
+                let range_val = unsafe {
+                    &*base
+                        .add(args[1].byte_offset as usize)
+                        .cast::<rils_execution::value::Value>()
+                };
+                let (start, end) = crate::runtime_builtins::read_native(range_val, |read| {
+                    read.with_rust::<rils_stdlib::stdlib::range::Range<usize>, _>(
+                        rils_stdlib::stdlib::range::Range::bounds,
+                    )
+                })
+                .map_err(|msg| BytecodeError::new(msg, span))?;
+                let sub = unsafe { slice.subslice(start, end, *stride, *mutable) }
+                    .map_err(|msg| BytecodeError::new(msg, span))?;
+                self.exec_drop_register(base, args[0]);
+                self.exec_drop_register(base, args[1]);
+                unsafe {
+                    ptr::write(dst_ptr.cast::<VmSliceRef>(), sub);
+                    self.mark_slot_init(base, dst);
+                }
                 Ok(())
             }
             SlicePlan::Iter { mutable } => {

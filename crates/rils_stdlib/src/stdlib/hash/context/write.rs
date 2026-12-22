@@ -376,12 +376,14 @@ pub fn write<C: NativeCallContext>(
     let [state, bytes] = arguments else {
         return Err("Hasher::write expects two arguments".to_owned().into());
     };
+    let window = context.slice_window(bytes)?;
     let bytes = context.read(bytes, |read| {
         let NativeRead::View(view) = read else {
             return Err("Hasher::write expects a byte slice".into());
         };
         let indexed = view.indexed()?;
-        (0..indexed.len())
+        let (start, end) = window.unwrap_or((0, indexed.len()));
+        (start..end)
             .map(|index| {
                 let item = indexed.item(index)?;
                 item.with_rust::<u8, _>(|value| *value).or_else(|_| {

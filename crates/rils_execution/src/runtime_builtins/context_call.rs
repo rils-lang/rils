@@ -349,6 +349,31 @@ impl<E> NativeCallContext for Context<'_, E> {
         })
     }
 
+    fn slice_window(&self, value: &Value) -> Result<Option<(usize, usize)>, Self::Error> {
+        if let Some(reference) = value.as_reference() {
+            return Ok(reference.projection_referent()?.slice_window());
+        }
+        Ok(None)
+    }
+
+    fn subslice(
+        &self,
+        receiver: &Value,
+        start: usize,
+        end: usize,
+        mutable: bool,
+    ) -> Result<Value, Self::Error> {
+        let reference = if let Some(reference) = receiver.as_reference() {
+            reference
+        } else {
+            receiver_reference(receiver)?
+                .as_reference()
+                .ok_or("expected array, Vec, or slice reference")?
+        };
+        let sliced = reference.subslice(start, end, mutable)?;
+        Ok(Value::from_reference(Rc::new(sliced)))
+    }
+
     fn format_value(
         &mut self,
         value: &Value,

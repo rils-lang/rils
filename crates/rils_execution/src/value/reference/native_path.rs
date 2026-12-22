@@ -180,23 +180,18 @@ impl ReferenceValue {
         let _scan = enter_scan(self, 0)?;
         let path = match &self.target {
             ReferenceTarget::DynamicField(path) => path.reborrow()?,
-            ReferenceTarget::DynamicIndexedElement {
-                sequence,
-                index,
-                field,
-                codec,
-                ..
-            } => {
-                let mut path = vec![DynamicPathStep::Index(*index)];
-                if let Some(field) = field {
-                    path.push(DynamicPathStep::Field(*field));
+            ReferenceTarget::DynamicIndexedElement(element) => {
+                let mut path = vec![DynamicPathStep::Index(element.index)];
+                if let Some(field) = element.field {
+                    path.push(DynamicPathStep::Field(field));
                 }
-                let codec = codec.clone().unwrap_or_else(|| {
-                    sequence
+                let codec = element.codec.clone().unwrap_or_else(|| {
+                    element
+                        .sequence
                         .descriptor()
                         .metadata_or_insert_with(|| Rc::new(NativeRecordCodec::default()))
                 });
-                NativePath::new(sequence.clone(), path, codec)?
+                NativePath::new(element.sequence.clone(), path, codec)?
             }
             _ => {
                 return match &self.target {
@@ -279,13 +274,14 @@ impl ReferenceValue {
         // Declaration lookup must not promote storage or acquire a mutable borrow.
         match &self.target {
             ReferenceTarget::DynamicField(path) => Ok(Some(path.codec.clone())),
-            ReferenceTarget::DynamicIndexedElement {
-                sequence, codec, ..
-            } => Ok(Some(codec.clone().unwrap_or_else(|| {
-                sequence
-                    .descriptor()
-                    .metadata_or_insert_with(|| Rc::new(NativeRecordCodec::default()))
-            }))),
+            ReferenceTarget::DynamicIndexedElement(element) => {
+                Ok(Some(element.codec.clone().unwrap_or_else(|| {
+                    element
+                        .sequence
+                        .descriptor()
+                        .metadata_or_insert_with(|| Rc::new(NativeRecordCodec::default()))
+                })))
+            }
             ReferenceTarget::Storage(target) => target
                 .try_borrow()
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
@@ -343,6 +339,7 @@ impl ReferenceValue {
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         }))
     }
 
@@ -367,6 +364,7 @@ impl ReferenceValue {
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         }))
     }
 
@@ -400,6 +398,7 @@ impl ReferenceValue {
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         }))
     }
 
@@ -420,9 +419,24 @@ impl ReferenceValue {
         if let Some(codec) = codec {
             path.codec = codec;
         }
+        let actual_index = if let Some((start, end)) = reference.slice_range {
+            let len = end - start;
+            if index >= len {
+                return Err(format!(
+                    "index out of bounds: the len is {len} but the index is {index}"
+                ));
+            }
+            start + index
+        } else {
+            index
+        };
         let step = match layout.rils_type() {
-            crate::Type::Array { .. } | crate::Type::Tuple(_) => DynamicPathStep::Field(index),
-            crate::Type::Named { .. } if layout.is_sequence() => DynamicPathStep::Index(index),
+            crate::Type::Array { .. } | crate::Type::Tuple(_) => {
+                DynamicPathStep::Field(actual_index)
+            }
+            crate::Type::Named { .. } if layout.is_sequence() => {
+                DynamicPathStep::Index(actual_index)
+            }
             _ => return Ok(None),
         };
         let path = path.project(step)?;
@@ -432,6 +446,7 @@ impl ReferenceValue {
             _guard: Some(ReferenceGuards::single(reference)),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         }))
     }
 

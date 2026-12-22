@@ -14,6 +14,7 @@ pub(crate) struct Call<'a> {
     pub(super) receiver: NativeReceiver,
     pub(super) schema: &'a EntrySchema,
     pub(super) services: Services,
+    pub(super) window: Option<(usize, usize)>,
 }
 impl<'a> Call<'a> {
     pub(crate) fn prepare(
@@ -31,6 +32,11 @@ impl<'a> Call<'a> {
                 schema.owner
             ));
         }
+        let window = value
+            .as_reference()
+            .map(|reference| reference.projection_referent())
+            .transpose()?
+            .and_then(|reference| reference.slice_window());
         let receiver =
             NativeReceiver::from_value(value)?.ok_or("call requires native sequence storage")?;
         schema.validate(receiver.descriptor().layout())?;
@@ -39,6 +45,7 @@ impl<'a> Call<'a> {
             receiver,
             schema,
             services,
+            window,
         })
     }
     pub(super) fn parameter_layout(
@@ -69,9 +76,10 @@ impl<'a> Call<'a> {
         shape: ResultShape,
         call: impl FnOnce(SharedAccess<'_>) -> Result<R, String>,
     ) -> Result<Value, String> {
-        let output = self
-            .receiver
-            .with(|view| call(SharedAccess::new(view, self.schema, &self.services)?))??;
+        let window = self.window;
+        let output = self.receiver.with(|view| {
+            call(SharedAccess::new(view, self.schema, &self.services)?.with_window(window))
+        })??;
         output.into_value(shape, &self)
     }
     pub(crate) fn mutable<B: rils_stdlib::storage::SequenceStorage, R: StorageOutput>(

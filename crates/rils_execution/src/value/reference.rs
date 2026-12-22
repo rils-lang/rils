@@ -28,6 +28,7 @@ pub struct ReferenceValue {
     _guard: Option<Rc<ReferenceGuards>>,
     owns_storage_lease: bool,
     slice_view: bool,
+    slice_range: Option<(usize, usize)>,
 }
 
 pub(crate) struct ReferenceGuards {
@@ -54,15 +55,17 @@ enum StrBacking {
     Reference(Rc<ReferenceValue>),
 }
 
+struct DynamicIndexedElementTarget {
+    sequence: CompactDynamicObject<Value>,
+    index: usize,
+    field: Option<usize>,
+    _lease: SequenceItemLease,
+    codec: Option<Rc<NativeRecordCodec>>,
+}
+
 enum ReferenceTarget {
     Storage(StorageRef),
-    DynamicIndexedElement {
-        sequence: CompactDynamicObject<Value>,
-        index: usize,
-        field: Option<usize>,
-        _lease: SequenceItemLease,
-        codec: Option<Rc<NativeRecordCodec>>,
-    },
+    DynamicIndexedElement(Box<DynamicIndexedElementTarget>),
     DynamicField(Box<NativePath>),
     External(Rc<dyn ExternalReference>),
     StrSlice {
@@ -87,6 +90,7 @@ impl ReferenceValue {
             _guard: None,
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         }
     }
 
@@ -98,10 +102,66 @@ impl ReferenceValue {
         self.slice_view
     }
 
+    /// Returns the active `(start, end)` window into the underlying indexed sequence, if sub-sliced.
+    pub fn slice_window(&self) -> Option<(usize, usize)> {
+        self.slice_range
+    }
+
+    /// Returns the visible element count of this slice or indexed reference.
+    pub fn slice_len(&self) -> Result<usize, String> {
+        if let Some((start, end)) = self.slice_range {
+            return Ok(end - start);
+        }
+        self.with_borrowed_target(|read| match read {
+            super::borrowed::Read::View(view) => Ok::<usize, String>(view.indexed()?.len()),
+            _ => Err("expected array, Vec, or slice reference".into()),
+        })?
+    }
+
     /// Reborrow an array, `Vec`, or slice reference with unsized `[T]` slice identity.
     pub fn coerce_slice(&self, mutable: bool) -> Result<Self, String> {
         let mut sliced = self.reborrow(mutable)?;
         sliced.slice_view = true;
+        Ok(sliced)
+    }
+
+    /// Create a zero-copy `&[T]` or `&mut [T]` sub-slice borrowing from this sequence reference.
+    pub fn subslice(
+        self: &Rc<Self>,
+        rel_start: usize,
+        rel_end: usize,
+        mutable: bool,
+    ) -> Result<Self, String> {
+        let base_ref = self.projection_referent()?;
+        if mutable && !base_ref.mutable {
+            return Err("cannot mutably borrow through an immutable reference".into());
+        }
+        let (base_start, base_end) = match base_ref.slice_range {
+            Some(window) => window,
+            None => {
+                let full_len = base_ref.with_borrowed_target(|read| match read {
+                    super::borrowed::Read::View(view) => Ok::<usize, String>(view.indexed()?.len()),
+                    _ => Err("slice indexing requires an array, Vec, or slice".into()),
+                })??;
+                (0, full_len)
+            }
+        };
+        let current_len = base_end - base_start;
+        if rel_start > rel_end {
+            return Err(format!(
+                "slice index starts at {rel_start} but ends at {rel_end}"
+            ));
+        }
+        if rel_end > current_len {
+            return Err(format!(
+                "range end index {rel_end} out of range for slice of length {current_len}"
+            ));
+        }
+        let new_start = base_start + rel_start;
+        let new_end = base_start + rel_end;
+        let mut sliced = base_ref.reborrow(mutable)?;
+        sliced.slice_view = true;
+        sliced.slice_range = Some((new_start, new_end));
         Ok(sliced)
     }
 
@@ -196,6 +256,7 @@ impl ReferenceValue {
                 _guard: base_ref._guard.clone(),
                 owns_storage_lease: false,
                 slice_view: false,
+                slice_range: None,
             });
         }
         let shared = Rc::new(Self::shared_reborrow(base_ref)?);
@@ -215,6 +276,7 @@ impl ReferenceValue {
             _guard: Some(ReferenceGuards::single(shared)),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         })
     }
 
@@ -249,6 +311,7 @@ impl ReferenceValue {
             _guard: guard,
             owns_storage_lease: !is_static,
             slice_view: true,
+            slice_range: None,
         }
     }
 
@@ -259,6 +322,7 @@ impl ReferenceValue {
             _guard: None,
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         }
     }
 
@@ -282,7 +346,7 @@ impl ReferenceValue {
                     .is_some_and(|inner| inner.is_local_to(environment))
         }) || match &self.target {
             ReferenceTarget::Storage(target) => environment.borrow().owns_storage(target),
-            ReferenceTarget::DynamicIndexedElement { .. }
+            ReferenceTarget::DynamicIndexedElement(_)
             | ReferenceTarget::DynamicField(_)
             | ReferenceTarget::External(_)
             | ReferenceTarget::StrSlice { .. } => false,
@@ -297,6 +361,7 @@ impl ReferenceValue {
             _guard: None,
             owns_storage_lease: true,
             slice_view: false,
+            slice_range: None,
         }
     }
 
@@ -353,16 +418,17 @@ impl ReferenceValue {
         let lease = ledger.reference(index)?;
         Ok(Self {
             mutable,
-            target: ReferenceTarget::DynamicIndexedElement {
+            target: ReferenceTarget::DynamicIndexedElement(Box::new(DynamicIndexedElementTarget {
                 sequence: sequence.into_compact(),
                 index,
                 field,
                 _lease: lease,
                 codec,
-            },
+            })),
             _guard: guard.map(ReferenceGuards::single),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         })
     }
 
@@ -384,6 +450,7 @@ impl ReferenceValue {
             _guard: guard.map(ReferenceGuards::single),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         })
     }
 
@@ -422,6 +489,7 @@ impl ReferenceValue {
             _guard: guard.map(ReferenceGuards::single),
             owns_storage_lease: false,
             slice_view: false,
+            slice_range: None,
         })
     }
 
@@ -439,35 +507,34 @@ impl ReferenceValue {
                         _guard: None,
                         owns_storage_lease: false,
                         slice_view: true,
+                        slice_range: self.slice_range,
                     });
                 }
                 let mut reference = Self::new_storage(target.clone(), mutable);
                 reference._guard = self._guard.clone();
                 reference.slice_view = self.slice_view;
+                reference.slice_range = self.slice_range;
                 Ok(reference)
             }
 
-            ReferenceTarget::DynamicIndexedElement {
-                sequence,
-                index,
-                field,
-                codec,
-                ..
-            } => {
-                let ledger = sequence.with(|value| value.sequence_borrows())??;
-                let lease = ledger.reference(*index)?;
+            ReferenceTarget::DynamicIndexedElement(element) => {
+                let ledger = element.sequence.with(|value| value.sequence_borrows())??;
+                let lease = ledger.reference(element.index)?;
                 Ok(Self {
                     mutable,
-                    target: ReferenceTarget::DynamicIndexedElement {
-                        sequence: sequence.clone(),
-                        index: *index,
-                        field: *field,
-                        _lease: lease,
-                        codec: codec.clone(),
-                    },
+                    target: ReferenceTarget::DynamicIndexedElement(Box::new(
+                        DynamicIndexedElementTarget {
+                            sequence: element.sequence.clone(),
+                            index: element.index,
+                            field: element.field,
+                            _lease: lease,
+                            codec: element.codec.clone(),
+                        },
+                    )),
                     _guard: self._guard.clone(),
                     owns_storage_lease: false,
                     slice_view: self.slice_view,
+                    slice_range: self.slice_range,
                 })
             }
             ReferenceTarget::DynamicField(path) => Ok(Self {
@@ -476,6 +543,7 @@ impl ReferenceValue {
                 _guard: self._guard.clone(),
                 owns_storage_lease: false,
                 slice_view: self.slice_view,
+                slice_range: self.slice_range,
             }),
             ReferenceTarget::External(external) => Ok(Self {
                 mutable,
@@ -483,6 +551,7 @@ impl ReferenceValue {
                 _guard: self._guard.clone(),
                 owns_storage_lease: false,
                 slice_view: self.slice_view,
+                slice_range: self.slice_range,
             }),
             ReferenceTarget::StrSlice { base, start, end } => Ok(Self {
                 mutable: false,
@@ -494,6 +563,7 @@ impl ReferenceValue {
                 _guard: self._guard.clone(),
                 owns_storage_lease: false,
                 slice_view: false,
+                slice_range: None,
             }),
         }
     }
@@ -503,12 +573,14 @@ impl ReferenceValue {
     pub(crate) fn shared_reborrow(reference: Rc<Self>) -> Result<Self, String> {
         if let ReferenceTarget::Storage(target) = &reference.target {
             let slice_view = reference.slice_view;
+            let slice_range = reference.slice_range;
             return Ok(Self {
                 mutable: false,
                 target: ReferenceTarget::Storage(target.clone()),
                 _guard: Some(ReferenceGuards::single(reference)),
                 owns_storage_lease: false,
                 slice_view,
+                slice_range,
             });
         }
         reference.reborrow(false)
@@ -660,20 +732,17 @@ impl ReferenceValue {
                 .borrow()
                 .with_value(|value| crate::host_value::with_native_value(value, callback)),
 
-            ReferenceTarget::DynamicIndexedElement {
-                sequence,
-                index,
-                field,
-                ..
-            } => sequence.with(|value| {
-                value.with_sequence_item(*index, |item| {
-                    callback(match field {
-                        Some(field) => item.field(*field)?,
-                        None => item,
-                    });
-                    Ok(())
-                })
-            })??,
+            ReferenceTarget::DynamicIndexedElement(element) => {
+                element.sequence.with(|value| {
+                    value.with_sequence_item(element.index, |item| {
+                        callback(match element.field {
+                            Some(field) => item.field(field)?,
+                            None => item,
+                        });
+                        Ok(())
+                    })
+                })??
+            }
             ReferenceTarget::DynamicField(path) => path.with_view(callback),
             ReferenceTarget::External(external) => {
                 let value = external.snapshot()?;
@@ -692,16 +761,12 @@ impl ReferenceValue {
         match &self.target {
             ReferenceTarget::Storage(target) => target.borrow_mut().assign_through_reference(value),
 
-            ReferenceTarget::DynamicIndexedElement {
-                sequence,
-                index,
-                field,
-                ..
-            } => {
-                if field.is_some() {
+            ReferenceTarget::DynamicIndexedElement(element) => {
+                if element.field.is_some() {
                     return Err(AssignError::Immutable);
                 }
-                let layout = sequence
+                let layout = element
+                    .sequence
                     .descriptor()
                     .layout()
                     .sequence_item()
@@ -711,8 +776,9 @@ impl ReferenceValue {
                 }
                 let item = super::record_codec::into_native(value, layout.clone())
                     .map_err(|_| AssignError::TypeMismatch(layout.rils_type().clone()))?;
-                sequence
-                    .with_mut(|payload| payload.replace_sequence_item(*index, item))
+                element
+                    .sequence
+                    .with_mut(|payload| payload.replace_sequence_item(element.index, item))
                     .map_err(|_| AssignError::BorrowedTarget)?
                     .map_err(|_| AssignError::BorrowedTarget)?;
                 Ok(())
@@ -732,7 +798,7 @@ impl Drop for ReferenceValue {
             }
             ReferenceTarget::Storage(_) => {}
 
-            ReferenceTarget::DynamicIndexedElement { .. } => {}
+            ReferenceTarget::DynamicIndexedElement(_) => {}
             ReferenceTarget::DynamicField(_) => {}
             ReferenceTarget::External(_) => {}
             ReferenceTarget::StrSlice { .. } => {}

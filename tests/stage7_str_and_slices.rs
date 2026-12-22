@@ -22,6 +22,10 @@ fn stage7_str_and_slice_semantics_match_interpreter_vm_and_loaded_bytecode() {
             "slices and zero-alloc KeyRef lookups",
             include_str!("fixtures/stage7_str_and_slices/slices_and_key_ref.rils"),
         ),
+        (
+            "zero-copy slice subslicing and convenience methods",
+            include_str!("fixtures/stage7_str_and_slices/slice_subslicing.rils"),
+        ),
     ] {
         let interpreted = eval_value(source)
             .unwrap_or_else(|error| panic!("interpreter rejected {name}: {error}"));
@@ -76,6 +80,22 @@ fn stage7_str_rules_reject_invalid_programs_across_frontend_interpreter_and_comp
             "mutating string while &str borrow is live",
             include_str!("fixtures/stage7_str_and_slices/reject_mutate_while_str_borrowed.rils"),
         ),
+        (
+            "bare unsized slice range index value",
+            include_str!("fixtures/stage7_str_and_slices/reject_bare_slice_range_index.rils"),
+        ),
+        (
+            "local sub-slice return escape",
+            include_str!("fixtures/stage7_str_and_slices/reject_subslice_escape.rils"),
+        ),
+        (
+            "mutating Vec while sub-slice borrow is live",
+            include_str!("fixtures/stage7_str_and_slices/reject_mutate_while_subslice_live.rils"),
+        ),
+        (
+            "mutable sub-slice from immutable binding",
+            include_str!("fixtures/stage7_str_and_slices/reject_mut_subslice_from_immutable.rils"),
+        ),
     ] {
         assert!(
             compile(source).is_err(),
@@ -129,4 +149,70 @@ fn stage7_typed_host_and_manifest_round_trip_str_ref() {
         assert_eq!(echo.call(&mut vm, (false,)).unwrap().0, "no");
         assert_eq!(call_host.call(&mut vm, ("  rils  ",)).unwrap(), "[rils]");
     }
+}
+
+#[test]
+fn slice_subslicing_runtime_bounds_and_frontend_diagnostics() {
+    for (name, source) in [
+        (
+            "inverted Vec range",
+            "fn run() -> usize { let v = vec![1, 2, 3]; let s = &v[3..1]; s.len() } run()",
+        ),
+        (
+            "out-of-bounds Vec range",
+            "fn run() -> usize { let v = vec![1, 2, 3]; let s = &v[0..4]; s.len() } run()",
+        ),
+        (
+            "out-of-bounds array range",
+            "fn run() -> usize { let a = [1, 2, 3]; let s = &a[1..5]; s.len() } run()",
+        ),
+        (
+            "out-of-bounds index on Vec sub-slice",
+            "fn run() -> i32 { let v = vec![1, 2, 3, 4]; let s = &v[1..3]; s[2] } run()",
+        ),
+        (
+            "out-of-bounds index on array sub-slice",
+            "fn run() -> i32 { let a = [1, 2, 3, 4]; let s = &a[1..3]; s[2] } run()",
+        ),
+        (
+            "out-of-bounds split_at",
+            "fn run() -> usize { let v = vec![1, 2]; let (a, _) = v.split_at(3); a.len() } run()",
+        ),
+    ] {
+        assert!(
+            eval_value(source).is_err(),
+            "interpreter unexpectedly succeeded on {name}"
+        );
+        let compiled = compile(source).unwrap_or_else(|error| {
+            panic!("expected runtime failure (compile ok) for {name}: {error}")
+        });
+        let loaded = BytecodeModule::from_bytes(&compiled.to_bytes().unwrap()).unwrap();
+        assert!(
+            compiled.execute_value().is_err(),
+            "VM unexpectedly succeeded on {name}"
+        );
+        assert!(
+            loaded.execute_value().is_err(),
+            "loaded VM unexpectedly succeeded on {name}"
+        );
+    }
+
+    let valid = rils::analysis::analyze(include_str!(
+        "fixtures/stage7_str_and_slices/slice_subslicing.rils"
+    ))
+    .unwrap();
+    assert!(
+        valid.diagnostics.is_empty(),
+        "unexpected analyzer diagnostics on valid slice_subslicing fixture: {:?}",
+        valid.diagnostics
+    );
+
+    let bare = rils::analysis::analyze(include_str!(
+        "fixtures/stage7_str_and_slices/reject_bare_slice_range_index.rils"
+    ))
+    .unwrap();
+    assert!(
+        !bare.diagnostics.is_empty(),
+        "expected analyzer diagnostic for bare unsized slice index"
+    );
 }

@@ -119,7 +119,7 @@ fn build_member_suite(root: &PathBuf, member: &str) -> Result<Option<(PathBuf, s
     Ok(Some((directory.join("tests").join("integration.rs"), content)))
 }
 
-pub fn run(args: &Vec<string>) -> Result<(), string> {
+pub fn run(args: &[string]) -> Result<(), string> {
     let matches = match cli_app().parse(args)? {
         ParseOutcome::Help(text) => {
             println!("{}", text);

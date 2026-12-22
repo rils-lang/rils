@@ -148,6 +148,34 @@ mod native {
                 core::option::Option::Some(&mut self[len - 1usize])
             }
         }
+
+        /// Returns a shared sub-slice for a half-open range, or `None` if out of bounds.
+        fn subslice(&self, range: core::iter::Range<usize>) -> core::option::Option<&[T]> {
+            self.as_slice().subslice(range)
+        }
+
+        /// Returns a mutable sub-slice for a half-open range, or `None` if out of bounds.
+        fn subslice_mut(
+            &mut self,
+            range: core::iter::Range<usize>,
+        ) -> core::option::Option<&mut [T]> {
+            self.as_mut_slice().subslice_mut(range)
+        }
+
+        /// Returns the first element and the rest of the array as a slice, or `None` if empty.
+        fn split_first(&self) -> core::option::Option<(&T, &[T])> {
+            self.as_slice().split_first()
+        }
+
+        /// Returns the last element and all preceding elements as a slice, or `None` if empty.
+        fn split_last(&self) -> core::option::Option<(&T, &[T])> {
+            self.as_slice().split_last()
+        }
+
+        /// Divides the array into two slices at `mid`.
+        fn split_at(&self, mid: usize) -> (&[T], &[T]) {
+            self.as_slice().split_at(mid)
+        }
     }
 
     #[rils_source_impl]

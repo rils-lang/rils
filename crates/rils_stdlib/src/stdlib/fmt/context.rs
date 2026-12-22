@@ -287,6 +287,21 @@ fn write_native_child<C: NativeCallContext>(
     buffer: &Rc<FormatterBuffer>,
     value: &C::Value,
 ) -> Result<(), C::Error> {
+    if let Some((start, end)) = context.slice_window(value)? {
+        let is_array = context.read(value, |read| match read {
+            NativeRead::View(view) => Ok(matches!(view.layout()?.rils_type(), Type::Array { .. })),
+            _ => Err("slice formatting requires indexed storage".into()),
+        })?;
+        return buffer.write_debug_list(start..end, |index| {
+            let step = if is_array {
+                DynamicPathStep::Field(index)
+            } else {
+                DynamicPathStep::Index(index)
+            };
+            let item = context.project(value, step)?;
+            write_child(context, buffer, &item)
+        });
+    }
     if let Some(output) = context.invoke_native(value, "Display::fmt", &[])? {
         let text = context.read(&output, read_text)?;
         buffer.write_str(&text);

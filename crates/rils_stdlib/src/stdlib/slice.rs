@@ -3,6 +3,7 @@ use rils_stdlib_macros::decl_rils;
 
 #[decl_rils(core::slice)]
 mod native {
+    use super::super::range::Range;
     /// An unsized sequence target accessed through a lexical reference.
     #[rils_struct]
     #[rils_target([T])]
@@ -28,6 +29,24 @@ mod native {
         #[export_rils]
         pub fn is_empty(&self) -> bool {
             self.0.is_empty()
+        }
+
+        /// Returns a shared sub-slice for a half-open element range.
+        #[export_rils]
+        #[rils_receiver_only_borrow]
+        #[rils_sequence_context(rils_stdlib::stdlib::slice::context::slice)]
+        #[rils_return(&[T])]
+        pub fn slice(&self, _range: Range<usize>) -> &[T] {
+            unreachable!("handled by sequence context")
+        }
+
+        /// Returns a mutable sub-slice for a half-open element range.
+        #[export_rils]
+        #[rils_receiver_only_borrow]
+        #[rils_sequence_context(rils_stdlib::stdlib::slice::context::slice_mut)]
+        #[rils_return(&mut [T])]
+        pub fn slice_mut(&mut self, _range: Range<usize>) -> &mut [T] {
+            unreachable!("handled by sequence context")
         }
     }
 
@@ -126,6 +145,57 @@ mod native {
                 core::option::Option::Some(&mut self[len - 1usize])
             }
         }
+
+        /// Returns a shared sub-slice for a half-open range, or `None` if out of bounds.
+        fn subslice(&self, range: core::iter::Range<usize>) -> core::option::Option<&[T]> {
+            let start = range.current();
+            let end = range.end();
+            if start <= end && end <= self.len() {
+                core::option::Option::Some(&self[start..end])
+            } else {
+                core::option::Option::None
+            }
+        }
+
+        /// Returns a mutable sub-slice for a half-open range, or `None` if out of bounds.
+        fn subslice_mut(
+            &mut self,
+            range: core::iter::Range<usize>,
+        ) -> core::option::Option<&mut [T]> {
+            let start = range.current();
+            let end = range.end();
+            if start <= end && end <= self.len() {
+                core::option::Option::Some(&mut self[start..end])
+            } else {
+                core::option::Option::None
+            }
+        }
+
+        /// Returns the first element and the rest of the slice, or `None` if empty.
+        fn split_first(&self) -> core::option::Option<(&T, &[T])> {
+            let len = self.len();
+            if len == 0usize {
+                core::option::Option::None
+            } else {
+                core::option::Option::Some((&self[0usize], &self[1usize..len]))
+            }
+        }
+
+        /// Returns the last element and all preceding elements, or `None` if empty.
+        fn split_last(&self) -> core::option::Option<(&T, &[T])> {
+            let len = self.len();
+            if len == 0usize {
+                core::option::Option::None
+            } else {
+                core::option::Option::Some((&self[len - 1usize], &self[0usize..len - 1usize]))
+            }
+        }
+
+        /// Divides one slice into two at an index, returning `(&self[0..mid], &self[mid..len])`.
+        fn split_at(&self, mid: usize) -> (&[T], &[T]) {
+            let len = self.len();
+            (&self[0usize..mid], &self[mid..len])
+        }
     }
 
     #[rils_source_impl]
@@ -197,4 +267,5 @@ mod native {
     }
 }
 
+pub mod context;
 pub use native::Slice;

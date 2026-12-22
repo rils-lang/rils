@@ -745,14 +745,7 @@ impl VirtualMachine<'_> {
                         nested
                     };
                     let len = effective
-                        .with_borrowed_target(|read| match read {
-                            rils_execution::value::borrowed::Read::View(view) => view
-                                .sequence_len()
-                                .ok()
-                                .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
-                                .unwrap_or(0),
-                            _ => 0,
-                        })
+                        .slice_len()
                         .map_err(|msg| BytecodeError::new(msg, span))?;
                     let next_guard = unsafe {
                         DynamicRefGuard::new(effective, guard.root_depth, guard.root_header)
@@ -1041,14 +1034,7 @@ impl VirtualMachine<'_> {
                     let guard = unsafe { &*guard_ptr };
                     let len = guard
                         .reference
-                        .with_borrowed_target(|read| match read {
-                            rils_execution::value::borrowed::Read::View(view) => view
-                                .sequence_len()
-                                .ok()
-                                .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
-                                .unwrap_or(0),
-                            _ => 0,
-                        })
+                        .slice_len()
                         .map_err(|msg| BytecodeError::new(msg, span))?;
                     let reference = if guard.reference.mutable != eff_mut {
                         Rc::new(
@@ -1182,14 +1168,7 @@ impl VirtualMachine<'_> {
                         })?;
                     let eff_mut = outer.is_mutable() && nested.mutable;
                     let len = nested
-                        .with_borrowed_target(|read| match read {
-                            rils_execution::value::borrowed::Read::View(view) => view
-                                .sequence_len()
-                                .ok()
-                                .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
-                                .unwrap_or(0),
-                            _ => 0,
-                        })
+                        .slice_len()
                         .map_err(|msg| BytecodeError::new(msg, span))?;
                     let next_guard = unsafe {
                         DynamicRefGuard::new(nested, guard.root_depth, guard.root_header)

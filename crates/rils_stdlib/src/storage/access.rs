@@ -230,6 +230,7 @@ pub struct SharedAccess<'a> {
     pub(crate) view: DynamicValueRef<'a>,
     pub(crate) schema: &'a EntrySchema,
     pub(crate) services: &'a dyn NativeServices,
+    pub(crate) window: Option<(usize, usize)>,
 }
 impl<'a> SharedAccess<'a> {
     pub fn new(
@@ -243,7 +244,13 @@ impl<'a> SharedAccess<'a> {
             view,
             schema,
             services,
+            window: None,
         })
+    }
+
+    pub fn with_window(mut self, window: Option<(usize, usize)>) -> Self {
+        self.window = window;
+        self
     }
 }
 
@@ -282,6 +289,9 @@ impl<'a, B: super::SequenceStorage> MutableAccess<'a, B> {
 
 impl super::SequenceRead for SharedAccess<'_> {
     fn len(&self) -> usize {
+        if let Some((start, end)) = self.window {
+            return end - start;
+        }
         self.view
             .indexed()
             .expect("validated indexed storage")

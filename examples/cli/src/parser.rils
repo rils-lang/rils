@@ -131,7 +131,7 @@ fn record_option_value(
     Ok(())
 }
 
-pub fn parse_args(app: &App, args: &Vec<string>) -> Result<ParseOutcome, string> {
+pub fn parse_args(app: &App, args: &[string]) -> Result<ParseOutcome, string> {
     let mut flags: HashSet<string> = HashSet::new();
     let mut values: HashMap<string, string> = HashMap::new();
     let mut multi_values: HashMap<string, Vec<string>> = HashMap::new();
