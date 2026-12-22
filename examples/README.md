@@ -66,6 +66,32 @@ rils run examples/cli
 
 入口验证正常解析路径、帮助渲染与典型非法参数错误，返回 `42`。
 
+### color
+
+参考 Rust Linebender `color` crate 实现的轻量级纯 Rils 色彩库与自测示例，采用双目标结构（`lib.rils` + `main.rils`），支持静态类型化的 `AlphaColor<CS>` / `OpaqueColor<CS>` / `PremulColor<CS>`（覆盖 `Srgb`、`LinearSrgb`、`DisplayP3`、`XyzD65`、`Hsl`、`Hsv`、`Oklab`、`Oklch`）、`DynamicColor` 跨色彩空间转换与 CSS Color 4 插值、`parse_color` 解析、`Rgba8` 位打包与 24-bit ANSI 真彩色输出以及 WCAG 2.1 对比度计算：
+
+```text
+color/
+├── rils.toml
+└── src/
+    ├── lib.rils            # 库根重导出与包级文档
+    ├── alpha_color.rils    # AlphaColor / OpaqueColor / PremulColor 静态色彩类型
+    ├── color_space.rils    # 色彩空间 trait、转换矩阵与色相插值
+    ├── dynamic_color.rils  # DynamicColor 动态色彩转换与缺失分量处理
+    ├── flags.rils          # Missing 位集与色彩名称标记
+    ├── math.rils           # 浮点辅助函数
+    ├── palette.rils        # CSS 命名色表与常用构造器
+    ├── parse.rils          # CSS Color 4 字符串解析与 From<ParseError> for string
+    ├── rgba8.rils          # Rgba8 / PremulRgba8 打包与 ANSI 真彩色转义
+    └── main.rils           # 自测入口（消费自身 color 库）
+```
+
+```console
+rils run examples/color
+```
+
+入口覆盖位集、8-bit 打包/预乘、8 个色彩空间往返转换、CSS 字符串解析、Oklch 插值与 WCAG 对比度校验，返回 `Ok(())`。
+
 ### json
 
 基于索引节点池（`Vec<JsonNode>`）实现的 RFC 8259 JSON 解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），既可以直接运行演示，也可以作为路径依赖被其他 Rils 项目（如 [tools/rils-scripts](../tools/rils-scripts/README.md)）引用：
@@ -86,6 +112,28 @@ rils run examples/json
 ```
 
 入口覆盖对象、数组、数值、布尔、`null`、转义与代理对以及典型错误输入，返回解析出的节点数 `12`。
+
+### minigrep
+
+组合依赖 `examples/cli` 与 `examples/color` 的命令行文本搜索示例，支持大小写敏感/忽略大小写（`-i` 或环境变量 `IGNORE_CASE`）、反向匹配（`-v`）、1-based 行号开关（`-N`）、仅统计匹配行数（`-c`）与可自定义 CSS 高亮色（`--highlight`）的 24-bit ANSI 真彩色输出：
+
+```text
+minigrep/
+├── rils.toml         # 声明对 ../cli 与 ../color 的路径依赖
+└── src/
+    ├── lib.rils      # 搜索核心、CLI 规格、ANSI 高亮与内置自测
+    └── main.rils     # 读取 std::env::args() 并分派自测或真实文件搜索
+```
+
+```console
+# 无参数运行内置自测（确定性，无磁盘副作用）
+rils run examples/minigrep
+
+# 搜索指定文件（支持 -i / -v / -c / --highlight / --help）
+rils run examples/minigrep -- -i --highlight coral "fn " examples/minigrep/src/lib.rils
+```
+
+无参数运行时执行内置内存自测并返回 `Ok(())`。
 
 ### task_board
 

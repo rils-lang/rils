@@ -1,0 +1,35 @@
+//! `color` — A lightweight Rils color library inspired by Rust's Linebender `color` crate.
+//!
+//! Provides:
+//! - [`Flags`] & [`Missing`] for CSS Color 4 missing-component tracking
+//! - [`Rgba8`] / [`PremulRgba8`] 8-bit packed sRGB types and ANSI true-color helpers
+//! - Statically typed [`AlphaColor`], [`OpaqueColor`], [`PremulColor`] across
+//!   [`Srgb`], [`LinearSrgb`], [`DisplayP3`], [`XyzD65`], [`Hsl`], [`Hsv`], [`Oklab`], and [`Oklch`]
+//! - [`DynamicColor`] with CSS Color 4 conversion, analogous missing components, and interpolation
+//! - [`parse_color`] for hex, named CSS colors, `rgb()`, `hsl()`, `oklab()`, `oklch()`, and `color(...)`
+//! - WCAG 2.1 relative luminance & contrast ratio helpers
+//!
+//! ```rils
+//! let c = color::parse_color("rebeccapurple")?;
+//! let hex = c.to_rgba8().to_hex();
+//! ```
+
+mod alpha_color;
+mod color_space;
+mod dynamic_color;
+mod flags;
+mod math;
+/// Named CSS Color 4 palette helpers and lookup table.
+pub mod palette;
+mod parse;
+mod rgba8;
+
+pub use crate::alpha_color::{AlphaColor, OpaqueColor, PremulColor};
+pub use crate::color_space::{
+    ColorSpace, ColorSpaceLayout, ColorSpaceTag, DisplayP3, Hsl, Hsv, HueDirection, LinearSrgb,
+    Oklab, Oklch, Srgb, XyzD65,
+};
+pub use crate::dynamic_color::DynamicColor;
+pub use crate::flags::{Flags, Missing};
+pub use crate::parse::{ParseError, parse_color};
+pub use crate::rgba8::{PremulRgba8, Rgba8};

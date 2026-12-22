@@ -1,0 +1,333 @@
+//! Statically typed colors: `AlphaColor<CS>`, `OpaqueColor<CS>`, and `PremulColor<CS>`
+//! modeled after Rust's `color` crate.
+
+use super::color_space::{
+    ColorSpace, ColorSpaceTag, Srgb, convert_components, relative_luminance_linear_srgb,
+    to_linear_srgb, wcag_contrast_ratio,
+};
+use super::dynamic_color::DynamicColor;
+use super::flags::Flags;
+use super::math::{lerp_f32, u8_to_unit_f32, unit_f32_to_u8};
+use super::rgba8::{PremulRgba8, Rgba8};
+
+/// Color with straight (unpremultiplied) alpha in color space `CS`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct AlphaColor<CS> {
+    pub components: [f32; 4],
+    space: CS,
+}
+
+/// Opaque color (no alpha channel) in color space `CS`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct OpaqueColor<CS> {
+    pub components: [f32; 3],
+    space: CS,
+}
+
+/// Color with premultiplied alpha in color space `CS`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PremulColor<CS> {
+    pub components: [f32; 4],
+    space: CS,
+}
+
+impl<CS> AlphaColor<CS> {
+    /// Returns the alpha component.
+    pub fn alpha(self) -> f32 {
+        self.components[3]
+    }
+
+    /// Returns a copy with alpha replaced by `alpha`.
+    pub fn with_alpha(self, alpha: f32) -> Self {
+        Self {
+            components: [
+                self.components[0],
+                self.components[1],
+                self.components[2],
+                alpha,
+            ],
+            space: self.space,
+        }
+    }
+
+    /// Returns a copy with alpha multiplied by `factor`.
+    pub fn multiply_alpha(self, factor: f32) -> Self {
+        let a = self.components[3] * factor;
+        self.with_alpha(a)
+    }
+
+    /// Discards the alpha component and returns an `OpaqueColor<CS>`.
+    pub fn discard_alpha(self) -> OpaqueColor<CS> {
+        OpaqueColor {
+            components: [self.components[0], self.components[1], self.components[2]],
+            space: self.space,
+        }
+    }
+
+    /// Converts into premultiplied alpha form.
+    pub fn premultiply(self) -> PremulColor<CS> {
+        let a = self.components[3];
+        PremulColor {
+            components: [
+                self.components[0] * a,
+                self.components[1] * a,
+                self.components[2] * a,
+                a,
+            ],
+            space: self.space,
+        }
+    }
+
+    /// Premultiplied rectangular linear interpolation in `CS`.
+    pub fn lerp_rect(self, other: Self, t: f32) -> Self {
+        self.premultiply().lerp(other.premultiply(), t).unpremultiply()
+    }
+}
+
+impl<CS: ColorSpace> AlphaColor<CS> {
+    /// Creates an `AlphaColor` from 4 components `[c0, c1, c2, alpha]`.
+    pub fn new(components: [f32; 4]) -> Self {
+        Self {
+            components: components,
+            space: CS::default(),
+        }
+    }
+
+    /// Returns the runtime color space tag for `CS`.
+    pub fn color_space(&self) -> ColorSpaceTag {
+        CS::tag()
+    }
+
+    /// Converts this color into another statically-typed color space `Dst`.
+    pub fn convert<Dst: ColorSpace>(self) -> AlphaColor<Dst> {
+        let converted = convert_components(
+            CS::tag(),
+            Dst::tag(),
+            [self.components[0], self.components[1], self.components[2]],
+        );
+        AlphaColor::<Dst>::new([converted[0], converted[1], converted[2], self.components[3]])
+    }
+
+    /// Converts this color into a `DynamicColor`.
+    pub fn to_dynamic(self) -> DynamicColor {
+        DynamicColor {
+            cs: CS::tag(),
+            flags: Flags::default(),
+            components: self.components,
+        }
+    }
+
+    /// Converts to quantized 8-bit sRGB (`Rgba8`).
+    pub fn to_rgba8(self) -> Rgba8 {
+        let srgb = convert_components(
+            CS::tag(),
+            ColorSpaceTag::Srgb,
+            [self.components[0], self.components[1], self.components[2]],
+        );
+        Rgba8::new(
+            unit_f32_to_u8(srgb[0]),
+            unit_f32_to_u8(srgb[1]),
+            unit_f32_to_u8(srgb[2]),
+            unit_f32_to_u8(self.components[3]),
+        )
+    }
+
+    /// Computes WCAG 2.1 relative luminance in `[0, 1]`.
+    pub fn relative_luminance(self) -> f32 {
+        let lin = to_linear_srgb(
+            CS::tag(),
+            [self.components[0], self.components[1], self.components[2]],
+        );
+        relative_luminance_linear_srgb(lin)
+    }
+
+    /// Computes WCAG 2.1 contrast ratio (`1.0..=21.0`) against `other`.
+    pub fn wcag_contrast<Other: ColorSpace>(self, other: AlphaColor<Other>) -> f32 {
+        let l1 = relative_luminance_linear_srgb(to_linear_srgb(
+            CS::tag(),
+            [self.components[0], self.components[1], self.components[2]],
+        ));
+        let l2 = relative_luminance_linear_srgb(to_linear_srgb(
+            Other::tag(),
+            [
+                other.components[0],
+                other.components[1],
+                other.components[2],
+            ],
+        ));
+        wcag_contrast_ratio(l1, l2)
+    }
+}
+
+impl AlphaColor<Srgb> {
+    /// Transparent black in sRGB (`#00000000`).
+    pub fn transparent() -> Self {
+        Self::new([0.0f32, 0.0f32, 0.0f32, 0.0f32])
+    }
+
+    /// Opaque white in sRGB (`#ffffff`).
+    pub fn white() -> Self {
+        Self::new([1.0f32, 1.0f32, 1.0f32, 1.0f32])
+    }
+
+    /// Opaque black in sRGB (`#000000`).
+    pub fn black() -> Self {
+        Self::new([0.0f32, 0.0f32, 0.0f32, 1.0f32])
+    }
+
+    /// Creates an opaque sRGB `AlphaColor` from 8-bit RGB values.
+    pub fn from_rgb8(r: u8, g: u8, b: u8) -> Self {
+        Self::new([
+            u8_to_unit_f32(r),
+            u8_to_unit_f32(g),
+            u8_to_unit_f32(b),
+            1.0f32,
+        ])
+    }
+
+    /// Creates an sRGB `AlphaColor` from 8-bit RGBA values.
+    pub fn from_rgba8(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self::new([
+            u8_to_unit_f32(r),
+            u8_to_unit_f32(g),
+            u8_to_unit_f32(b),
+            u8_to_unit_f32(a),
+        ])
+    }
+
+    /// Creates an sRGB `AlphaColor` from `Rgba8`.
+    pub fn from_rgba8_struct(rgba: Rgba8) -> Self {
+        Self::from_rgba8(rgba.r, rgba.g, rgba.b, rgba.a)
+    }
+}
+
+impl<CS> OpaqueColor<CS> {
+    /// Attaches an alpha channel to produce `AlphaColor<CS>`.
+    pub fn with_alpha(self, alpha: f32) -> AlphaColor<CS> {
+        AlphaColor {
+            components: [
+                self.components[0],
+                self.components[1],
+                self.components[2],
+                alpha,
+            ],
+            space: self.space,
+        }
+    }
+
+    /// Linearly interpolates components in `CS`.
+    pub fn lerp_rect(self, other: Self, t: f32) -> Self {
+        Self {
+            components: [
+                lerp_f32(self.components[0], other.components[0], t),
+                lerp_f32(self.components[1], other.components[1], t),
+                lerp_f32(self.components[2], other.components[2], t),
+            ],
+            space: self.space,
+        }
+    }
+}
+
+impl<CS: ColorSpace> OpaqueColor<CS> {
+    /// Creates an `OpaqueColor` from 3 components.
+    pub fn new(components: [f32; 3]) -> Self {
+        Self {
+            components: components,
+            space: CS::default(),
+        }
+    }
+
+    /// Converts to another statically-typed color space `Dst`.
+    pub fn convert<Dst: ColorSpace>(self) -> OpaqueColor<Dst> {
+        OpaqueColor::<Dst>::new(convert_components(CS::tag(), Dst::tag(), self.components))
+    }
+
+    /// Computes WCAG 2.1 relative luminance.
+    pub fn relative_luminance(self) -> f32 {
+        relative_luminance_linear_srgb(to_linear_srgb(CS::tag(), self.components))
+    }
+
+    /// Converts to opaque `Rgba8`.
+    pub fn to_rgba8(self) -> Rgba8 {
+        let srgb = convert_components(CS::tag(), ColorSpaceTag::Srgb, self.components);
+        Rgba8::from_rgb(
+            unit_f32_to_u8(srgb[0]),
+            unit_f32_to_u8(srgb[1]),
+            unit_f32_to_u8(srgb[2]),
+        )
+    }
+}
+
+impl OpaqueColor<Srgb> {
+    /// Creates an opaque sRGB color from 8-bit RGB channels.
+    pub fn from_rgb8(r: u8, g: u8, b: u8) -> Self {
+        Self::new([u8_to_unit_f32(r), u8_to_unit_f32(g), u8_to_unit_f32(b)])
+    }
+}
+
+impl<CS> PremulColor<CS> {
+    /// Unpremultiplies back to straight `AlphaColor<CS>`.
+    pub fn unpremultiply(self) -> AlphaColor<CS> {
+        let a = self.components[3];
+        if a == 0.0f32 {
+            return AlphaColor {
+                components: [0.0f32, 0.0f32, 0.0f32, 0.0f32],
+                space: self.space,
+            };
+        }
+        let inv = 1.0f32 / a;
+        AlphaColor {
+            components: [
+                self.components[0] * inv,
+                self.components[1] * inv,
+                self.components[2] * inv,
+                a,
+            ],
+            space: self.space,
+        }
+    }
+
+    /// Linearly interpolates premultiplied components directly.
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        Self {
+            components: [
+                lerp_f32(self.components[0], other.components[0], t),
+                lerp_f32(self.components[1], other.components[1], t),
+                lerp_f32(self.components[2], other.components[2], t),
+                lerp_f32(self.components[3], other.components[3], t),
+            ],
+            space: self.space,
+        }
+    }
+}
+
+impl<CS: ColorSpace> PremulColor<CS> {
+    /// Creates a `PremulColor` from premultiplied components `[c0*a, c1*a, c2*a, a]`.
+    pub fn new(components: [f32; 4]) -> Self {
+        Self {
+            components: components,
+            space: CS::default(),
+        }
+    }
+
+    /// Converts to quantized premultiplied 8-bit sRGB (`PremulRgba8`).
+    pub fn to_rgba8(self) -> PremulRgba8 {
+        let straight = self.unpremultiply();
+        let srgb = convert_components(
+            CS::tag(),
+            ColorSpaceTag::Srgb,
+            [
+                straight.components[0],
+                straight.components[1],
+                straight.components[2],
+            ],
+        );
+        Rgba8::new(
+            unit_f32_to_u8(srgb[0]),
+            unit_f32_to_u8(srgb[1]),
+            unit_f32_to_u8(srgb[2]),
+            unit_f32_to_u8(straight.components[3]),
+        )
+        .premultiply()
+    }
+}

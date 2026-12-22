@@ -1,0 +1,283 @@
+//! Dynamically-typed color (`DynamicColor`) carrying a `ColorSpaceTag`, `Flags`
+//! (including CSS `none` missing components), and 4 `f32` channels.
+
+use super::alpha_color::AlphaColor;
+use super::color_space::{
+    ColorSpace, ColorSpaceTag, HueDirection, Srgb, convert_components, interpolate_hue,
+    relative_luminance_linear_srgb, to_linear_srgb, wcag_contrast_ratio,
+};
+use super::flags::{Flags, Missing};
+use super::math::{lerp_f32, rem_euclid_f32, unit_f32_to_u8};
+use super::rgba8::Rgba8;
+
+/// Dynamic color representation matching `color::DynamicColor`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct DynamicColor {
+    pub cs: ColorSpaceTag,
+    pub flags: Flags,
+    pub components: [f32; 4],
+}
+
+impl DynamicColor {
+    /// Creates a `DynamicColor` with explicit tag, flags, and `[c0, c1, c2, alpha]`.
+    pub fn new(cs: ColorSpaceTag, flags: Flags, components: [f32; 4]) -> Self {
+        Self {
+            cs: cs,
+            flags: flags,
+            components: components,
+        }
+    }
+
+    /// Constructs a `DynamicColor` from a statically typed `AlphaColor<CS>`.
+    pub fn from_alpha_color<CS: ColorSpace>(color: AlphaColor<CS>) -> Self {
+        Self {
+            cs: CS::tag(),
+            flags: Flags::default(),
+            components: color.components,
+        }
+    }
+
+    /// Converts this `DynamicColor` into a statically typed `AlphaColor<CS>`.
+    pub fn to_alpha_color<CS: ColorSpace>(self) -> AlphaColor<CS> {
+        let converted = self.convert(CS::tag());
+        AlphaColor::new(converted.components)
+    }
+
+    /// Converts into `dst`, carrying forward analogous missing components per CSS Color 4.
+    pub fn convert(self, dst: ColorSpaceTag) -> Self {
+        if self.cs == dst {
+            return self;
+        }
+        let missing = self.flags.missing();
+        let src_c = [
+            if missing.contains(0usize) { 0.0f32 } else { self.components[0] },
+            if missing.contains(1usize) { 0.0f32 } else { self.components[1] },
+            if missing.contains(2usize) { 0.0f32 } else { self.components[2] },
+        ];
+        let mut dst_c = convert_components(self.cs, dst, src_c);
+        let mut next_missing = self.cs.carry_forward_missing(dst, missing);
+
+        // Powerless hue detection per CSS Color 4: achromatic colors yield missing hue.
+        if let Some(hue_ix) = dst.hue_index() {
+            let is_achromatic = match dst {
+                ColorSpaceTag::Oklch => dst_c[1] < 0.00001f32,
+                ColorSpaceTag::Hsl => dst_c[1] < 0.001f32 || dst_c[2] <= 0.0001f32 || dst_c[2] >= 99.9999f32,
+                ColorSpaceTag::Hsv => dst_c[1] < 0.001f32 || dst_c[2] <= 0.0001f32,
+                _ => false,
+            };
+            if is_achromatic {
+                next_missing.insert(hue_ix);
+                dst_c[hue_ix] = 0.0f32;
+            }
+        }
+
+        if next_missing.contains(0usize) {
+            dst_c[0] = 0.0f32;
+        }
+        if next_missing.contains(1usize) {
+            dst_c[1] = 0.0f32;
+        }
+        if next_missing.contains(2usize) {
+            dst_c[2] = 0.0f32;
+        }
+        let alpha = if next_missing.contains(3usize) {
+            0.0f32
+        } else {
+            self.components[3]
+        };
+
+        Self {
+            cs: dst,
+            flags: Flags::from_missing(next_missing),
+            components: [dst_c[0], dst_c[1], dst_c[2], alpha],
+        }
+    }
+
+    /// Returns a copy with alpha replaced (clearing alpha's missing bit).
+    pub fn with_alpha(self, alpha: f32) -> Self {
+        let mut missing = self.flags.missing();
+        missing.remove(3usize);
+        Self {
+            cs: self.cs,
+            flags: Flags::from_missing(missing),
+            components: [
+                self.components[0],
+                self.components[1],
+                self.components[2],
+                alpha,
+            ],
+        }
+    }
+
+    /// Multiplies the alpha channel by `factor`.
+    pub fn multiply_alpha(self, factor: f32) -> Self {
+        self.with_alpha(self.components[3] * factor)
+    }
+
+    /// Converts to quantized 8-bit sRGB (`Rgba8`).
+    pub fn to_rgba8(self) -> Rgba8 {
+        let srgb = self.convert(ColorSpaceTag::Srgb);
+        Rgba8::new(
+            unit_f32_to_u8(srgb.components[0]),
+            unit_f32_to_u8(srgb.components[1]),
+            unit_f32_to_u8(srgb.components[2]),
+            unit_f32_to_u8(srgb.components[3]),
+        )
+    }
+
+    /// Computes WCAG 2.1 relative luminance in `[0, 1]`.
+    pub fn relative_luminance(self) -> f32 {
+        let lin = to_linear_srgb(
+            self.cs,
+            [self.components[0], self.components[1], self.components[2]],
+        );
+        relative_luminance_linear_srgb(lin)
+    }
+
+    /// Computes WCAG 2.1 contrast ratio (`1.0..=21.0`) against `other`.
+    pub fn wcag_contrast(self, other: Self) -> f32 {
+        wcag_contrast_ratio(self.relative_luminance(), other.relative_luminance())
+    }
+
+    /// Transforms Oklab lightness `L` in `[0, 1]` using `f`, preserving original color space.
+    pub fn map_lightness(self, f: fn(f32) -> f32) -> Self {
+        let lab = self.convert(ColorSpaceTag::Oklab);
+        let next_l = f(lab.components[0]).clamp(0.0f32, 1.0f32);
+        let adjusted = Self::new(
+            ColorSpaceTag::Oklab,
+            lab.flags,
+            [next_l, lab.components[1], lab.components[2], lab.components[3]],
+        );
+        adjusted.convert(self.cs)
+    }
+
+    /// Shifts Oklch hue angle in degrees, preserving original color space.
+    pub fn rotate_hue(self, delta_deg: f32) -> Self {
+        let lch = self.convert(ColorSpaceTag::Oklch);
+        let next_h = rem_euclid_f32(lch.components[2] + delta_deg, 360.0f32);
+        let adjusted = Self::new(
+            ColorSpaceTag::Oklch,
+            lch.flags,
+            [lch.components[0], lch.components[1], next_h, lch.components[3]],
+        );
+        adjusted.convert(self.cs)
+    }
+
+    /// CSS Color 4 premultiplied interpolation between `self` and `other` in `cs`.
+    pub fn interpolate(
+        self,
+        other: Self,
+        cs: ColorSpaceTag,
+        direction: HueDirection,
+        t: f32
+    ) -> Self {
+        let c1 = self.convert(cs);
+        let c2 = other.convert(cs);
+        let m1 = c1.flags.missing();
+        let m2 = c2.flags.missing();
+        let both_missing = m1.intersection(m2);
+
+        // Missing components take the other endpoint's value before premultiplication.
+        let mut a = c1.components;
+        let mut b = c2.components;
+        let mut i = 0usize;
+        while i < 4usize {
+            if m1.contains(i) && !m2.contains(i) {
+                a[i] = b[i];
+            } else if m2.contains(i) && !m1.contains(i) {
+                b[i] = a[i];
+            }
+            i = i + 1usize;
+        }
+
+        let alpha1 = a[3];
+        let alpha2 = b[3];
+        let alpha = lerp_f32(alpha1, alpha2, t);
+        let hue_ix = cs.hue_index();
+
+        let mut out = [0.0f32, 0.0f32, 0.0f32, alpha];
+        let mut k = 0usize;
+        while k < 3usize {
+            if both_missing.contains(k) {
+                out[k] = 0.0f32;
+            } else if hue_ix == Some(k) {
+                // Hue is NOT premultiplied by alpha in CSS Color 4.
+                out[k] = interpolate_hue(a[k], b[k], t, direction);
+            } else if alpha == 0.0f32 {
+                out[k] = lerp_f32(a[k], b[k], t);
+            } else {
+                out[k] = lerp_f32(a[k] * alpha1, b[k] * alpha2, t) / alpha;
+            }
+            k = k + 1usize;
+        }
+        if both_missing.contains(3usize) {
+            out[3] = 0.0f32;
+        }
+
+        Self {
+            cs: cs,
+            flags: Flags::from_missing(both_missing),
+            components: out,
+        }
+    }
+}
+
+fn fmt_channel(value: f32, missing: bool) -> string {
+    if missing {
+        return "none".to_string();
+    }
+    // Round small near-zero noise cleanly to 0.
+    let v = if value.abs() < 0.00001f32 { 0.0f32 } else { value };
+    format!("{:.4}", v)
+}
+
+fn fmt_alpha_suffix(alpha: f32, missing: bool) -> string {
+    if missing {
+        return " / none".to_string();
+    }
+    if (alpha - 1.0f32).abs() < 0.00005f32 {
+        return string::new();
+    }
+    format!(" / {:.4}", alpha)
+}
+
+impl core::fmt::Display for DynamicColor {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> Result<(), core::fmt::FormatError> {
+        let m = self.flags.missing();
+        let c0 = fmt_channel(self.components[0], m.contains(0usize));
+        let c1 = fmt_channel(self.components[1], m.contains(1usize));
+        let c2 = fmt_channel(self.components[2], m.contains(2usize));
+        let suffix = fmt_alpha_suffix(self.components[3], m.contains(3usize));
+
+        let text = match self.cs {
+            ColorSpaceTag::Srgb => {
+                if m.is_empty() {
+                    let r = unit_f32_to_u8(self.components[0]);
+                    let g = unit_f32_to_u8(self.components[1]);
+                    let b = unit_f32_to_u8(self.components[2]);
+                    if (self.components[3] - 1.0f32).abs() < 0.00005f32 {
+                        format!("rgb({}, {}, {})", r, g, b)
+                    } else {
+                        format!("rgba({}, {}, {}, {:.4})", r, g, b, self.components[3])
+                    }
+                } else {
+                    format!("color(srgb {} {} {}{})", c0, c1, c2, suffix)
+                }
+            }
+            ColorSpaceTag::LinearSrgb => {
+                format!("color(srgb-linear {} {} {}{})", c0, c1, c2, suffix)
+            }
+            ColorSpaceTag::DisplayP3 => {
+                format!("color(display-p3 {} {} {}{})", c0, c1, c2, suffix)
+            }
+            ColorSpaceTag::XyzD65 => {
+                format!("color(xyz-d65 {} {} {}{})", c0, c1, c2, suffix)
+            }
+            ColorSpaceTag::Hsl => format!("hsl({} {}% {}%{})", c0, c1, c2, suffix),
+            ColorSpaceTag::Hsv => format!("color(--hsv {} {} {}{})", c0, c1, c2, suffix),
+            ColorSpaceTag::Oklab => format!("oklab({} {} {}{})", c0, c1, c2, suffix),
+            ColorSpaceTag::Oklch => format!("oklch({} {} {}{})", c0, c1, c2, suffix),
+        };
+        f.write_str(&text)
+    }
+}

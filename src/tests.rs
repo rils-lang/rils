@@ -3404,6 +3404,7 @@ fn native_type_handles_create_payloads_and_dispatch_methods() {
 }
 
 fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
+    let ok_unit = eval_value("let r: Result<(), string> = Ok(()); r").unwrap();
     vec![
         (
             "base64/src/main.rils",
@@ -3413,6 +3414,7 @@ fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
             "cli/src/main.rils",
             Value::from(crate::value::native_i32(42)),
         ),
+        ("color/src/main.rils", ok_unit.clone()),
         (
             "collections_and_closures.rils",
             Value::from(crate::value::native_i32(42)),
@@ -3432,6 +3434,7 @@ fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
             Value::from(crate::value::native_i32(12)),
         ),
         ("macros.rils", Value::from(crate::value::native_i32(42))),
+        ("minigrep/src/main.rils", ok_unit),
         ("references.rils", Value::from(crate::value::native_i32(7))),
         (
             "task_board/src/main.rils",
@@ -3518,6 +3521,7 @@ fn bundled_examples_match_interpreter_and_vm() {
             Ok(())
         };
         let mut engine = Engine::new();
+        engine.set_args([path.to_string_lossy().into_owned()]);
         engine.set_output_handler(print.clone());
         let interpreted = engine.eval_file_value(&path).unwrap_or_else(|error| {
             panic!(
@@ -3535,7 +3539,9 @@ fn bundled_examples_match_interpreter_and_vm() {
             "interpreter returned an unexpected value for example `{}`",
             path.display()
         );
-        let mut host = BytecodeHost::standard();
+        let mut host =
+            BytecodeHost::with_std_permissions(&crate::StdPermissions::default()).unwrap();
+        host.set_args([path.to_string_lossy().into_owned()]);
         host.set_output_handler(print).unwrap();
         let full = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
         let stripped = BytecodeModule::from_bytes(&module.to_stripped_bytes().unwrap()).unwrap();

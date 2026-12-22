@@ -1,0 +1,12 @@
+use std::env;
+
+fn main() -> Result<(), string> {
+    let raw = env::args();
+    let mut args: Vec<string> = Vec::new();
+    let mut i = 1;
+    while i < raw.len() {
+        args.push(raw[i].clone());
+        i = i + 1;
+    }
+    minigrep::run_args(&args)
+}

@@ -1,0 +1,575 @@
+//! Color spaces, conversion matrices, transfer functions, and hue interpolation
+//! modeled after Rust's `color` crate (CSS Color 4).
+
+use super::flags::Missing;
+use super::math::{
+    DEG_TO_RAD, RAD_TO_DEG, atan2_f32, cbrt_f32, cos_f32, lerp_f32, rem_euclid_f32, sin_f32,
+};
+
+/// Layout of components within a color space (used for cylindrical/hue interpolation).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ColorSpaceLayout {
+    Rectangular,
+    HueFirst,
+    HueThird,
+}
+
+/// Hue interpolation direction per CSS Color 4.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum HueDirection {
+    Shorter,
+    Longer,
+    Increasing,
+    Decreasing,
+    Raw,
+}
+
+/// Dynamic tag identifying one of the supported color spaces.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ColorSpaceTag {
+    Srgb,
+    LinearSrgb,
+    DisplayP3,
+    XyzD65,
+    Hsl,
+    Hsv,
+    Oklab,
+    Oklch,
+}
+
+/// Marker trait for statically-typed color spaces (e.g., `AlphaColor<Srgb>`).
+pub trait ColorSpace: Default + Copy {
+    fn tag() -> ColorSpaceTag;
+}
+
+/// Standard sRGB (IEC 61966-2-1), components `[r, g, b]` in `[0, 1]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Srgb {
+    _unit: (),
+}
+
+/// Linear-light sRGB, components `[r, g, b]` in `[0, 1]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct LinearSrgb {
+    _unit: (),
+}
+
+/// Display P3 (wide-gamut RGB with sRGB transfer function), components `[r, g, b]` in `[0, 1]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DisplayP3 {
+    _unit: (),
+}
+
+/// CIE 1931 XYZ with D65 white point, components `[x, y, z]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct XyzD65 {
+    _unit: (),
+}
+
+/// Cylindrical HSL, components `[h (deg 0..360), s (0..100), l (0..100)]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Hsl {
+    _unit: (),
+}
+
+/// Cylindrical HSV/HSB, components `[h (deg 0..360), s (0..100), v (0..100)]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Hsv {
+    _unit: (),
+}
+
+/// Perceptual Oklab, components `[L (0..1), a, b]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Oklab {
+    _unit: (),
+}
+
+/// Polar Oklch, components `[L (0..1), C (>=0), h (deg 0..360)]`.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Oklch {
+    _unit: (),
+}
+
+impl ColorSpace for Srgb {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::Srgb
+    }
+}
+
+impl ColorSpace for LinearSrgb {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::LinearSrgb
+    }
+}
+
+impl ColorSpace for DisplayP3 {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::DisplayP3
+    }
+}
+
+impl ColorSpace for XyzD65 {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::XyzD65
+    }
+}
+
+impl ColorSpace for Hsl {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::Hsl
+    }
+}
+
+impl ColorSpace for Hsv {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::Hsv
+    }
+}
+
+impl ColorSpace for Oklab {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::Oklab
+    }
+}
+
+impl ColorSpace for Oklch {
+    fn tag() -> ColorSpaceTag {
+        ColorSpaceTag::Oklch
+    }
+}
+
+impl ColorSpaceTag {
+    /// Returns the component layout (rectangular or cylindrical hue index).
+    pub fn layout(self) -> ColorSpaceLayout {
+        match self {
+            ColorSpaceTag::Hsl | ColorSpaceTag::Hsv => ColorSpaceLayout::HueFirst,
+            ColorSpaceTag::Oklch => ColorSpaceLayout::HueThird,
+            _ => ColorSpaceLayout::Rectangular,
+        }
+    }
+
+    /// Returns the hue component index (`Some(0)` or `Some(2)`) for cylindrical spaces.
+    pub fn hue_index(self) -> Option<usize> {
+        match self.layout() {
+            ColorSpaceLayout::Rectangular => None,
+            ColorSpaceLayout::HueFirst => Some(0usize),
+            ColorSpaceLayout::HueThird => Some(2usize),
+        }
+    }
+
+    /// Returns the CSS Color 4 identifier for this space.
+    pub fn css_name(self) -> &str {
+        match self {
+            ColorSpaceTag::Srgb => "srgb",
+            ColorSpaceTag::LinearSrgb => "srgb-linear",
+            ColorSpaceTag::DisplayP3 => "display-p3",
+            ColorSpaceTag::XyzD65 => "xyz-d65",
+            ColorSpaceTag::Hsl => "hsl",
+            ColorSpaceTag::Hsv => "hsv",
+            ColorSpaceTag::Oklab => "oklab",
+            ColorSpaceTag::Oklch => "oklch",
+        }
+    }
+
+    /// Maps missing components from `self` to analogous components in `other` (CSS Color 4 §12.2).
+    pub fn carry_forward_missing(self, dst: ColorSpaceTag, missing: Missing) -> Missing {
+        if missing.is_empty() {
+            return missing;
+        }
+        let mut out = Missing::empty();
+        // Alpha (index 3) is always analogous across all color spaces.
+        if missing.contains(3usize) {
+            out.insert(3usize);
+        }
+        // RGB-like spaces share red/green/blue channels (0, 1, 2).
+        if self.is_rgb_like() && dst.is_rgb_like() {
+            if missing.contains(0usize) {
+                out.insert(0usize);
+            }
+            if missing.contains(1usize) {
+                out.insert(1usize);
+            }
+            if missing.contains(2usize) {
+                out.insert(2usize);
+            }
+        }
+        // Hue is analogous across cylindrical spaces.
+        if let (Some(src_h), Some(dst_h)) = (self.hue_index(), dst.hue_index()) {
+            if missing.contains(src_h) {
+                out.insert(dst_h);
+            }
+        }
+        // Lightness is analogous across HSL (2), Oklab (0), Oklch (0).
+        if let (Some(src_l), Some(dst_l)) = (self.lightness_index(), dst.lightness_index()) {
+            if missing.contains(src_l) {
+                out.insert(dst_l);
+            }
+        }
+        // Colorfulness (saturation/chroma) is analogous across HSL (1), HSV (1), Oklch (1).
+        if let (Some(src_c), Some(dst_c)) = (self.colorfulness_index(), dst.colorfulness_index()) {
+            if missing.contains(src_c) {
+                out.insert(dst_c);
+            }
+        }
+        out
+    }
+
+    fn is_rgb_like(self) -> bool {
+        match self {
+            ColorSpaceTag::Srgb | ColorSpaceTag::LinearSrgb | ColorSpaceTag::DisplayP3 => true,
+            _ => false,
+        }
+    }
+
+    fn lightness_index(self) -> Option<usize> {
+        match self {
+            ColorSpaceTag::Hsl => Some(2usize),
+            ColorSpaceTag::Oklab | ColorSpaceTag::Oklch => Some(0usize),
+            _ => None,
+        }
+    }
+
+    fn colorfulness_index(self) -> Option<usize> {
+        match self {
+            ColorSpaceTag::Hsl | ColorSpaceTag::Hsv | ColorSpaceTag::Oklch => Some(1usize),
+            _ => None,
+        }
+    }
+}
+
+/// sRGB electro-optical transfer function (gamma -> linear), sign-preserving for extended range.
+pub fn srgb_channel_to_linear(c: f32) -> f32 {
+    let abs = c.abs();
+    let lin = if abs <= 0.04045f32 {
+        abs / 12.92f32
+    } else {
+        ((abs + 0.055f32) / 1.055f32).powf(2.4f32)
+    };
+    lin.copysign(c)
+}
+
+/// Inverse sRGB transfer function (linear -> gamma), sign-preserving for extended range.
+pub fn linear_channel_to_srgb(c: f32) -> f32 {
+    let abs = c.abs();
+    let enc = if abs <= 0.0031308f32 {
+        abs * 12.92f32
+    } else {
+        1.055f32 * abs.powf(1.0f32 / 2.4f32) - 0.055f32
+    };
+    enc.copysign(c)
+}
+
+pub fn srgb_to_linear(rgb: [f32; 3]) -> [f32; 3] {
+    [
+        srgb_channel_to_linear(rgb[0]),
+        srgb_channel_to_linear(rgb[1]),
+        srgb_channel_to_linear(rgb[2]),
+    ]
+}
+
+pub fn linear_to_srgb(rgb: [f32; 3]) -> [f32; 3] {
+    [
+        linear_channel_to_srgb(rgb[0]),
+        linear_channel_to_srgb(rgb[1]),
+        linear_channel_to_srgb(rgb[2]),
+    ]
+}
+
+fn mat3_mul(m: [[f32; 3]; 3], v: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+/// Linear sRGB -> CIE XYZ D65 (CSS Color 4 matrix).
+pub fn linear_srgb_to_xyz_d65(rgb: [f32; 3]) -> [f32; 3] {
+    mat3_mul(
+        [
+            [0.4123908f32, 0.35758433f32, 0.1804808f32],
+            [0.212639f32, 0.71516865f32, 0.07219232f32],
+            [0.019330818f32, 0.11919478f32, 0.95053214f32],
+        ],
+        rgb,
+    )
+}
+
+/// CIE XYZ D65 -> Linear sRGB (CSS Color 4 matrix).
+pub fn xyz_d65_to_linear_srgb(xyz: [f32; 3]) -> [f32; 3] {
+    mat3_mul(
+        [
+            [3.2409699f32, -1.5373832f32, -0.49861076f32],
+            [-0.96924365f32, 1.8759675f32, 0.04155506f32],
+            [0.05563008f32, -0.20397696f32, 1.0569715f32],
+        ],
+        xyz,
+    )
+}
+
+/// Linear Display P3 -> CIE XYZ D65.
+fn linear_p3_to_xyz_d65(rgb: [f32; 3]) -> [f32; 3] {
+    mat3_mul(
+        [
+            [0.48657095f32, 0.2656677f32, 0.19821729f32],
+            [0.22897457f32, 0.69173855f32, 0.07928691f32],
+            [0.0f32, 0.04511338f32, 1.0439444f32],
+        ],
+        rgb,
+    )
+}
+
+/// CIE XYZ D65 -> Linear Display P3.
+fn xyz_d65_to_linear_p3(xyz: [f32; 3]) -> [f32; 3] {
+    mat3_mul(
+        [
+            [2.4934969f32, -0.9313836f32, -0.40271077f32],
+            [-0.829489f32, 1.7626641f32, 0.023624685f32],
+            [0.03584583f32, -0.07617239f32, 0.9568845f32],
+        ],
+        xyz,
+    )
+}
+
+pub fn display_p3_to_linear_srgb(p3: [f32; 3]) -> [f32; 3] {
+    let lin_p3 = srgb_to_linear(p3);
+    xyz_d65_to_linear_srgb(linear_p3_to_xyz_d65(lin_p3))
+}
+
+pub fn linear_srgb_to_display_p3(lin_srgb: [f32; 3]) -> [f32; 3] {
+    let lin_p3 = xyz_d65_to_linear_p3(linear_srgb_to_xyz_d65(lin_srgb));
+    linear_to_srgb(lin_p3)
+}
+
+/// Linear sRGB -> Oklab `[L, a, b]` (Björn Ottosson).
+pub fn linear_srgb_to_oklab(rgb: [f32; 3]) -> [f32; 3] {
+    let l = 0.41222146f32 * rgb[0] + 0.53633255f32 * rgb[1] + 0.051445995f32 * rgb[2];
+    let m = 0.2119035f32 * rgb[0] + 0.6806995f32 * rgb[1] + 0.10739696f32 * rgb[2];
+    let s = 0.08830246f32 * rgb[0] + 0.28171885f32 * rgb[1] + 0.6299787f32 * rgb[2];
+
+    let l_ = cbrt_f32(l);
+    let m_ = cbrt_f32(m);
+    let s_ = cbrt_f32(s);
+
+    [
+        0.21045426f32 * l_ + 0.7936178f32 * m_ - 0.004072047f32 * s_,
+        1.9779985f32 * l_ - 2.4285922f32 * m_ + 0.4505937f32 * s_,
+        0.025904037f32 * l_ + 0.78277177f32 * m_ - 0.80867577f32 * s_,
+    ]
+}
+
+/// Oklab `[L, a, b]` -> Linear sRGB `[r, g, b]`.
+pub fn oklab_to_linear_srgb(lab: [f32; 3]) -> [f32; 3] {
+    let l_ = lab[0] + 0.39633778f32 * lab[1] + 0.21580376f32 * lab[2];
+    let m_ = lab[0] - 0.105561346f32 * lab[1] - 0.06385417f32 * lab[2];
+    let s_ = lab[0] - 0.08948418f32 * lab[1] - 1.2914855f32 * lab[2];
+
+    let l = l_ * l_ * l_;
+    let m = m_ * m_ * m_;
+    let s = s_ * s_ * s_;
+
+    [
+        4.0767417f32 * l - 3.3077116f32 * m + 0.23096994f32 * s,
+        -1.268438f32 * l + 2.6097574f32 * m - 0.34131938f32 * s,
+        -0.0041960863f32 * l - 0.7034186f32 * m + 1.7076147f32 * s,
+    ]
+}
+
+/// Oklab `[L, a, b]` -> Oklch `[L, C, h_deg]`.
+pub fn oklab_to_oklch(lab: [f32; 3]) -> [f32; 3] {
+    let c = (lab[1] * lab[1] + lab[2] * lab[2]).sqrt();
+    let h = if c < 0.00001f32 {
+        0.0f32
+    } else {
+        rem_euclid_f32(atan2_f32(lab[2], lab[1]) * RAD_TO_DEG, 360.0f32)
+    };
+    [lab[0], c, h]
+}
+
+/// Oklch `[L, C, h_deg]` -> Oklab `[L, a, b]`.
+pub fn oklch_to_oklab(lch: [f32; 3]) -> [f32; 3] {
+    let rad = lch[2] * DEG_TO_RAD;
+    [lch[0], lch[1] * cos_f32(rad), lch[1] * sin_f32(rad)]
+}
+
+/// sRGB `[0..1; 3]` -> HSL `[h 0..360, s 0..100, l 0..100]`.
+pub fn srgb_to_hsl(rgb: [f32; 3]) -> [f32; 3] {
+    let r = rgb[0];
+    let g = rgb[1];
+    let b = rgb[2];
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let l = (max + min) * 0.5f32;
+    let mut h = 0.0f32;
+    let mut s = 0.0f32;
+    if d != 0.0f32 {
+        let denom = 1.0f32 - (2.0f32 * l - 1.0f32).abs();
+        if denom != 0.0f32 {
+            s = d / denom;
+        }
+        if max == r {
+            h = (g - b) / d + (if g < b { 6.0f32 } else { 0.0f32 });
+        } else if max == g {
+            h = (b - r) / d + 2.0f32;
+        } else {
+            h = (r - g) / d + 4.0f32;
+        }
+        h = rem_euclid_f32(h * 60.0f32, 360.0f32);
+    };
+    [h, s * 100.0f32, l * 100.0f32]
+}
+
+fn hsl_channel(n: f32, h: f32, s: f32, l: f32) -> f32 {
+    let k = rem_euclid_f32(n + h / 30.0f32, 12.0f32);
+    let a = s * l.min(1.0f32 - l);
+    let inner = (k - 3.0f32).min(9.0f32 - k).clamp(-1.0f32, 1.0f32);
+    l - a * inner
+}
+
+/// HSL `[h 0..360, s 0..100, l 0..100]` -> sRGB `[0..1; 3]`.
+pub fn hsl_to_srgb(hsl: [f32; 3]) -> [f32; 3] {
+    let h = rem_euclid_f32(hsl[0], 360.0f32);
+    let s = hsl[1] / 100.0f32;
+    let l = hsl[2] / 100.0f32;
+    [
+        hsl_channel(0.0f32, h, s, l),
+        hsl_channel(8.0f32, h, s, l),
+        hsl_channel(4.0f32, h, s, l),
+    ]
+}
+
+/// sRGB `[0..1; 3]` -> HSV `[h 0..360, s 0..100, v 0..100]`.
+pub fn srgb_to_hsv(rgb: [f32; 3]) -> [f32; 3] {
+    let r = rgb[0];
+    let g = rgb[1];
+    let b = rgb[2];
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let mut h = 0.0f32;
+    if d != 0.0f32 {
+        if max == r {
+            h = (g - b) / d + (if g < b { 6.0f32 } else { 0.0f32 });
+        } else if max == g {
+            h = (b - r) / d + 2.0f32;
+        } else {
+            h = (r - g) / d + 4.0f32;
+        }
+        h = rem_euclid_f32(h * 60.0f32, 360.0f32);
+    }
+    let s = if max == 0.0f32 { 0.0f32 } else { d / max };
+    [h, s * 100.0f32, max * 100.0f32]
+}
+
+fn hsv_channel(n: f32, h: f32, s: f32, v: f32) -> f32 {
+    let k = rem_euclid_f32(n + h / 60.0f32, 6.0f32);
+    let inner = k.min(4.0f32 - k).clamp(0.0f32, 1.0f32);
+    v - v * s * inner
+}
+
+/// HSV `[h 0..360, s 0..100, v 0..100]` -> sRGB `[0..1; 3]`.
+pub fn hsv_to_srgb(hsv: [f32; 3]) -> [f32; 3] {
+    let h = rem_euclid_f32(hsv[0], 360.0f32);
+    let s = hsv[1] / 100.0f32;
+    let v = hsv[2] / 100.0f32;
+    [
+        hsv_channel(5.0f32, h, s, v),
+        hsv_channel(3.0f32, h, s, v),
+        hsv_channel(1.0f32, h, s, v),
+    ]
+}
+
+/// Converts 3 color components from `src` to `LinearSrgb`.
+pub fn to_linear_srgb(src: ColorSpaceTag, c: [f32; 3]) -> [f32; 3] {
+    match src {
+        ColorSpaceTag::LinearSrgb => c,
+        ColorSpaceTag::Srgb => srgb_to_linear(c),
+        ColorSpaceTag::DisplayP3 => display_p3_to_linear_srgb(c),
+        ColorSpaceTag::XyzD65 => xyz_d65_to_linear_srgb(c),
+        ColorSpaceTag::Hsl => srgb_to_linear(hsl_to_srgb(c)),
+        ColorSpaceTag::Hsv => srgb_to_linear(hsv_to_srgb(c)),
+        ColorSpaceTag::Oklab => oklab_to_linear_srgb(c),
+        ColorSpaceTag::Oklch => oklab_to_linear_srgb(oklch_to_oklab(c)),
+    }
+}
+
+/// Converts 3 color components from `LinearSrgb` to `dst`.
+pub fn from_linear_srgb(dst: ColorSpaceTag, lin: [f32; 3]) -> [f32; 3] {
+    match dst {
+        ColorSpaceTag::LinearSrgb => lin,
+        ColorSpaceTag::Srgb => linear_to_srgb(lin),
+        ColorSpaceTag::DisplayP3 => linear_srgb_to_display_p3(lin),
+        ColorSpaceTag::XyzD65 => linear_srgb_to_xyz_d65(lin),
+        ColorSpaceTag::Hsl => srgb_to_hsl(linear_to_srgb(lin)),
+        ColorSpaceTag::Hsv => srgb_to_hsv(linear_to_srgb(lin)),
+        ColorSpaceTag::Oklab => linear_srgb_to_oklab(lin),
+        ColorSpaceTag::Oklch => oklab_to_oklch(linear_srgb_to_oklab(lin)),
+    }
+}
+
+/// General color-space conversion between any two `ColorSpaceTag`s with fast direct shortcuts.
+pub fn convert_components(src: ColorSpaceTag, dst: ColorSpaceTag, c: [f32; 3]) -> [f32; 3] {
+    if src == dst {
+        return c;
+    }
+    match (src, dst) {
+        (ColorSpaceTag::Srgb, ColorSpaceTag::Hsl) => srgb_to_hsl(c),
+        (ColorSpaceTag::Hsl, ColorSpaceTag::Srgb) => hsl_to_srgb(c),
+        (ColorSpaceTag::Srgb, ColorSpaceTag::Hsv) => srgb_to_hsv(c),
+        (ColorSpaceTag::Hsv, ColorSpaceTag::Srgb) => hsv_to_srgb(c),
+        (ColorSpaceTag::Oklab, ColorSpaceTag::Oklch) => oklab_to_oklch(c),
+        (ColorSpaceTag::Oklch, ColorSpaceTag::Oklab) => oklch_to_oklab(c),
+        _ => from_linear_srgb(dst, to_linear_srgb(src, c)),
+    }
+}
+
+/// Interpolates hue angles in degrees according to CSS Color 4 `HueDirection`.
+pub fn interpolate_hue(h1: f32, h2: f32, t: f32, direction: HueDirection) -> f32 {
+    if direction == HueDirection::Raw {
+        return lerp_f32(h1, h2, t);
+    }
+    let mut a = rem_euclid_f32(h1, 360.0f32);
+    let mut b = rem_euclid_f32(h2, 360.0f32);
+    let diff = b - a;
+    match direction {
+        HueDirection::Shorter => {
+            if diff > 180.0f32 {
+                a = a + 360.0f32;
+            } else if diff < -180.0f32 {
+                b = b + 360.0f32;
+            }
+        }
+        HueDirection::Longer => {
+            if diff > 0.0f32 && diff < 180.0f32 {
+                a = a + 360.0f32;
+            } else if diff > -180.0f32 && diff <= 0.0f32 {
+                b = b + 360.0f32;
+            }
+        }
+        HueDirection::Increasing => {
+            if b < a {
+                b = b + 360.0f32;
+            }
+        }
+        HueDirection::Decreasing => {
+            if a < b {
+                a = a + 360.0f32;
+            }
+        }
+        HueDirection::Raw => {}
+    }
+    rem_euclid_f32(lerp_f32(a, b, t), 360.0f32)
+}
+
+/// WCAG 2.1 relative luminance from linear sRGB components (`[0, 1]`).
+pub fn relative_luminance_linear_srgb(lin: [f32; 3]) -> f32 {
+    0.2126f32 * lin[0] + 0.7152f32 * lin[1] + 0.0722f32 * lin[2]
+}
+
+/// WCAG 2.1 contrast ratio (`1.0 ..= 21.0`) between two relative luminance values.
+pub fn wcag_contrast_ratio(l1: f32, l2: f32) -> f32 {
+    let hi = l1.max(l2);
+    let lo = l1.min(l2);
+    (hi + 0.05f32) / (lo + 0.05f32)
+}

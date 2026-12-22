@@ -1,0 +1,185 @@
+//! 8-bit sRGB color types (`Rgba8` and `PremulRgba8`), matching `color::Rgba8`.
+
+use super::math::unit_f32_to_u8;
+
+fn hex_nibble(n: u8) -> &str {
+    match n {
+        0 => "0",
+        1 => "1",
+        2 => "2",
+        3 => "3",
+        4 => "4",
+        5 => "5",
+        6 => "6",
+        7 => "7",
+        8 => "8",
+        9 => "9",
+        10 => "a",
+        11 => "b",
+        12 => "c",
+        13 => "d",
+        14 => "e",
+        _ => "f",
+    }
+}
+
+fn push_hex_byte(out: &mut string, byte: u8) {
+    out.push_str(hex_nibble(byte / 16u8));
+    out.push_str(hex_nibble(byte % 16u8));
+}
+
+/// Packed 8-bit-per-channel sRGB color with straight (unpremultiplied) alpha.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Rgba8 {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+/// Packed 8-bit-per-channel sRGB color with premultiplied alpha.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct PremulRgba8 {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Rgba8 {
+    /// Creates a new `Rgba8` from 8-bit RGBA components.
+    pub fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    /// Creates an opaque `Rgba8` (`a = 255`).
+    pub fn from_rgb(r: u8, g: u8, b: u8) -> Self {
+        Self {
+            r,
+            g,
+            b,
+            a: 255u8,
+        }
+    }
+
+    /// Creates `Rgba8` from a 4-byte `[r, g, b, a]` array.
+    pub fn from_u8_array(bytes: [u8; 4]) -> Self {
+        Self {
+            r: bytes[0],
+            g: bytes[1],
+            b: bytes[2],
+            a: bytes[3],
+        }
+    }
+
+    /// Returns the `[r, g, b, a]` byte array.
+    pub fn to_u8_array(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
+
+    /// Packs channels as big-endian `0xRRGGBBAA`.
+    pub fn to_u32_rgba(self) -> u32 {
+        ((self.r as u32) << 24)
+            | ((self.g as u32) << 16)
+            | ((self.b as u32) << 8)
+            | (self.a as u32)
+    }
+
+    /// Unpacks big-endian `0xRRGGBBAA`.
+    pub fn from_u32_rgba(packed: u32) -> Self {
+        let r = u8::try_from((packed >> 24) & 0xFFu32).unwrap();
+        let g = u8::try_from((packed >> 16) & 0xFFu32).unwrap();
+        let b = u8::try_from((packed >> 8) & 0xFFu32).unwrap();
+        let a = u8::try_from(packed & 0xFFu32).unwrap();
+        Self { r, g, b, a }
+    }
+
+    /// Returns a copy with alpha replaced.
+    pub fn with_alpha(self, a: u8) -> Self {
+        Self {
+            r: self.r,
+            g: self.g,
+            b: self.b,
+            a,
+        }
+    }
+
+    /// Converts to premultiplied 8-bit sRGB.
+    pub fn premultiply(self) -> PremulRgba8 {
+        if self.a == 255u8 {
+            return PremulRgba8 {
+                r: self.r,
+                g: self.g,
+                b: self.b,
+                a: 255u8,
+            };
+        }
+        if self.a == 0u8 {
+            return PremulRgba8::default();
+        }
+        let scale = self.a.to_f32() / 255.0f32;
+        PremulRgba8 {
+            r: unit_f32_to_u8((self.r.to_f32() / 255.0f32) * scale),
+            g: unit_f32_to_u8((self.g.to_f32() / 255.0f32) * scale),
+            b: unit_f32_to_u8((self.b.to_f32() / 255.0f32) * scale),
+            a: self.a,
+        }
+    }
+
+    /// Formats as `#rrggbb` when opaque, or `#rrggbbaa` when translucent.
+    pub fn to_hex(&self) -> string {
+        let mut out = "#".to_string();
+        push_hex_byte(&mut out, self.r);
+        push_hex_byte(&mut out, self.g);
+        push_hex_byte(&mut out, self.b);
+        if self.a != 255u8 {
+            push_hex_byte(&mut out, self.a);
+        }
+        out
+    }
+
+    /// Wraps `text` in 24-bit ANSI true-color foreground escape codes.
+    pub fn paint_fg(&self, text: &str) -> string {
+        format!("\x1b[38;2;{};{};{}m{}\x1b[0m", self.r, self.g, self.b, text)
+    }
+
+    /// Wraps `text` in 24-bit ANSI true-color background escape codes.
+    pub fn paint_bg(&self, text: &str) -> string {
+        format!("\x1b[48;2;{};{};{}m{}\x1b[0m", self.r, self.g, self.b, text)
+    }
+}
+
+impl PremulRgba8 {
+    /// Creates a premultiplied `PremulRgba8`.
+    pub fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    /// Returns the `[r, g, b, a]` byte array.
+    pub fn to_u8_array(self) -> [u8; 4] {
+        [self.r, self.g, self.b, self.a]
+    }
+
+    /// Unpremultiplies back to straight `Rgba8`.
+    pub fn unpremultiply(self) -> Rgba8 {
+        if self.a == 0u8 {
+            return Rgba8::default();
+        }
+        if self.a == 255u8 {
+            return Rgba8::new(self.r, self.g, self.b, 255u8);
+        }
+        let inv = 255.0f32 / self.a.to_f32();
+        Rgba8 {
+            r: unit_f32_to_u8((self.r.to_f32() * inv) / 255.0f32),
+            g: unit_f32_to_u8((self.g.to_f32() * inv) / 255.0f32),
+            b: unit_f32_to_u8((self.b.to_f32() * inv) / 255.0f32),
+            a: self.a,
+        }
+    }
+}
+
+impl core::fmt::Display for Rgba8 {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> Result<(), core::fmt::FormatError> {
+        f.write_str(&self.to_hex())
+    }
+}
