@@ -2293,12 +2293,9 @@ fn enum_variant_paths_go_to_variant_declarations() {
 
 #[test]
 fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
-    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(std::path::Path::parent)
-        .unwrap();
-    let examples = repository.join("examples");
-    let kanban = repository.join("examples/task_board/src/kanban.rils");
+    let task_board =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/task_board");
+    let kanban = task_board.join("src/kanban.rils");
     let uri = path_to_file_uri(&kanban);
     let (connection, _client) = Connection::memory();
     let mut server = Server {
@@ -2307,7 +2304,7 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
         workspace_documents: HashSet::new(),
         project_paths: Default::default(),
         hosts: HostContexts::default(),
-        projects: workspace_projects(&examples).unwrap(),
+        projects: workspace_projects(&task_board).unwrap(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
     };
@@ -2428,12 +2425,8 @@ fn task_board_fields_keep_types_and_definitions_in_members_and_literals() {
 
 #[test]
 fn task_board_project_resolves_definitions_across_modules() {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .unwrap();
-    let examples = repository.join("examples");
-    let main = examples.join("task_board/src/main.rils");
+    let task_board = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/task_board");
+    let main = task_board.join("src/main.rils");
     let uri = path_to_file_uri(&main);
     let (connection, _client) = Connection::memory();
     let mut server = Server {
@@ -2442,7 +2435,7 @@ fn task_board_project_resolves_definitions_across_modules() {
         workspace_documents: HashSet::new(),
         project_paths: Default::default(),
         hosts: HostContexts::default(),
-        projects: workspace_projects(&examples).unwrap(),
+        projects: workspace_projects(&task_board).unwrap(),
         compilation: CompilationSession::default(),
         next_source_id: 1,
     };
@@ -2461,7 +2454,7 @@ fn task_board_project_resolves_definitions_across_modules() {
         .unwrap();
     assert_eq!(
         definition["uri"].as_str(),
-        Some(path_to_file_uri(&examples.join("task_board/src/domain.rils")).as_str())
+        Some(path_to_file_uri(&task_board.join("src/domain.rils")).as_str())
     );
 }
 

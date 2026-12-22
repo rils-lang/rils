@@ -49,7 +49,7 @@ fn repository_workspace_discovers_example_projects_after_legacy_scan_errors() {
         .and_then(Path::parent)
         .unwrap();
     let load = workspace::discover_workspace_projects(repository).unwrap();
-    for name in ["task_board", "telemetry_pipeline"] {
+    for name in ["base64", "cli", "color", "json", "minigrep", "toml"] {
         assert!(load.projects.iter().any(|project| project.name() == name));
     }
 }
