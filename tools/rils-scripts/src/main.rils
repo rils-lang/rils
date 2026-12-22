@@ -32,18 +32,13 @@ fn main() -> Result<(), string> {
     }
 
     let command = args[1].as_str();
-    let mut forwarded: Vec<string> = Vec::new();
-    let mut i = 2;
-    while i < args.len() {
-        forwarded.push(args[i].clone());
-        i = i + 1;
-    }
+    let forwarded = &args[2..args.len()];
 
     match command {
-        "benchmark" => rils_scripts::benchmark::run(&forwarded),
-        "generate-test-suites" => rils_scripts::generate_test_suites::run(&forwarded),
-        "release-rils" => rils_scripts::release_rils::run(&forwarded),
-        "release-vscode" => rils_scripts::release_vscode::run(&forwarded),
+        "benchmark" => rils_scripts::benchmark::run(forwarded),
+        "generate-test-suites" => rils_scripts::generate_test_suites::run(forwarded),
+        "release-rils" => rils_scripts::release_rils::run(forwarded),
+        "release-vscode" => rils_scripts::release_vscode::run(forwarded),
         _ => Err(format!(
             "unknown script `{}` (run with `--help` to list available scripts)",
             command

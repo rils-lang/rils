@@ -163,7 +163,7 @@ fn print_output_path(root: &PathBuf, output: &PathBuf) {
     }
 }
 
-pub fn run(args: &Vec<string>) -> Result<(), string> {
+pub fn run(args: &[string]) -> Result<(), string> {
     let matches = match build_app().parse(args)? {
         ParseOutcome::Help(text) => {
             println!("{}", text);

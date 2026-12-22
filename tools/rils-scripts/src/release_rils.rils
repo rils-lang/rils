@@ -302,7 +302,7 @@ fn run_self_tests() -> Result<(), string> {
     Ok(())
 }
 
-pub fn run(args: &Vec<string>) -> Result<(), string> {
+pub fn run(args: &[string]) -> Result<(), string> {
     let matches = match cli_app().parse(args)? {
         ParseOutcome::Help(text) => {
             println!("{}", text);

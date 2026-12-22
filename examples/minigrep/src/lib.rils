@@ -98,7 +98,7 @@ impl Config {
     /// Parse CLI arguments (excluding argv[0]) into a [`Config`].
     ///
     /// Returns `Ok(None)` when `--help` was printed.
-    pub fn from_args(args: &Vec<string>) -> Result<Option<Self>, string> {
+    pub fn from_args(args: &[string]) -> Result<Option<Self>, string> {
         let app = build_app();
         match app.parse(args)? {
             ParseOutcome::Help(help_text) => {
@@ -334,7 +334,7 @@ Pick your favorite color: rebeccapurple or coral."#;
 }
 
 /// Entry point helper dispatching either self-test mode or real CLI file search.
-pub fn run_args(args: &Vec<string>) -> Result<(), string> {
+pub fn run_args(args: &[string]) -> Result<(), string> {
     if args.is_empty() || (args.len() == 1 && args[0] == "--self-test") {
         return run_self_test();
     }

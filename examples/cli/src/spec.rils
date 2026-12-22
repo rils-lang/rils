@@ -306,7 +306,7 @@ impl App {
     }
 
     /// Parse `args` according to this specification, returning [`ParseOutcome::Help`] on `-h`/`--help`.
-    pub fn parse(&self, args: &Vec<string>) -> Result<ParseOutcome, string> {
+    pub fn parse(&self, args: &[string]) -> Result<ParseOutcome, string> {
         parse_args(self, args)
     }
 
