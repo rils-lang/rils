@@ -661,6 +661,20 @@ impl<'a> FunctionLowerer<'a> {
             Expr::Try { operand, span } if self.in_function => {
                 self.lower_try_expression(operand, *span)
             }
+            Expr::Closure {
+                is_move,
+                parameters,
+                return_type,
+                body,
+                span,
+            } => self.lower_closure(
+                expression,
+                *is_move,
+                parameters,
+                return_type.as_ref(),
+                body,
+                *span,
+            ),
             Expr::Match { value, arms, span } => {
                 let scrutinee_type = self
                     .expression_type(value)

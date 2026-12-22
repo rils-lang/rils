@@ -970,6 +970,16 @@ impl Analyzer {
                     });
                 }
             }
+            Expr::Closure {
+                parameters, body, ..
+            } => {
+                self.with_scope(body.span, |analyzer| {
+                    for parameter in parameters {
+                        analyzer.define(&parameter.name, parameter.span, SymbolKind::Parameter);
+                    }
+                    analyzer.block_contents(body);
+                });
+            }
             Expr::Block(block) => self.block(block),
         }
     }

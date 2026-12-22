@@ -783,6 +783,13 @@ pub enum Expr {
         arms: Vec<MatchArm>,
         span: Span,
     },
+    Closure {
+        is_move: bool,
+        parameters: Vec<Parameter>,
+        return_type: Option<Type>,
+        body: Block,
+        span: Span,
+    },
     Block(Block),
 }
 
@@ -810,7 +817,8 @@ impl Expr {
             | Self::Call { span, .. }
             | Self::If { span, .. }
             | Self::IfLet { span, .. }
-            | Self::Match { span, .. } => *span,
+            | Self::Match { span, .. }
+            | Self::Closure { span, .. } => *span,
             Self::Block(block) => block.span,
         }
     }

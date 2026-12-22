@@ -336,3 +336,16 @@ test("TextMate fallback identifier rule highlights bare identifiers such as crat
     assert.ok(identPattern.test(sample), `identifier rule should match \`${sample}\``);
   }
 });
+
+test("TextMate declaration keyword rule highlights `move` closures", () => {
+  const grammarPath = path.join(__dirname, "..", "syntaxes", "rils.tmLanguage.json");
+  const grammar = JSON.parse(fs.readFileSync(grammarPath, "utf8"));
+  const declRule = grammar.repository.keywords.patterns.find(
+    rule => rule.name === "keyword.declaration.rils"
+  );
+  assert.ok(declRule, "declaration keyword rule must exist");
+  const declPattern = new RegExp(declRule.match, "u");
+  assert.ok(declPattern.test("move |x| x + 1"), "`move` should highlight as declaration keyword");
+  assert.ok(declPattern.test("move || 42"), "`move ||` should highlight as declaration keyword");
+  assert.equal(declPattern.test("movement"), false, "`movement` must not match `move` keyword");
+});

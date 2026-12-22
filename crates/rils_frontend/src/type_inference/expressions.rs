@@ -815,10 +815,62 @@ impl Inferencer<'_> {
                 callee, arguments, ..
             } => {
                 let callee_type = self.expression(callee, returns);
-                let argument_types = arguments
+                let has_closure_arg = arguments
                     .iter()
-                    .map(|argument| self.expression(argument, returns))
-                    .collect::<Vec<_>>();
+                    .any(|argument| matches!(argument, Expr::Closure { .. }));
+                let mut argument_types = if has_closure_arg
+                    && let Type::Function {
+                        parameters: Some(params),
+                        ..
+                    } = &callee_type
+                {
+                    let mut types = vec![Type::Unknown; arguments.len()];
+                    let mut initial_subs = HashMap::new();
+                    for (index, argument) in arguments.iter().enumerate() {
+                        if !matches!(argument, Expr::Closure { .. }) {
+                            let ty = self.expression(argument, returns);
+                            if let Some(parameter) = params.get(index) {
+                                self.unify(parameter, &ty);
+                                let resolved_param = self.resolve_numeric_type(parameter, false);
+                                let arg_for_sub = Self::callback_argument_type(
+                                    &resolved_param.substitute(&initial_subs),
+                                    &ty,
+                                );
+                                infer_type_variables(
+                                    &resolved_param,
+                                    &arg_for_sub,
+                                    &mut initial_subs,
+                                );
+                            }
+                            types[index] = ty;
+                        }
+                    }
+                    for (index, argument) in arguments.iter().enumerate() {
+                        if matches!(argument, Expr::Closure { .. }) {
+                            let expected = params.get(index).map(|p| p.substitute(&initial_subs));
+                            let ty = self.infer_closure(argument, expected.as_ref());
+                            if let Some(parameter) = params.get(index) {
+                                let resolved_param = self.resolve_numeric_type(parameter, false);
+                                let arg_for_sub = Self::callback_argument_type(
+                                    &resolved_param.substitute(&initial_subs),
+                                    &ty,
+                                );
+                                infer_type_variables(
+                                    &resolved_param,
+                                    &arg_for_sub,
+                                    &mut initial_subs,
+                                );
+                            }
+                            types[index] = ty;
+                        }
+                    }
+                    types
+                } else {
+                    arguments
+                        .iter()
+                        .map(|argument| self.expression(argument, returns))
+                        .collect::<Vec<_>>()
+                };
                 if let Some(pending) = self
                     .pending_inherent_bounds
                     .get_mut(&self.expression_ids.id(callee))
@@ -883,13 +935,24 @@ impl Inferencer<'_> {
                         );
                         infer_type_variables(&parameter, &argument_type, &mut substitutions);
                     }
-                    for ((parameter, argument_type), argument) in
-                        parameters.iter().zip(&argument_types).zip(arguments)
+                    for ((parameter, argument_type), argument) in parameters
+                        .iter()
+                        .zip(argument_types.iter_mut())
+                        .zip(arguments)
                     {
                         let expected = parameter.substitute(&substitutions);
                         self.unify(&expected, argument_type);
                         let allow_reborrow = matches!(parameter, Type::Reference { .. });
                         self.apply_expected_type_mode(argument, &expected, allow_reborrow);
+                        if matches!(argument, Expr::Closure { .. })
+                            && let Some(updated) = self
+                                .result
+                                .expression_types_by_id
+                                .get(&self.expression_ids.id(argument))
+                                .cloned()
+                        {
+                            *argument_type = updated;
+                        }
                     }
                 }
                 if let Some(ty) = self.tuple_variant_type(callee, arguments, &argument_types) {
@@ -1138,8 +1201,149 @@ impl Inferencer<'_> {
                 }
                 merged
             }
+            Expr::Closure { .. } => self.infer_closure(expression, None),
             Expr::Block(block) => self.block(block, returns),
         }
+    }
+
+    pub(super) fn expected_callable_signature(
+        &mut self,
+        expected: &Type,
+    ) -> Option<(Option<Vec<Type>>, Option<Type>)> {
+        let resolved = self.resolve_type(expected);
+        match resolved {
+            Type::Function {
+                parameters,
+                return_type,
+            } => Some((parameters, is_known(&return_type).then_some(*return_type))),
+            Type::BoundVariable { bounds, .. } => bounds.iter().find_map(|bound| {
+                let bound = self.declaration_types.resolve_canonical(bound);
+                let Type::Function {
+                    parameters,
+                    return_type,
+                } = crate::semantic::callable_contract_signature(&bound)?
+                else {
+                    return None;
+                };
+                let parameters = parameters.map(|ps| {
+                    ps.into_iter()
+                        .map(|p| self.declaration_types.resolve_canonical(&p))
+                        .collect()
+                });
+                let return_type = self.declaration_types.resolve_canonical(&return_type);
+                Some((parameters, is_known(&return_type).then_some(return_type)))
+            }),
+            Type::Reference { inner, .. } => self.expected_callable_signature(&inner),
+            _ => None,
+        }
+    }
+
+    pub(super) fn infer_closure(&mut self, expression: &Expr, expected: Option<&Type>) -> Type {
+        let Expr::Closure {
+            parameters,
+            return_type,
+            body,
+            span,
+            ..
+        } = expression
+        else {
+            unreachable!("infer_closure requires Expr::Closure");
+        };
+        let id = self.expression_ids.id(expression);
+        self.unresolved.retain(|_, (err_span, _)| {
+            !(err_span.source == span.source
+                && err_span.start >= span.start
+                && err_span.end <= span.end)
+        });
+        let (expected_params, expected_ret) = expected
+            .and_then(|ty| self.expected_callable_signature(ty))
+            .unwrap_or((None, None));
+        let initial_param_types: Vec<Type> = parameters
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| {
+                if let Some(annotation) = &parameter.type_annotation {
+                    self.declaration_types
+                        .resolve_canonical(&self.syntax_type(annotation))
+                } else if let Some(expected_ty) = expected_params
+                    .as_ref()
+                    .and_then(|params| params.get(index))
+                    .filter(|ty| is_known(ty) && !matches!(ty, Type::Variable(_)))
+                {
+                    self.declaration_types.resolve_canonical(expected_ty)
+                } else {
+                    Type::Unknown
+                }
+            })
+            .collect();
+        let declared_return = return_type.as_ref().map(|ty| self.syntax_type(ty));
+        let resolved_return = self.with_scope_value(|inferencer| {
+            for (parameter, param_ty) in parameters.iter().zip(&initial_param_types) {
+                inferencer.define_binding(
+                    &parameter.name,
+                    parameter.span,
+                    Binding {
+                        constructor: None,
+                        ty: param_ty.clone(),
+                    },
+                );
+                if parameter.type_annotation.is_none() {
+                    inferencer.track_inferred_binding(
+                        &parameter.name,
+                        parameter.span,
+                        parameter.span,
+                        None,
+                    );
+                    if !parameter.name.starts_with("#rils_")
+                        && !inferencer.hint_sites.iter().any(
+                            |site| matches!(site, HintSite::Binding(s) if *s == parameter.span),
+                        )
+                    {
+                        inferencer
+                            .hint_sites
+                            .push(HintSite::Binding(parameter.span));
+                    }
+                }
+            }
+            let saved_loops = std::mem::take(&mut inferencer.loop_breaks);
+            let mut explicit_returns = Vec::new();
+            let tail = inferencer.block_contents(body, &mut explicit_returns);
+            inferencer.loop_breaks = saved_loops;
+            let resolved = declared_return.clone().unwrap_or_else(|| {
+                let inferred = inferencer.inferred_return(explicit_returns, tail, body.span);
+                if let Some(exp_ret) = expected_ret
+                    .as_ref()
+                    .filter(|ty| ty.is_type_witness() && !matches!(ty, Type::Variable(_)))
+                    && let Some(merged) = inferencer.merge_inferred_types(&inferred, exp_ret)
+                {
+                    merged
+                } else {
+                    inferred
+                }
+            });
+            inferencer.apply_function_return_type(body, &resolved);
+            resolved
+        });
+        let final_param_types: Vec<Type> = parameters
+            .iter()
+            .zip(initial_param_types)
+            .map(|(parameter, ty)| {
+                if parameter.type_annotation.is_none() {
+                    self.result
+                        .binding_types
+                        .get(&parameter.span)
+                        .cloned()
+                        .unwrap_or(ty)
+                } else {
+                    ty
+                }
+            })
+            .collect();
+        let signature = Type::function(final_param_types, resolved_return);
+        self.result
+            .expression_types_by_id
+            .insert(id, signature.clone());
+        signature
     }
 }
 

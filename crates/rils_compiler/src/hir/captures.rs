@@ -330,6 +330,17 @@ impl<'a> Collector<'a, '_> {
                 }
             }
             Expr::Block(block) => self.block(block),
+            Expr::Closure {
+                parameters, body, ..
+            } => {
+                let parameter_names = parameters
+                    .iter()
+                    .map(|parameter| parameter.name.as_str())
+                    .collect();
+                self.bound.push(parameter_names);
+                self.block_contents(body);
+                self.bound.pop();
+            }
             Expr::Literal { .. } | Expr::QualifiedPath { .. } => {}
         }
     }

@@ -185,7 +185,8 @@ impl<'a> FunctionLowerer<'a> {
             | Expr::Variable { .. }
             | Expr::Path { .. }
             | Expr::GenericPath { .. }
-            | Expr::QualifiedPath { .. } => {}
+            | Expr::QualifiedPath { .. }
+            | Expr::Closure { .. } => {}
             Expr::Block(block) => self.collect_loop_break_types(block, found),
             Expr::If {
                 condition,
@@ -367,9 +368,11 @@ impl<'a> FunctionLowerer<'a> {
         if let Some(required) = declaration.trait_type {
             self.type_bounds.insert("Self".into(), vec![required]);
         }
+        let preset_return_type = self.return_type.take();
         self.return_type = declaration
             .return_type
             .map(|ty| self.signature_type(ty))
+            .or(preset_return_type)
             .or_else(|| {
                 let definition = self
                     .def_map

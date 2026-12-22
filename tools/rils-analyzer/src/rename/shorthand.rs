@@ -262,7 +262,9 @@ fn visit_pattern(pattern: &Pattern, on_pattern: &mut impl FnMut(&Pattern)) {
 fn visit_expr(expr: &Expr, on_pattern: &mut impl FnMut(&Pattern), on_expr: &mut impl FnMut(&Expr)) {
     on_expr(expr);
     match expr {
-        Expr::Block(block) => visit_ast_in_block(block, on_pattern, on_expr),
+        Expr::Closure { body, .. } | Expr::Block(body) => {
+            visit_ast_in_block(body, on_pattern, on_expr)
+        }
         Expr::If {
             condition,
             then_branch,

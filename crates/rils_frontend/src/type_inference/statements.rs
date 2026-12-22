@@ -148,16 +148,19 @@ impl Inferencer<'_> {
                 else_branch,
                 ..
             } => {
-                let inferred = self.expression(initializer, returns);
-                if let Some(expected) = type_annotation {
-                    let expected = self.syntax_type(expected);
-                    self.unify(&inferred, &expected);
-                    self.apply_expected_type(initializer, &expected);
+                let annotated_expected = type_annotation.as_ref().map(|ty| self.syntax_type(ty));
+                let inferred = if matches!(initializer, Expr::Closure { .. })
+                    && annotated_expected.is_some()
+                {
+                    self.infer_closure(initializer, annotated_expected.as_ref())
+                } else {
+                    self.expression(initializer, returns)
+                };
+                if let Some(expected) = &annotated_expected {
+                    self.unify(&inferred, expected);
+                    self.apply_expected_type(initializer, expected);
                 }
-                let ty = type_annotation
-                    .as_ref()
-                    .map(|ty| self.syntax_type(ty))
-                    .unwrap_or(inferred);
+                let ty = annotated_expected.unwrap_or(inferred);
                 let resolved_ty = self.resolve_type(&ty);
                 self.maybe_record_pattern_reborrow(initializer, pattern, &resolved_ty);
                 if let Some(else_branch) = else_branch {

@@ -3,6 +3,7 @@
 mod borrowed_iterator_outputs;
 mod borrowed_observation;
 mod bytecode_pipeline;
+mod closure_expressions;
 mod conditional_native_traits;
 mod explicit_copy;
 mod exported_signatures;

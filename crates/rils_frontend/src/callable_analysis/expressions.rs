@@ -272,6 +272,12 @@ impl Checker<'_> {
                     .reduce(|a, b| a.meet(&b))
                     .unwrap_or_default()
             }
+            Expr::Closure { body, .. } => {
+                if let Some(function) = self.registry.functions.get(&body.span) {
+                    self.function(function, state);
+                }
+                self.function_value(body.span)
+            }
             Expr::Block(block) => self.statements(&block.statements, state),
             Expr::Logical { left, right, .. } => {
                 self.expression(left, Access::Owned, state);
