@@ -420,6 +420,23 @@ impl SyntaxIdentityMaps {
                     self.visit_expression(&arm.expression, fallback_source);
                 }
             }
+            Expr::Closure {
+                parameters,
+                return_type,
+                body,
+                span,
+                ..
+            } => {
+                for parameter in parameters {
+                    if let Some(ty) = &parameter.type_annotation {
+                        self.visit_type(ty, parameter.span, fallback_source);
+                    }
+                }
+                if let Some(return_type) = return_type {
+                    self.visit_type(return_type, *span, fallback_source);
+                }
+                self.visit_block(body, fallback_source);
+            }
             Expr::Block(block) => self.visit_block(block, fallback_source),
             Expr::Literal { .. }
             | Expr::Variable { .. }
@@ -726,7 +743,7 @@ fn collect_expr_patterns<'a>(expression: &'a Expr, out: &mut Vec<&'a Pattern>) {
                 collect_expr_patterns(&arm.expression, out);
             }
         }
-        Expr::Block(block) => collect_block_patterns(block, out),
+        Expr::Closure { body, .. } | Expr::Block(body) => collect_block_patterns(body, out),
         Expr::Literal { .. }
         | Expr::Variable { .. }
         | Expr::Path { .. }

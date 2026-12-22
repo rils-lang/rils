@@ -505,6 +505,22 @@ fn resolve_expr_types(
                 resolve_expr_types(&mut arm.expression, target, trait_name, associated_types);
             }
         }
+        Expr::Closure {
+            parameters,
+            return_type,
+            body,
+            ..
+        } => {
+            for parameter in parameters {
+                if let Some(ty) = &mut parameter.type_annotation {
+                    *ty = resolve_associated_type(ty.clone(), target, trait_name, associated_types);
+                }
+            }
+            if let Some(ret) = return_type {
+                *ret = resolve_associated_type(ret.clone(), target, trait_name, associated_types);
+            }
+            resolve_block_types(body, target, trait_name, associated_types);
+        }
         Expr::Block(body) => resolve_block_types(body, target, trait_name, associated_types),
         Expr::Literal { .. } | Expr::Variable { .. } | Expr::Path { .. } => {}
     }

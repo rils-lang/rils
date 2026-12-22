@@ -188,6 +188,7 @@ fn visit_expression(
                 visit_expression(&arm.expression, namespace, self_type, visitor);
             }
         }
+        Expr::Closure { body, .. } => visit_block(body, namespace, self_type, visitor),
         Expr::Block(block) => visit_block(block, namespace, self_type, visitor),
         Expr::Literal { .. }
         | Expr::Variable { .. }
@@ -398,6 +399,9 @@ fn visit_expr_pattern_sites(
                 }
                 visit_expr_pattern_sites(&arm.expression, namespace, self_type, visitor);
             }
+        }
+        Expr::Closure { body, .. } => {
+            visit_pattern_sites(&body.statements, namespace, self_type, visitor)
         }
         Expr::Block(block) => visit_pattern_sites(&block.statements, namespace, self_type, visitor),
         Expr::Literal { .. }

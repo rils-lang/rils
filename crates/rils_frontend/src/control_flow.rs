@@ -394,6 +394,12 @@ impl<'a> Checker<'a> {
                 }
                 !exhaustive || any_arm_falls_through
             }
+            Expr::Closure {
+                return_type, body, ..
+            } => {
+                self.function(return_type.as_ref(), body);
+                true
+            }
             Expr::Block(block) => self.block(block),
             Expr::Literal { .. }
             | Expr::Variable { .. }

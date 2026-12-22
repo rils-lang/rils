@@ -612,6 +612,22 @@ impl UnitDependencies {
                     self.visit_expr(scope, &arm.expression);
                 }
             }
+            Expr::Closure {
+                parameters,
+                return_type,
+                body,
+                ..
+            } => {
+                for p in parameters {
+                    if let Some(ty) = &p.type_annotation {
+                        self.visit_type(scope, ty);
+                    }
+                }
+                if let Some(ret) = return_type {
+                    self.visit_type(scope, ret);
+                }
+                self.visit_block(scope, body);
+            }
             Expr::Block(block) => self.visit_block(scope, block),
         }
     }

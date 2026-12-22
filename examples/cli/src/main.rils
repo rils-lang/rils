@@ -1,11 +1,7 @@
 use cli::{App, ParseOutcome};
 
 fn to_args(items: &[&str]) -> Vec<string> {
-    let mut out: Vec<string> = Vec::new();
-    for item in items {
-        out.push(item.to_string());
-    }
-    out
+    items.iter().map(|item| item.to_string()).collect()
 }
 
 fn build_demo_app() -> App {

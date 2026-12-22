@@ -1111,6 +1111,29 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            Expr::Closure {
+                parameters,
+                return_type,
+                body,
+                span,
+                ..
+            } => {
+                for parameter in parameters {
+                    if let Some(ty) = &parameter.type_annotation {
+                        self.check_type_visibility(ty, parameter.span);
+                    }
+                }
+                if let Some(ret) = return_type {
+                    self.check_type_visibility(ret, *span);
+                }
+                let effective_return = return_type.clone().or_else(|| match self.ty(expression) {
+                    Type::Function { return_type, .. } if *return_type != Type::Unknown => {
+                        Some(*return_type)
+                    }
+                    _ => None,
+                });
+                self.function(effective_return, body, None);
+            }
             Expr::Block(block) => self.block(block),
             Expr::QualifiedPath {
                 target,

@@ -416,6 +416,33 @@ impl Inferencer<'_> {
                 };
                 self.record_compatible_type(expression, &expected);
             }
+            (Expr::Closure { parameters, .. }, _) => {
+                if let Some((exp_params, exp_ret)) = self.expected_callable_signature(&expected) {
+                    let id = self.expression_ids.id(expression);
+                    let needs_param_refinement = parameters.iter().enumerate().any(|(i, p)| {
+                        p.type_annotation.is_none()
+                            && exp_params
+                                .as_ref()
+                                .and_then(|ps| ps.get(i))
+                                .is_some_and(|t| is_known(t) && !matches!(t, Type::Variable(_)))
+                            && self
+                                .result
+                                .binding_types
+                                .get(&p.span)
+                                .is_none_or(|cur| !cur.is_type_witness())
+                    });
+                    let needs_ret_refinement = exp_ret
+                        .as_ref()
+                        .is_some_and(|t| t.is_type_witness() && !matches!(t, Type::Variable(_)))
+                        && matches!(
+                            self.result.expression_types_by_id.get(&id),
+                            Some(Type::Function { return_type, .. }) if !return_type.is_type_witness()
+                        );
+                    if needs_param_refinement || needs_ret_refinement {
+                        self.infer_closure(expression, Some(&expected));
+                    }
+                }
+            }
             (Expr::Block(block), _) => {
                 self.apply_expected_block_tail(block, &expected);
                 match block.statements.last() {

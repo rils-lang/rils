@@ -799,6 +799,79 @@ impl Checker<'_> {
                     loans: out_loans,
                 }
             }
+            Expr::Closure {
+                is_move,
+                parameters,
+                body,
+                span,
+                ..
+            } => {
+                let mut captured: Vec<_> = self
+                    .liveness
+                    .nested_captures
+                    .get(&body.span)
+                    .into_iter()
+                    .flat_map(|set| set.iter().cloned())
+                    .collect();
+                captured.sort_by(|a, b| a.0.start.cmp(&b.0.start).then_with(|| a.1.cmp(&b.1)));
+                let mut moved_by_closure = Vec::new();
+                for (cap_span, cap_name) in &captured {
+                    let found = self.scopes.iter().rev().find_map(|scope| {
+                        scope
+                            .bindings
+                            .get(cap_name)
+                            .filter(|binding| binding.span == *cap_span)
+                            .cloned()
+                    });
+                    let Some(binding) = found else {
+                        continue;
+                    };
+                    if binding.module_data || binding.constructor {
+                        continue;
+                    }
+                    if binding.reference_region.is_some() {
+                        self.diagnostic(
+                            format!("closures cannot capture local reference `{cap_name}`"),
+                            *span,
+                        );
+                    }
+                    if binding.moved || !binding.moved_places.is_empty() {
+                        self.diagnostic(format!("cannot capture moved value `{cap_name}`"), *span);
+                    }
+                    let path = PlacePath::local(*cap_span, cap_name.clone());
+                    if *is_move {
+                        self.check_access(&path, AccessKind::Move, Some(expression), *span);
+                        let cap_ty = self
+                            .binding_types
+                            .get(cap_span)
+                            .unwrap_or(&binding.ty)
+                            .clone();
+                        if !self.is_copy(&cap_ty) {
+                            moved_by_closure.push((*cap_span, cap_name.clone()));
+                        }
+                    } else {
+                        self.check_access(&path, AccessKind::Read, Some(expression), *span);
+                    }
+                }
+                self.function(
+                    parameters
+                        .iter()
+                        .map(|parameter| (&parameter.name, parameter.span, parameter.mutable)),
+                    body,
+                );
+                for (cap_span, cap_name) in moved_by_closure {
+                    if let Some(binding) = self.scopes.iter_mut().rev().find_map(|scope| {
+                        scope
+                            .bindings
+                            .get_mut(&cap_name)
+                            .filter(|binding| binding.span == cap_span)
+                    }) {
+                        binding.moved = true;
+                        binding.moved_places.clear();
+                    }
+                }
+                self.typed_value(expression)
+            }
             Expr::Block(block) => self.block(block),
         }
     }

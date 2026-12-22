@@ -287,6 +287,26 @@ impl<'a> Registry<'a> {
         derived_origins: &std::collections::HashSet<Span>,
     ) {
         match expression {
+            Expr::Closure {
+                parameters,
+                return_type,
+                body,
+                span,
+                ..
+            } => self.add(
+                Function {
+                    name_span: *span,
+                    parameters,
+                    generics: Vec::new(),
+                    owner_type: None,
+                    body,
+                    module: module.to_vec(),
+                    return_type: return_type.as_ref(),
+                },
+                None,
+                definitions,
+                derived_origins,
+            ),
             Expr::Block(block) => {
                 self.statements(&block.statements, module, definitions, derived_origins)
             }

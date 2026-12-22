@@ -72,6 +72,11 @@
 
 ### Added
 
+- **新增 Rust 风格匿名闭包表达式与 `move` 捕获（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）**：
+  - 支持 `|x| expr`、`|| expr`、多参及尾随逗号、`|mut x|`、显式参数/返回类型标注 `|x: T| -> R { ... }` 与 `move |...| ...` / `move || ...` 表达式（`move` 新增为硬关键字）；无捕获闭包可直接作为 `fn(...) -> ...` 使用，捕获闭包继续沿用自动推断的 `Fn` / `FnMut` / `FnOnce` 能力约束。
+  - **上下文参数/返回类型推导**：在 `let` 类型标注、普通/泛型函数与方法回调（如 `items.iter().map(|item| item.to_string()).collect()`、`filter`、`fold`、`sort_by`、`retain`、`Option::map`、`Result::map_err`）处自动从期望签名推导未标注参数与返回类型，独立未推导参数给出明确静态诊断。
+  - **精确自由变量捕获与 `move` 隔离**：匿名闭包按实际捕获的自由变量而非整个词法作用域检查局部引用限制（外层未捕获的 `&T` / `&[T]` 不再阻碍无引用捕获闭包，同时仍严格禁止捕获局部引用、允许捕获静态 `&str`）；`move` 闭包在创建时移入非 `Copy` 绑定（并在所有权检查中标记外层已移动）或为 `Copy` 值创建独立快照与独立 `CaptureCell`（循环内创建的多个 `move` 闭包互不干扰）。
+  - 同步补齐 `rils-analyzer`（未标注闭包参数 inlay hints、hover、跳转、重命名与静态诊断）与 VS Code TextMate `move` 关键字高亮，并简化 `examples/cli` 中的参数转换代码。
 - **新增零拷贝切片区间索引 `&xs[start..end]` / `&mut xs[start..end]` 与子切片便捷方法（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）**：
   - 支持对 `Vec<T>`、固定数组 `[T; N]`、切片 `&[T]`/`&mut [T]` 以及实现 `Deref`/`DerefMut` 的包装类型使用半开区间 `start..end` 执行零拷贝子切片（无后缀整数字面量自动推导为 `usize`，裸 `xs[start..end]` 按值使用在静态阶段拒绝，越界或 `start > end` 返回运行期错误；字节码 VM 经 Tier 1/2 指针偏移 O(1) 执行，不发生堆分配或元素拷贝）。
   - 为 `[T]`、`Vec<T>` 与 `[T; N]` 新增 `subslice(Range<usize>) -> Option<&[T]>`、`subslice_mut(Range<usize>) -> Option<&mut [T]>`、`split_first() -> Option<(&T, &[T])>`、`split_last() -> Option<(&T, &[T])>` 与 `split_at(usize) -> (&[T], &[T])`（`[T]` 另提供底层 `slice` / `slice_mut`），并导出 `Range::end(&self) -> T`；同步将 `examples/cli`、`examples/minigrep` 与 `tools/rils-scripts` 的命令行参数接收签名迁移至 `&[string]`，移除转发参数时的手动克隆循环。

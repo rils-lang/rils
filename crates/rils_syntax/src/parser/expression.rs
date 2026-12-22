@@ -623,6 +623,20 @@ impl Parser<'_> {
             TokenKind::LeftBrace => Expr::Block(self.block_after_left(token.span)?),
             TokenKind::If => self.if_expression(token.span)?,
             TokenKind::Match => self.match_expression(token.span)?,
+            TokenKind::Move => {
+                let empty_or_or = if self.take(&TokenKind::OrOr).is_some() {
+                    true
+                } else {
+                    self.expect(
+                        &TokenKind::Pipe,
+                        "expected `|` or `||` after `move` in closure",
+                    )?;
+                    false
+                };
+                self.closure_expression(token.span, true, empty_or_or)?
+            }
+            TokenKind::Pipe => self.closure_expression(token.span, false, false)?,
+            TokenKind::OrOr => self.closure_expression(token.span, false, true)?,
             _ => {
                 return Err(ParseError {
                     message: format!("expected expression, found {}", token.kind.name()),
@@ -631,6 +645,72 @@ impl Parser<'_> {
             }
         };
         Ok(expression)
+    }
+
+    fn closure_expression(
+        &mut self,
+        start: Span,
+        is_move: bool,
+        empty_or_or: bool,
+    ) -> Result<Expr, ParseError> {
+        let mut parameters = Vec::new();
+        if !empty_or_or {
+            while !self.check(&TokenKind::Pipe) {
+                let mutable = self.take(&TokenKind::Mut).is_some();
+                let (name, span) = self.expect_identifier("expected closure parameter name")?;
+                let type_annotation = if self.take(&TokenKind::Colon).is_some() {
+                    Some(self.type_annotation()?)
+                } else {
+                    None
+                };
+                parameters.push(Parameter {
+                    name,
+                    mutable,
+                    type_annotation,
+                    span,
+                });
+                if self.take(&TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::Pipe, "expected `|` after closure parameters")?;
+        }
+        let previous_loop_depth = std::mem::replace(&mut self.loop_depth, 0);
+        let parsed = if self.take(&TokenKind::Arrow).is_some() {
+            match self.type_annotation() {
+                Ok(return_type) => self
+                    .block("expected `{` for closure body with explicit return type")
+                    .map(|body| (Some(return_type), body)),
+                Err(error) => Err(error),
+            }
+        } else {
+            self.expression().map(|body_expr| {
+                let body = match body_expr {
+                    Expr::Block(block) => block,
+                    other => {
+                        let span = other.span();
+                        Block {
+                            statements: vec![Stmt::Expr {
+                                expression: other,
+                                terminated: false,
+                            }],
+                            span,
+                        }
+                    }
+                };
+                (None, body)
+            })
+        };
+        self.loop_depth = previous_loop_depth;
+        let (return_type, body) = parsed?;
+        let span = start.merge(body.span);
+        Ok(Expr::Closure {
+            is_move,
+            parameters,
+            return_type,
+            body,
+            span,
+        })
     }
 
     pub(super) fn match_expression(&mut self, start: Span) -> Result<Expr, ParseError> {

@@ -7,6 +7,7 @@ mod associated_double_turbofish;
 #[path = "builtin_impls.rs"]
 mod builtin_impls;
 mod capability_function_values;
+mod closure_expressions;
 mod collection_traits_and_methods;
 mod declared_ranges;
 mod external_function_exports;

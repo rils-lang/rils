@@ -19,6 +19,8 @@ pub(super) struct LivenessMap {
     pub(super) live_after_stmt: HashMap<Span, HashSet<BindingKey>>,
     /// Statement `Span`s shared by more than one statement (e.g. derived/macro bodies).
     pub(super) duplicate_stmt_spans: HashSet<Span>,
+    /// Outer bindings referenced inside nested function/closure bodies (keyed by `body.span`).
+    pub(super) nested_captures: HashMap<Span, HashSet<BindingKey>>,
 }
 
 impl LivenessMap {
@@ -26,18 +28,22 @@ impl LivenessMap {
         let mut resolver = BindingResolver::new(expression_types);
         resolver.resolve_statements(&program.statements);
 
-        let mut analyzer = BackwardAnalyzer {
-            expression_types,
-            var_defs: &resolver.var_defs,
-            nested_captures: &resolver.nested_captures,
-            result: Self {
-                duplicate_stmt_spans: resolver.duplicate_stmt_spans,
-                ..Self::default()
-            },
+        let mut result = Self {
+            duplicate_stmt_spans: resolver.duplicate_stmt_spans,
+            ..Self::default()
         };
-        let mut live = HashSet::new();
-        analyzer.walk_statements(&program.statements, &mut live, None);
-        analyzer.result
+        {
+            let mut analyzer = BackwardAnalyzer {
+                expression_types,
+                var_defs: &resolver.var_defs,
+                nested_captures: &resolver.nested_captures,
+                result: &mut result,
+            };
+            let mut live = HashSet::new();
+            analyzer.walk_statements(&program.statements, &mut live, None);
+        }
+        result.nested_captures = resolver.nested_captures;
+        result
     }
 }
 
@@ -47,9 +53,9 @@ struct BindingResolver<'a> {
     expression_types: ExpressionTypes<'a>,
     scopes: Vec<HashMap<String, BindingKey>>,
     var_defs: HashMap<ExprId, BindingKey>,
-    /// Outer bindings referenced inside nested function bodies (keyed by function `body.span`).
+    /// Outer bindings referenced inside nested function/closure bodies (keyed by `body.span`).
     nested_captures: HashMap<Span, HashSet<BindingKey>>,
-    function_depths: Vec<usize>,
+    function_depths: Vec<(usize, Span)>,
     seen_stmt_spans: HashSet<Span>,
     duplicate_stmt_spans: HashSet<Span>,
 }
@@ -192,7 +198,7 @@ impl<'a> BindingResolver<'a> {
 
     fn resolve_function(&mut self, parameters: &[crate::ast::Parameter], body: &Block) {
         let base_depth = self.scopes.len();
-        self.function_depths.push(base_depth);
+        self.function_depths.push((base_depth, body.span));
         self.scopes.push(HashMap::new());
         for parameter in parameters {
             self.define(&parameter.name, parameter.span);
@@ -250,16 +256,15 @@ impl<'a> BindingResolver<'a> {
                     && let Some(id) = self.expression_types.id(expression)
                 {
                     self.var_defs.insert(id, def_key.clone());
-                    if let Some(&fn_depth) = self.function_depths.last()
-                        && depth < fn_depth
-                    {
-                        // Outer capture: record on innermost enclosing function?
-                        // Closures cannot capture local references anyway, so we simply avoid
-                        // marking them dead across the function declaration.
-                        self.nested_captures
-                            .entry(Span::default())
-                            .or_default()
-                            .insert(def_key);
+                    for &(fn_depth, fn_span) in self.function_depths.iter().rev() {
+                        if depth < fn_depth {
+                            self.nested_captures
+                                .entry(fn_span)
+                                .or_default()
+                                .insert(def_key.clone());
+                        } else {
+                            break;
+                        }
                     }
                 }
             }
@@ -362,6 +367,9 @@ impl<'a> BindingResolver<'a> {
                     self.scopes.pop();
                 }
             }
+            Expr::Closure {
+                parameters, body, ..
+            } => self.resolve_function(parameters, body),
             Expr::Block(block) => self.resolve_block(block),
             Expr::Literal { .. }
             | Expr::Path { .. }
@@ -381,7 +389,7 @@ struct BackwardAnalyzer<'a> {
     expression_types: ExpressionTypes<'a>,
     var_defs: &'a HashMap<ExprId, BindingKey>,
     nested_captures: &'a HashMap<Span, HashSet<BindingKey>>,
-    result: LivenessMap,
+    result: &'a mut LivenessMap,
 }
 
 impl<'a> BackwardAnalyzer<'a> {
@@ -451,7 +459,7 @@ impl<'a> BackwardAnalyzer<'a> {
                 ..
             } => {
                 live.remove(&(*name_span, name.clone()));
-                if let Some(captured) = self.nested_captures.get(&Span::default()) {
+                if let Some(captured) = self.nested_captures.get(&body.span) {
                     live.extend(captured.iter().cloned());
                 }
                 let mut fn_live = HashSet::new();
@@ -789,6 +797,13 @@ impl<'a> BackwardAnalyzer<'a> {
                     *live = later_live;
                 }
                 self.walk_expr(value, live, loop_ctx);
+            }
+            Expr::Closure { body, .. } => {
+                if let Some(captured) = self.nested_captures.get(&body.span) {
+                    live.extend(captured.iter().cloned());
+                }
+                let mut fn_live = HashSet::new();
+                self.walk_block(body, &mut fn_live, None);
             }
             Expr::Block(block) => self.walk_block(block, live, loop_ctx),
             Expr::Literal { .. }

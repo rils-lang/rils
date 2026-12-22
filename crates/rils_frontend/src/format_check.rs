@@ -251,6 +251,7 @@ impl Checker<'_> {
                     self.expression(&arm.expression);
                 }
             }
+            Expr::Closure { body, .. } => self.block(body),
             Expr::Block(block) => self.block(block),
             Expr::Literal { .. }
             | Expr::Variable { .. }

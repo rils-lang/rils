@@ -667,6 +667,7 @@ impl<'a> Resolver<'a> {
                     self.resolve_expression(&arm.expression);
                 }
             }
+            Expr::Closure { body, .. } => self.resolve_block(body),
             Expr::Block(block) => self.resolve_block(block),
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
                 if let Some(path) = self.resolve_path(segments, *span) {

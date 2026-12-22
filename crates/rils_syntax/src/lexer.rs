@@ -409,6 +409,7 @@ impl<'a> Lexer<'a> {
         let kind = match text {
             "let" => TokenKind::Let,
             "mut" => TokenKind::Mut,
+            "move" => TokenKind::Move,
             "fn" => TokenKind::Fn,
             "static" => TokenKind::Static,
             "const" => TokenKind::Const,

@@ -150,6 +150,10 @@ impl StorageSlot {
         self.mutable
     }
 
+    pub fn is_local(&self) -> bool {
+        self.origin == StorageOrigin::Local
+    }
+
     pub fn add_reference(&mut self) {
         self.references += 1;
     }

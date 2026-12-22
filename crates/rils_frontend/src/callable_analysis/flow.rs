@@ -21,7 +21,7 @@ impl Checker<'_> {
             ..Facts::default()
         }
     }
-    fn function(&mut self, function: &Function<'_>, outer: &State) {
+    pub(super) fn function(&mut self, function: &Function<'_>, outer: &State) {
         let saved = (
             self.current,
             self.effect,

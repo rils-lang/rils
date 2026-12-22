@@ -292,6 +292,187 @@ impl<'a> FunctionLowerer<'a> {
         }))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "mirrors the fields of Expr::Closure without allocating an intermediate wrapper"
+    )]
+    pub(super) fn lower_closure(
+        &mut self,
+        expression: &'a Expr,
+        is_move: bool,
+        parameters: &'a [Parameter],
+        return_type: Option<&'a Type>,
+        body: &'a Block,
+        span: Span,
+    ) -> Result<HirExpression, CompileError> {
+        let free = captures::collect(
+            "",
+            parameters,
+            body,
+            &self.scopes,
+            self.pattern_ids,
+            self.typeck_results,
+        );
+        let qualified_name = if self.namespace.is_empty() {
+            format!("$closure@{}", span.start)
+        } else {
+            format!("{}::$closure@{}", self.namespace, span.start)
+        };
+        let inferred_return_type = return_type.map(|ty| self.signature_type(ty)).or_else(|| {
+            let expr_type = self.expression_type(expression)?;
+            match expr_type {
+                Type::Function { return_type, .. } if return_type.is_type_witness() => {
+                    Some(self.resolved_signature_type(&return_type))
+                }
+                _ => None,
+            }
+        });
+
+        let function = self.generated.next_id.get();
+        self.generated.next_id.set(function + 1);
+
+        if free.locals.is_empty() {
+            let mut child = self.child_lowerer();
+            child.in_function = true;
+            child.capture_count = 0;
+            child.return_type = inferred_return_type;
+            for (direct_name, direct_id) in free.direct_functions {
+                child.scopes[0].insert(direct_name, ScopedBinding::DirectFunction(direct_id));
+            }
+            let empty_map = HashMap::new();
+            for (template_name, template) in free.templates {
+                child.scopes[0].insert(
+                    template_name,
+                    ScopedBinding::GenericTemplate(remap_template(&template, &empty_map)),
+                );
+            }
+            child.type_bindings = self.type_bindings.clone();
+            child.type_bounds = self.type_bounds.clone();
+            let lowered = child.lower_function(FunctionDeclaration {
+                owner_parameter_count: 0,
+                generic_parameters: Vec::new(),
+                name: "<closure>",
+                name_span: span,
+                qualified_name,
+                parameters,
+                return_type,
+                body,
+                span,
+                exported: false,
+                self_type: self.self_type.clone(),
+                trait_type: None,
+                source_method: None,
+            })?;
+            self.generated
+                .functions
+                .borrow_mut()
+                .push((function, lowered));
+            return Ok(HirExpression::Function { function, span });
+        }
+
+        let (move_statements, captures, local_map) = if is_move {
+            let mut statements = Vec::with_capacity(free.locals.len());
+            let mut captures = Vec::with_capacity(free.locals.len());
+            let mut local_map = HashMap::with_capacity(free.locals.len());
+            for (capture_index, (_, outer_local)) in free.locals.iter().enumerate() {
+                let moved_local = self.mutable.len();
+                self.mutable.push(self.mutable[*outer_local]);
+                self.local_types
+                    .push(self.local_types[*outer_local].clone());
+                self.captured.insert(moved_local);
+                statements.push(HirStatement::Let {
+                    definition: None,
+                    local: moved_local,
+                    initializer: HirExpression::Local {
+                        local: *outer_local,
+                        span,
+                    },
+                    span,
+                });
+                captures.push(moved_local);
+                local_map.insert(*outer_local, capture_index);
+            }
+            (Some(statements), captures, local_map)
+        } else {
+            let captures = free
+                .locals
+                .iter()
+                .map(|(_, local)| *local)
+                .collect::<Vec<_>>();
+            self.captured.extend(captures.iter().copied());
+            let local_map = captures
+                .iter()
+                .enumerate()
+                .map(|(capture, &outer)| (outer, capture))
+                .collect::<HashMap<_, _>>();
+            (None, captures, local_map)
+        };
+
+        let mut child = self.child_lowerer();
+        child.in_function = true;
+        child.capture_count = captures.len();
+        child.return_type = inferred_return_type;
+        child.mutable = captures.iter().map(|local| self.mutable[*local]).collect();
+        child.local_types = captures
+            .iter()
+            .map(|local| self.local_types[*local].clone())
+            .collect();
+        for (capture, (capture_name, _)) in free.locals.into_iter().enumerate() {
+            child.scopes[0].insert(capture_name, ScopedBinding::Local(capture));
+        }
+        for (direct_name, direct_id) in free.direct_functions {
+            child.scopes[0].insert(direct_name, ScopedBinding::DirectFunction(direct_id));
+        }
+        for (template_name, template) in free.templates {
+            child.scopes[0].insert(
+                template_name,
+                ScopedBinding::GenericTemplate(remap_template(&template, &local_map)),
+            );
+        }
+        child.type_bindings = self.type_bindings.clone();
+        child.type_bounds = self.type_bounds.clone();
+        let lowered = child.lower_function(FunctionDeclaration {
+            owner_parameter_count: 0,
+            generic_parameters: Vec::new(),
+            name: "<closure>",
+            name_span: span,
+            qualified_name,
+            parameters,
+            return_type,
+            body,
+            span,
+            exported: false,
+            self_type: self.self_type.clone(),
+            trait_type: None,
+            source_method: None,
+        })?;
+        let closure_type =
+            Type::function(lowered.parameter_types.clone(), lowered.return_type.clone());
+        self.generated
+            .functions
+            .borrow_mut()
+            .push((function, lowered));
+        let create = HirExpression::CreateClosure {
+            function,
+            captures,
+            span,
+        };
+        if let Some(mut statements) = move_statements {
+            statements.push(HirStatement::Expression {
+                expression: create,
+                terminated: false,
+                span,
+            });
+            Ok(HirExpression::Block {
+                statements,
+                result_type: closure_type,
+                span,
+            })
+        } else {
+            Ok(create)
+        }
+    }
+
     pub(super) fn call_local_generic(
         &mut self,
         template: &Rc<LocalGenericTemplate<'a>>,

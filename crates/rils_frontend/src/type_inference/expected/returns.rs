@@ -130,7 +130,8 @@ fn walk_loop_expression(expression: &Expr, visitor: &mut impl FnMut(&Expr)) {
             }
         }
         Expr::Block(block) => walk_loop_block(block, visitor),
-        Expr::Literal { .. }
+        Expr::Closure { .. }
+        | Expr::Literal { .. }
         | Expr::Variable { .. }
         | Expr::Path { .. }
         | Expr::GenericPath { .. }
@@ -274,7 +275,8 @@ fn walk_expression(
             }
         }
         Expr::Block(block) => walk_block(block, visitor, propagated),
-        Expr::Literal { .. }
+        Expr::Closure { .. }
+        | Expr::Literal { .. }
         | Expr::Variable { .. }
         | Expr::Path { .. }
         | Expr::GenericPath { .. }

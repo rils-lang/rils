@@ -497,6 +497,7 @@ impl Interpreter {
                     .syntax_constructor("range", vec![start, end])
                     .map_err(|message| RuntimeError::new(message, *span))
             }
+            Expr::Closure { .. } => self.evaluate_closure(expression, environment),
             Expr::Call { .. }
             | Expr::If { .. }
             | Expr::IfLet { .. }

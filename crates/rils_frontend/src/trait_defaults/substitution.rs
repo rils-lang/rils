@@ -175,6 +175,22 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
                 expression(&mut arm.expression, bindings);
             }
         }
+        Expr::Closure {
+            parameters,
+            return_type,
+            body,
+            ..
+        } => {
+            for parameter in parameters {
+                if let Some(ty) = &mut parameter.type_annotation {
+                    *ty = ty.substitute(bindings);
+                }
+            }
+            if let Some(ret) = return_type {
+                *ret = ret.substitute(bindings);
+            }
+            block(body, bindings);
+        }
         Expr::Block(body) => block(body, bindings),
         Expr::Literal { .. } | Expr::Variable { .. } | Expr::Path { .. } => {}
     }
