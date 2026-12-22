@@ -663,7 +663,12 @@ fn question_mark_reports_invalid_context_and_return_type() {
     );
 
     let non_result = eval_value("fn bad() -> i32 { 1? } bad()").unwrap_err();
-    assert!(non_result.to_string().contains("requires Result"));
+    assert!(
+        non_result
+            .to_string()
+            .contains("can only be applied to `Result` or `Option`"),
+        "{non_result}"
+    );
 
     let incompatible_error = eval_value(
         r#"
@@ -679,7 +684,7 @@ fn question_mark_reports_invalid_context_and_return_type() {
     assert!(
         incompatible_error
             .to_string()
-            .contains("type mismatch: expected i32, found string"),
+            .contains("cannot convert error type `string` into `i32`"),
         "{incompatible_error}"
     );
 }

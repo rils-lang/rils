@@ -102,6 +102,20 @@ impl TypedStorageContext<'_> {
         };
         Ok(self.construct_result(&expected, Err(error)))
     }
+
+    /// Propagates an `Option::None` value into `expected`, rejecting mismatched carriers.
+    pub fn propagate_option_none(&self, value: Value, expected: &Type) -> Result<Value, String> {
+        let expected = super::declarations::storage_type(expected);
+        let Type::Option(_) = &expected else {
+            return Err("the `?` operator on `Option` requires an `Option` return type".into());
+        };
+        if super::super::sum::branch(&value)? != Some(super::super::borrowed_sum::Branch::None) {
+            return Err(format!(
+                "the `?` operator can only be used on `Result` in a function that returns `Result`, found return type `{expected}`"
+            ));
+        }
+        self.construct_option(&expected, None)
+    }
 }
 
 /// A complete Option layout and its declarations, prepared before moving a source.

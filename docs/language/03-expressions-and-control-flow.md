@@ -150,3 +150,11 @@ let answer = {
 
 `while` 和 `for` 同样支持 `break value` 与 `continue`。循环控制采用词法作用域，不能从循环中
 声明的嵌套函数跨越函数边界。
+
+## 错误与空值传播（`?`）
+
+后缀 `?` 只能在函数体内使用，并要求操作数类型与当前函数返回类型同属 `Result` 或同属 `Option`（禁止混用 `Option` 与 `Result`）：
+
+- 在返回 `Result<U, E_out>` 的函数中，对 `Result<T, E_in>` 使用 `?` 会在 `Ok(v)` 时解包出 `v`，在 `Err(e)` 时提前返回 `Err`；当 `E_in != E_out` 时要求 `E_out: From<E_in>` 并自动转换错误值。
+- 在返回 `Option<U>` 的函数中，对 `Option<T>` 使用 `?` 会在 `Some(v)` 时解包出 `v`，在 `None` 时提前返回 `None`。
+- 对非 `Result`/`Option` 值使用 `?`、在函数外使用 `?`，或在返回 `Option`/`()`/普通类型的函数中对 `Result` 使用 `?`（以及反之），均会在静态检查与编译阶段直接报错。

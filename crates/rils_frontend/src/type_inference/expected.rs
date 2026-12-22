@@ -139,14 +139,22 @@ impl Inferencer<'_> {
             }
             (Expr::Try { operand, .. }, _) => {
                 let id = self.expression_ids.id(operand);
-                if let Some(Type::Result(_, error)) =
-                    self.result.expression_types_by_id.get(&id).cloned()
-                {
-                    self.apply_expected_type(
-                        operand,
-                        &Type::Result(Box::new(expected.clone()), error),
-                    );
-                    self.record_compatible_type(expression, &expected);
+                match self.result.expression_types_by_id.get(&id).cloned() {
+                    Some(Type::Result(_, error)) => {
+                        self.apply_expected_type(
+                            operand,
+                            &Type::Result(Box::new(expected.clone()), error),
+                        );
+                        self.record_compatible_type(expression, &expected);
+                    }
+                    Some(Type::Option(_)) => {
+                        self.apply_expected_type(
+                            operand,
+                            &Type::Option(Box::new(expected.clone())),
+                        );
+                        self.record_compatible_type(expression, &expected);
+                    }
+                    _ => {}
                 }
             }
             (

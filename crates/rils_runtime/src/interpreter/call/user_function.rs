@@ -437,7 +437,7 @@ impl Interpreter {
         let result = match result {
             Err(error) if error.message == TRY_RETURN_SIGNAL => {
                 let mut value = self.pending_return.take().ok_or_else(|| {
-                    RuntimeError::new("missing Result value for `?` return", span)
+                    RuntimeError::new("missing Result or Option value for `?` return", span)
                 })?;
                 if let Some(return_type) = &function.return_type {
                     let expected = expand_resolved_type(
@@ -445,55 +445,61 @@ impl Interpreter {
                         &function.closure,
                         span,
                     )?;
-                    value = storage
-                        .propagate_result_error_with(value, &expected, |err_val, target_err| {
-                            let source_err = Type::of_value(&err_val).ok_or_else(|| {
-                                RuntimeError::new(
-                                    format!(
-                                        "type mismatch: expected {target_err}, found {}",
-                                        err_val.type_name()
-                                    ),
-                                    span,
-                                )
-                            })?;
-                            let from_fn = self
-                                .resolve_qualified_path(
-                                    target_err,
-                                    "core::convert::From",
-                                    std::slice::from_ref(&source_err),
-                                    "from",
-                                    &environment,
-                                    span,
-                                )
-                                .map_err(|_| {
+                    if matches!(expected, Type::Option(_)) {
+                        value = storage
+                            .propagate_option_none(value, &expected)
+                            .map_err(|message| RuntimeError::new(message, span))?;
+                    } else {
+                        value = storage
+                            .propagate_result_error_with(value, &expected, |err_val, target_err| {
+                                let source_err = Type::of_value(&err_val).ok_or_else(|| {
                                     RuntimeError::new(
                                         format!(
-                                            "type mismatch: expected {target_err}, found {source_err} (`{target_err}` does not implement `From<{source_err}>`)"
+                                            "type mismatch: expected {target_err}, found {}",
+                                            err_val.type_name()
                                         ),
                                         span,
                                     )
                                 })?;
-                            self.call_owned_with_type(
-                                from_fn,
-                                vec![err_val],
-                                span,
-                                environment.clone(),
-                                Some(target_err),
-                            )
-                            .map_err(|err| {
-                                if err.message.contains("does not implement") {
-                                    RuntimeError::new(
-                                        format!(
-                                            "type mismatch: expected {target_err}, found {source_err} (`{target_err}` does not implement `From<{source_err}>`)"
-                                        ),
+                                let from_fn = self
+                                    .resolve_qualified_path(
+                                        target_err,
+                                        "core::convert::From",
+                                        std::slice::from_ref(&source_err),
+                                        "from",
+                                        &environment,
                                         span,
                                     )
-                                } else {
-                                    err
-                                }
-                            })
-                        })?
-                        .map_err(|message| RuntimeError::new(message, span))?;
+                                    .map_err(|_| {
+                                        RuntimeError::new(
+                                            format!(
+                                                "type mismatch: expected {target_err}, found {source_err} (`{target_err}` does not implement `From<{source_err}>`)"
+                                            ),
+                                            span,
+                                        )
+                                    })?;
+                                self.call_owned_with_type(
+                                    from_fn,
+                                    vec![err_val],
+                                    span,
+                                    environment.clone(),
+                                    Some(target_err),
+                                )
+                                .map_err(|err| {
+                                    if err.message.contains("does not implement") {
+                                        RuntimeError::new(
+                                            format!(
+                                                "type mismatch: expected {target_err}, found {source_err} (`{target_err}` does not implement `From<{source_err}>`)"
+                                            ),
+                                            span,
+                                        )
+                                    } else {
+                                        err
+                                    }
+                                })
+                            })?
+                            .map_err(|message| RuntimeError::new(message, span))?;
+                    }
                 }
                 Ok(Flow::Return(value))
             }

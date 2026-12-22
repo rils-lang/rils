@@ -262,7 +262,7 @@ impl Interpreter {
                 }
                 let value = self.evaluate(operand, environment.clone())?;
                 let (structs, enums) = environment.borrow().visible_type_definitions();
-                let value = crate::value::sum::try_result(value, &structs, &enums)
+                let value = crate::value::sum::try_operand(value, &structs, &enums)
                     .map_err(|message| RuntimeError::new(message, *span))?;
                 match value {
                     Ok(value) => Ok(value),

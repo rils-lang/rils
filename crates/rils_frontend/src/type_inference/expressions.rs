@@ -567,6 +567,10 @@ impl Inferencer<'_> {
                     returns.push(Type::Result(Box::new(Type::Unknown), error));
                     *ok
                 }
+                Type::Option(some) => {
+                    returns.push(Type::Option(Box::new(Type::Unknown)));
+                    *some
+                }
                 _ => Type::Unknown,
             },
             Expr::RecordLiteral { path, fields, span } => {
