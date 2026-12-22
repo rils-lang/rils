@@ -75,6 +75,7 @@
   - 继续扩展 `tools/rils-bench`（`rils run tools/rils-scripts -- benchmark`）的解释器、磁盘字节码与 Analyzer 基准场景。
   - 增加跨平台原生构建与发布矩阵，并明确各宿主的 ABI/字节码兼容策略。
   - 评估可选 Rust AOT 后端（不替代字节码验证、能力隔离与资源限制）。
+  - 整理 `examples/` 示例目录：移除 `task_board`、`telemetry_pipeline` 等早期示例项目（同步清理引用它们的测试或迁为内部 fixture），保留单文件语法示例与 `base64`、`cli`、`color`、`json`、`minigrep`、`toml` 等实用项目示例。
 
 ## 建议迭代拆分
 

@@ -1,0 +1,136 @@
+//! Missing-component bitset and color metadata flags (modeled after `color::flags`).
+
+/// Bitset recording which of the 4 color components (`0..4`) are CSS `none` (missing).
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Missing {
+    value: u8,
+}
+
+impl Missing {
+    /// Empty missing-component set.
+    pub fn empty() -> Self {
+        Self { value: 0u8 }
+    }
+
+    /// A set containing only component `ix` (`0..4`).
+    pub fn single(ix: usize) -> Self {
+        let mut m = Self::empty();
+        m.insert(ix);
+        m
+    }
+
+    /// Returns `true` if component `ix` is marked missing.
+    pub fn contains(&self, ix: usize) -> bool {
+        if ix >= 4usize {
+            return false;
+        }
+        let shift = u32::try_from(ix).unwrap();
+        (self.value & (1u8 << shift)) != 0u8
+    }
+
+    /// Marks component `ix` (`0..4`) as missing.
+    pub fn insert(&mut self, ix: usize) {
+        if ix < 4usize {
+            let shift = u32::try_from(ix).unwrap();
+            self.value = self.value | (1u8 << shift);
+        }
+    }
+
+    /// Clears the missing flag for component `ix` (`0..4`).
+    pub fn remove(&mut self, ix: usize) {
+        if ix < 4usize {
+            let shift = u32::try_from(ix).unwrap();
+            self.value = self.value & !(1u8 << shift);
+        }
+    }
+
+    /// Returns `true` if no components are marked missing.
+    pub fn is_empty(&self) -> bool {
+        self.value == 0u8
+    }
+
+    /// Bitwise union of two missing sets.
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            value: self.value | other.value,
+        }
+    }
+
+    /// Bitwise intersection of two missing sets.
+    pub fn intersection(self, other: Self) -> Self {
+        Self {
+            value: self.value & other.value,
+        }
+    }
+
+    /// Raw bitmask representation (lower 4 bits).
+    pub fn bits(&self) -> u8 {
+        self.value
+    }
+}
+
+/// Compact color flags combining a `Missing` component mask and an optional color name tag.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Flags {
+    _missing: Missing,
+    _name: u8,
+}
+
+impl Flags {
+    /// Constructs flags from a `Missing` component set.
+    pub fn from_missing(missing: Missing) -> Self {
+        Self {
+            _missing: missing,
+            _name: 0u8,
+        }
+    }
+
+    /// Constructs flags carrying a CSS color name tag.
+    pub fn from_name(name: u8) -> Self {
+        Self {
+            _missing: Missing::empty(),
+            _name: name,
+        }
+    }
+
+    /// Constructs flags with both a name tag and a missing-component set.
+    pub fn from_name_and_missing(name: u8, missing: Missing) -> Self {
+        Self {
+            _missing: missing,
+            _name: name,
+        }
+    }
+
+    /// Replaces the missing-component set in place.
+    pub fn set_missing(&mut self, missing: Missing) {
+        self._missing = missing;
+    }
+
+    /// Returns a copy of these flags with `missing` replaced.
+    pub fn with_missing(self, missing: Missing) -> Self {
+        Self {
+            _missing: missing,
+            _name: self._name,
+        }
+    }
+
+    /// Returns the missing-component set.
+    pub fn missing(&self) -> Missing {
+        self._missing
+    }
+
+    /// Sets the CSS color name tag (`0` means unnamed).
+    pub fn set_name(&mut self, name: u8) {
+        self._name = name;
+    }
+
+    /// Returns the CSS color name tag (`0` if unnamed).
+    pub fn name(&self) -> u8 {
+        self._name
+    }
+
+    /// Clears any CSS color name tag.
+    pub fn discard_name(&mut self) {
+        self._name = 0u8;
+    }
+}

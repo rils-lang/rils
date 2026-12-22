@@ -87,7 +87,13 @@ pub(super) fn validate_trait_method_signature(
     environment: &EnvironmentRef,
     is_builtin_trait: bool,
 ) -> Result<(), RuntimeError> {
-    let mut substitutions = trait_substitutions.clone();
+    let mut substitutions = HashMap::with_capacity(trait_substitutions.len());
+    for (name, ty) in trait_substitutions {
+        substitutions.insert(
+            name.clone(),
+            expand_type_aliases(ty, environment, implementation.span)?,
+        );
+    }
     let mut actual_substitutions = HashMap::new();
     for (index, (parameter, actual)) in required
         .generic_parameters

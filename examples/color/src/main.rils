@@ -1,0 +1,220 @@
+use color::{
+    AlphaColor, ColorSpaceTag, DisplayP3, DynamicColor, Flags, Hsl, Hsv, HueDirection, LinearSrgb,
+    Missing, Oklab, Oklch, OpaqueColor, PremulRgba8, Rgba8, Srgb, XyzD65, palette, parse_color,
+};
+
+fn assert_near(actual: f32, expected: f32, eps: f32, label: &str) -> Result<(), string> {
+    if (actual - expected).abs() > eps {
+        return Err(format!(
+            "{}: expected {}, got {} (diff {} > {})",
+            label,
+            expected,
+            actual,
+            (actual - expected).abs(),
+            eps
+        ));
+    }
+    Ok(())
+}
+
+fn test_flags_and_missing() -> Result<(), string> {
+    let mut m = Missing::empty();
+    assert!(m.is_empty());
+    m.insert(0usize);
+    m.insert(2usize);
+    assert!(m.contains(0usize));
+    assert!(!m.contains(1usize));
+    assert!(m.contains(2usize));
+    assert!(!m.contains(3usize));
+
+    let other = Missing::single(2usize).union(Missing::single(3usize));
+    let inter = m.intersection(other);
+    assert!(inter.contains(2usize));
+    assert!(!inter.contains(0usize));
+    assert!(!inter.contains(3usize));
+
+    m.remove(0usize);
+    assert!(!m.contains(0usize));
+    assert!(m.contains(2usize));
+
+    let mut f = Flags::from_name_and_missing(19u8, m);
+    assert_eq!(f.name(), 19u8);
+    assert_eq!(f.missing(), m);
+    f.discard_name();
+    assert_eq!(f.name(), 0u8);
+    Ok(())
+}
+
+fn test_rgba8_and_premul() -> Result<(), string> {
+    let c = Rgba8::from_rgb(102u8, 51u8, 153u8);
+    assert_eq!(c.to_hex(), "#663399");
+    assert_eq!(format!("{}", c), "#663399");
+
+    let packed = c.to_u32_rgba();
+    assert_eq!(Rgba8::from_u32_rgba(packed), c);
+
+    let translucent = Rgba8::new(200u8, 100u8, 50u8, 128u8);
+    assert_eq!(translucent.to_hex(), "#c8643280");
+    let premul: PremulRgba8 = translucent.premultiply();
+    assert_eq!(premul.r, 100u8);
+    assert_eq!(premul.g, 50u8);
+    assert_eq!(premul.b, 25u8);
+    assert_eq!(premul.a, 128u8);
+    let back = premul.unpremultiply();
+    assert!((back.r as i32 - translucent.r as i32).abs() <= 2);
+    assert!((back.g as i32 - translucent.g as i32).abs() <= 2);
+    assert!((back.b as i32 - translucent.b as i32).abs() <= 2);
+    Ok(())
+}
+
+fn test_color_space_round_trips() -> Result<(), string> {
+    let samples = [
+        palette::rebeccapurple(),
+        palette::coral(),
+        palette::cornflowerblue(),
+        palette::gold(),
+        palette::crimson(),
+        palette::white(),
+        palette::black(),
+    ];
+
+    for c in samples {
+        let orig = c.to_rgba8();
+        let via_linear = c.convert::<LinearSrgb>().convert::<Srgb>().to_rgba8();
+        let via_xyz = c.convert::<XyzD65>().convert::<Srgb>().to_rgba8();
+        let via_p3 = c.convert::<DisplayP3>().convert::<Srgb>().to_rgba8();
+        let via_hsl = c.convert::<Hsl>().convert::<Srgb>().to_rgba8();
+        let via_hsv = c.convert::<Hsv>().convert::<Srgb>().to_rgba8();
+        let via_oklab = c.convert::<Oklab>().convert::<Srgb>().to_rgba8();
+        let via_oklch = c.convert::<Oklch>().convert::<Srgb>().to_rgba8();
+
+        for (tag, got) in [
+            ("LinearSrgb", via_linear),
+            ("XyzD65", via_xyz),
+            ("DisplayP3", via_p3),
+            ("Hsl", via_hsl),
+            ("Hsv", via_hsv),
+            ("Oklab", via_oklab),
+            ("Oklch", via_oklch),
+        ] {
+            if (got.r as i32 - orig.r as i32).abs() > 1
+                || (got.g as i32 - orig.g as i32).abs() > 1
+                || (got.b as i32 - orig.b as i32).abs() > 1
+            {
+                return Err(format!(
+                    "round-trip via {} drifted for {}: got {}",
+                    tag, orig, got
+                ));
+            }
+        }
+    }
+
+    // Known reference: pure red in Oklab is approximately L=0.6279, a=0.2249, b=0.1258.
+    let red_oklab = palette::red().convert::<Oklab>();
+    assert_near(red_oklab.components[0], 0.62796f32, 0.002f32, "red Oklab L")?;
+    assert_near(red_oklab.components[1], 0.22486f32, 0.002f32, "red Oklab a")?;
+    assert_near(red_oklab.components[2], 0.12585f32, 0.002f32, "red Oklab b")?;
+
+    // Known reference: white vs black WCAG contrast ratio = 21.0.
+    let contrast = palette::white().wcag_contrast(palette::black());
+    assert_near(contrast, 21.0f32, 0.01f32, "white/black WCAG contrast")?;
+
+    // OpaqueColor & PremulColor round-trip.
+    let opaque: OpaqueColor<Srgb> = palette::coral().discard_alpha();
+    assert_eq!(opaque.to_rgba8(), Rgba8::from_rgb(255u8, 127u8, 80u8));
+    let half = palette::coral().with_alpha(0.5f32);
+    let back = half.premultiply().unpremultiply();
+    assert_eq!(back.to_rgba8(), half.to_rgba8());
+    let painted = palette::crimson().to_rgba8().paint_fg("ok");
+    assert_eq!(painted, "\x1b[38;2;220;20;60mok\x1b[0m");
+    Ok(())
+}
+
+fn brighten(l: f32) -> f32 {
+    l + 0.2f32
+}
+
+fn test_parse_and_display() -> Result<(), string> {
+    let rp = parse_color("RebeccaPurple")?;
+    assert_eq!(rp.to_rgba8(), Rgba8::from_rgb(102u8, 51u8, 153u8));
+    assert_eq!(rp.flags.name(), 19u8);
+    assert_eq!(format!("{}", rp), "rgb(102, 51, 153)");
+
+    let hex3 = parse_color("#f80")?;
+    assert_eq!(hex3.to_rgba8(), Rgba8::from_rgb(255u8, 136u8, 0u8));
+
+    let hex8 = parse_color("#66339980")?;
+    assert_eq!(hex8.to_rgba8(), Rgba8::new(102u8, 51u8, 153u8, 128u8));
+
+    let rgb_space = parse_color("rgb(255 127 80 / 50%)")?;
+    assert_eq!(rgb_space.to_rgba8(), Rgba8::new(255u8, 127u8, 80u8, 128u8));
+
+    let hsl_turn = parse_color("hsl(0.5turn 100% 50%)")?;
+    assert_eq!(hsl_turn.to_rgba8(), Rgba8::from_rgb(0u8, 255u8, 255u8));
+
+    let oklch_missing = parse_color("oklch(0.7 0.15 none / 80%)")?;
+    assert_eq!(oklch_missing.cs, ColorSpaceTag::Oklch);
+    assert!(oklch_missing.flags.missing().contains(2usize));
+    assert_near(oklch_missing.components[3], 0.8f32, 0.001f32, "oklch alpha")?;
+
+    let p3 = parse_color("color(display-p3 1 0.5 0)")?;
+    assert_eq!(p3.cs, ColorSpaceTag::DisplayP3);
+    assert_near(p3.components[0], 1.0f32, 0.0001f32, "p3 r")?;
+    assert_near(p3.components[1], 0.5f32, 0.0001f32, "p3 g")?;
+
+    assert!(parse_color("#12345").is_err());
+    assert!(parse_color("notacolor").is_err());
+    Ok(())
+}
+
+fn test_interpolation_and_transforms() -> Result<(), string> {
+    // Gray (powerless hue -> missing) interpolated with saturated red in Oklch carries red's hue.
+    let gray = DynamicColor::from_alpha_color(AlphaColor::<Srgb>::from_rgb8(128u8, 128u8, 128u8));
+    let red = DynamicColor::from_alpha_color(palette::red());
+    let mid_lch = gray.interpolate(red, ColorSpaceTag::Oklch, HueDirection::Shorter, 0.5f32);
+    let red_lch = red.convert(ColorSpaceTag::Oklch);
+    assert_near(
+        mid_lch.components[2],
+        red_lch.components[2],
+        0.5f32,
+        "missing hue carry-forward in Oklch interpolation",
+    )?;
+
+    // Hue interpolation shorter vs longer arc between 350deg and 10deg -> 0deg vs 180deg.
+    let c1 = parse_color("oklch(0.7 0.15 350deg)")?;
+    let c2 = parse_color("oklch(0.7 0.15 10deg)")?;
+    let shorter = c1.interpolate(c2, ColorSpaceTag::Oklch, HueDirection::Shorter, 0.5f32);
+    let longer = c1.interpolate(c2, ColorSpaceTag::Oklch, HueDirection::Longer, 0.5f32);
+    let shorter_dist = shorter.components[2].min(360.0f32 - shorter.components[2]);
+    assert_near(shorter_dist, 0.0f32, 0.5f32, "shorter hue midpoint near 0deg")?;
+    assert_near(longer.components[2], 180.0f32, 0.5f32, "longer hue midpoint near 180deg")?;
+
+    // Lightness mapping brightens dark color while keeping alpha.
+    let brightened = palette::rebeccapurple()
+        .to_dynamic()
+        .map_lightness(brighten);
+    assert!(brightened.relative_luminance() > palette::rebeccapurple().relative_luminance());
+    Ok(())
+}
+
+fn main() -> Result<(), string> {
+    test_flags_and_missing()?;
+    test_rgba8_and_premul()?;
+    test_color_space_round_trips()?;
+    test_parse_and_display()?;
+    test_interpolation_and_transforms()?;
+
+    let rp = parse_color("rebeccapurple")?;
+    let coral = parse_color("coral")?;
+    let mix = rp.interpolate(coral, ColorSpaceTag::Oklch, HueDirection::Shorter, 0.5f32);
+    println!("rebeccapurple   = {} ({})", rp, rp.to_rgba8());
+    println!("coral           = {} ({})", coral, coral.to_rgba8());
+    println!("oklch mix 50%   = {} ({})", mix, mix.to_rgba8());
+    println!("rebeccapurple -> oklch = {}", rp.convert(ColorSpaceTag::Oklch));
+    println!(
+        "WCAG contrast(white, rebeccapurple) = {:.2}:1",
+        palette::white().wcag_contrast(palette::rebeccapurple())
+    );
+    println!("All color checks passed!");
+    Ok(())
+}
