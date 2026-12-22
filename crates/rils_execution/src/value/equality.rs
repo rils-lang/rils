@@ -83,21 +83,26 @@ fn equal_leaves(left: &NativeLeafRef<'_>, right: &NativeLeafRef<'_>) -> Result<b
                                 (Read::View(a), Read::View(b)) => {
                                     let a_idx = a.indexed()?;
                                     let b_idx = b.indexed()?;
-                                    if a_idx.len() != b_idx.len() {
+                                    let (a_start, a_end) =
+                                        left.slice_window().unwrap_or((0, a_idx.len()));
+                                    let (b_start, b_end) =
+                                        right.slice_window().unwrap_or((0, b_idx.len()));
+                                    let len = a_end - a_start;
+                                    if len != b_end - b_start {
                                         return Ok(false);
                                     }
                                     let a_seq = a.layout()?.is_sequence();
                                     let b_seq = b.layout()?.is_sequence();
-                                    for i in 0..a_idx.len() {
+                                    for i in 0..len {
                                         let a_step = if a_seq {
-                                            rils_value::DynamicPathStep::Index(i)
+                                            rils_value::DynamicPathStep::Index(a_start + i)
                                         } else {
-                                            rils_value::DynamicPathStep::Field(i)
+                                            rils_value::DynamicPathStep::Field(a_start + i)
                                         };
                                         let b_step = if b_seq {
-                                            rils_value::DynamicPathStep::Index(i)
+                                            rils_value::DynamicPathStep::Index(b_start + i)
                                         } else {
-                                            rils_value::DynamicPathStep::Field(i)
+                                            rils_value::DynamicPathStep::Field(b_start + i)
                                         };
                                         if !compare(
                                             Read::View(a.project(a_step)?),

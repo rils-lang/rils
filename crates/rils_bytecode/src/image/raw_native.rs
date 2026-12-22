@@ -70,6 +70,7 @@ impl RawNativePlan {
             Self::Slice(plan) => match plan {
                 slice::SlicePlan::Len
                 | slice::SlicePlan::IsEmpty
+                | slice::SlicePlan::Slice { .. }
                 | slice::SlicePlan::Iter { .. }
                 | slice::SlicePlan::ArrayIter { .. } => true,
                 slice::SlicePlan::Contains { eq, .. } | slice::SlicePlan::Eq { eq, .. } => {

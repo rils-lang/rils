@@ -470,7 +470,17 @@ impl<'a> Checker<'a> {
                 arguments: type_arguments,
                 span,
             } => {
-                self.expression(object);
+                if let Expr::Index {
+                    object: indexed,
+                    index,
+                    ..
+                } = object.as_ref()
+                    && matches!(self.ty(object), Type::Slice(_))
+                {
+                    self.check_index_expression(object, indexed, index, true);
+                } else {
+                    self.expression(object);
+                }
                 for ty in type_arguments {
                     self.check_type_visibility(ty, *span);
                     if let Some(error) = self
@@ -519,6 +529,16 @@ impl<'a> Checker<'a> {
                         self.expression(operand);
                         return;
                     }
+                }
+                if let Expr::Index {
+                    object: indexed,
+                    index,
+                    ..
+                } = object.as_ref()
+                    && matches!(self.ty(object), Type::Slice(_))
+                {
+                    self.check_index_expression(object, indexed, index, true);
+                    return;
                 }
                 self.expression(object);
             }
@@ -643,73 +663,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Expr::Index { object, index, .. } => {
-                self.expression(object);
-                self.expression(index);
-                let object_ty = self
-                    .declaration_types
-                    .peel_deref_chain(&self.declaration_types.resolve_canonical(&self.ty(object)));
-                if let Some(owner) = crate::standard_library::builtin_owner_name(&object_ty)
-                    && matches!(owner, "HashMap" | "BTreeMap")
-                    && let Type::Named { arguments, .. } = &object_ty
-                    && arguments.len() == 2
-                {
-                    let key_ty = self.declaration_types.resolve_canonical(&arguments[0]);
-                    let expected_key = if key_ty == Type::String {
-                        Type::str_ref()
-                    } else {
-                        Type::Reference {
-                            mutable: false,
-                            inner: Box::new(key_ty.clone()),
-                        }
-                    };
-                    self.expect(&expected_key, self.ty(index), index.span(), "map index");
-                    if key_ty != Type::Unknown {
-                        let assumptions = self
-                            .generic_bounds
-                            .iter()
-                            .map(|(name, bounds)| {
-                                (
-                                    name.clone(),
-                                    Type::BoundVariable {
-                                        name: name.clone(),
-                                        bounds: bounds
-                                            .iter()
-                                            .map(|bound| self.syntax_type(bound))
-                                            .collect(),
-                                    },
-                                )
-                            })
-                            .collect();
-                        let check_key = key_ty.substitute(&assumptions);
-                        let required_traits: &[&str] = if owner == "HashMap" {
-                            &["core::cmp::Eq", "core::hash::Hash"]
-                        } else {
-                            &["core::cmp::Ord"]
-                        };
-                        for required_name in required_traits {
-                            let required = Type::named(*required_name);
-                            if self
-                                .declaration_types
-                                .trait_obligation(&check_key, &required)
-                                != crate::semantic::TraitObligation::Satisfied
-                            {
-                                self.diagnostic(
-                                    format!(
-                                        "type `{check_key}` does not implement required trait `{required}` for indexing `{owner}`"
-                                    ),
-                                    expression.span(),
-                                );
-                            }
-                        }
-                    }
-                } else {
-                    self.expect(
-                        &Type::USIZE,
-                        self.ty(index),
-                        index.span(),
-                        "collection index",
-                    );
-                }
+                self.check_index_expression(expression, object, index, false);
             }
             Expr::Tuple { elements, .. } => {
                 for element in elements {
@@ -1413,6 +1367,97 @@ impl<'a> Checker<'a> {
                 self.declaration_types.implements_trait(&target, owner)
             })
             .is_empty()
+    }
+
+    fn check_index_expression(
+        &mut self,
+        expression: &Expr,
+        object: &Expr,
+        index: &Expr,
+        borrowed: bool,
+    ) {
+        self.expression(object);
+        self.expression(index);
+        let object_ty = self
+            .declaration_types
+            .peel_deref_chain(&self.declaration_types.resolve_canonical(&self.ty(object)));
+        if let Some(owner) = crate::standard_library::builtin_owner_name(&object_ty)
+            && matches!(owner, "HashMap" | "BTreeMap")
+            && let Type::Named { arguments, .. } = &object_ty
+            && arguments.len() == 2
+        {
+            let key_ty = self.declaration_types.resolve_canonical(&arguments[0]);
+            let expected_key = if key_ty == Type::String {
+                Type::str_ref()
+            } else {
+                Type::Reference {
+                    mutable: false,
+                    inner: Box::new(key_ty.clone()),
+                }
+            };
+            self.expect(&expected_key, self.ty(index), index.span(), "map index");
+            if key_ty != Type::Unknown {
+                let assumptions = self
+                    .generic_bounds
+                    .iter()
+                    .map(|(name, bounds)| {
+                        (
+                            name.clone(),
+                            Type::BoundVariable {
+                                name: name.clone(),
+                                bounds: bounds
+                                    .iter()
+                                    .map(|bound| self.syntax_type(bound))
+                                    .collect(),
+                            },
+                        )
+                    })
+                    .collect();
+                let check_key = key_ty.substitute(&assumptions);
+                let required_traits: &[&str] = if owner == "HashMap" {
+                    &["core::cmp::Eq", "core::hash::Hash"]
+                } else {
+                    &["core::cmp::Ord"]
+                };
+                for required_name in required_traits {
+                    let required = Type::named(*required_name);
+                    if self
+                        .declaration_types
+                        .trait_obligation(&check_key, &required)
+                        != crate::semantic::TraitObligation::Satisfied
+                    {
+                        self.diagnostic(
+                            format!(
+                                "type `{check_key}` does not implement required trait `{required}` for indexing `{owner}`"
+                            ),
+                            expression.span(),
+                        );
+                    }
+                }
+            }
+            return;
+        }
+        let index_ty = self.declaration_types.resolve_canonical(&self.ty(index));
+        let is_range = matches!(index, Expr::Range { .. })
+            || crate::standard_library::builtin_owner_name(&index_ty) == Some("Range")
+            || matches!(self.ty(expression), Type::Slice(_));
+        if is_range {
+            let expected_range = Type::Named {
+                name: "Range".into(),
+                arguments: vec![Type::USIZE],
+            };
+            self.expect(&expected_range, index_ty, index.span(), "slice range");
+            if !borrowed {
+                let diagnostic = AnalysisDiagnostic::error(
+                    "cannot use unsized slice value directly; borrow it with `&` or `&mut`",
+                    expression.span(),
+                );
+                self.generic_type_diagnostics.push(diagnostic.clone());
+                self.diagnostics.push(diagnostic);
+            }
+        } else {
+            self.expect(&Type::USIZE, index_ty, index.span(), "collection index");
+        }
     }
 
     fn ty(&self, expression: &Expr) -> Type {

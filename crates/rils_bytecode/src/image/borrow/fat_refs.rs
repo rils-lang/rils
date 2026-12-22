@@ -353,6 +353,46 @@ impl VmSliceRef {
         }
     }
 
+    /// Creates a zero-copy sub-slice for `start..end` of a direct (non-dynamic) `VmSliceRef`.
+    ///
+    /// # Safety
+    /// `self` must not be `KIND_DYNAMIC`, and `stride` must equal the element layout stride.
+    #[inline]
+    pub(in crate::image) unsafe fn subslice(
+        &self,
+        start: usize,
+        end: usize,
+        stride: usize,
+        mutable: bool,
+    ) -> Result<Self, String> {
+        if mutable && !self.is_mutable() {
+            return Err("cannot mutably borrow through an immutable reference".into());
+        }
+        if start > end {
+            return Err(format!("slice index starts at {start} but ends at {end}"));
+        }
+        if end > self.len {
+            return Err(format!(
+                "range end index {end} out of range for slice of length {}",
+                self.len
+            ));
+        }
+        if (self.guard_tagged & !TAG_MASK) != 0 {
+            unsafe { clone_guard(self.guard_tagged) }.map_err(str::to_owned)?;
+        }
+        let new_len = end - start;
+        let new_ptr = if new_len == 0 {
+            NonNull::dangling()
+        } else {
+            unsafe { NonNull::new_unchecked(self.ptr.as_ptr().add(start * stride)) }
+        };
+        Ok(Self {
+            ptr: new_ptr,
+            len: new_len,
+            guard_tagged: (self.guard_tagged & !MUT_BIT) | usize::from(mutable),
+        })
+    }
+
     /// Projects element `index` of a direct (non-dynamic) `VmSliceRef` into a 16-byte `VmRef`.
     ///
     /// # Safety

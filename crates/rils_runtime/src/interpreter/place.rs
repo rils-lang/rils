@@ -792,10 +792,43 @@ impl Interpreter {
                     });
                 }
                 let index = self.evaluate(index, environment.clone())?;
+                if let Ok((start, end)) =
+                    rils_execution::runtime_builtins::read_native(&index, |read| {
+                        read.with_rust::<rils_stdlib::stdlib::range::Range<usize>, _>(
+                            rils_stdlib::stdlib::range::Range::bounds,
+                        )
+                    })
+                {
+                    let reference = if let Some(existing) = owner.projection_guard(span)? {
+                        existing
+                    } else {
+                        let base = owner.borrow(mutable_access, span)?;
+                        base.as_reference().ok_or_else(|| {
+                            RuntimeError::new(
+                                "slice indexing requires an array, Vec, or slice",
+                                span,
+                            )
+                        })?
+                    };
+                    let sliced = reference
+                        .subslice(start, end, mutable_access)
+                        .map_err(|message| RuntimeError::new(message, span))?;
+                    return Ok(Place::Reference {
+                        reference: Rc::new(sliced),
+                    });
+                }
                 let Ok(index) = index.get_cloned::<usize>() else {
                     return Err(RuntimeError::new("collection indices must be usize", span));
                 };
-                if let Some(place) = owner.native_owner(span)?
+                let is_windowed_slice = matches!(
+                    &owner,
+                    Place::Reference { reference }
+                        if reference
+                            .projection_referent()
+                            .is_ok_and(|target| target.slice_window().is_some())
+                );
+                if !is_windowed_slice
+                    && let Some(place) = owner.native_owner(span)?
                     && matches!(
                         place
                             .field_layout()

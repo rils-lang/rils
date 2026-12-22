@@ -1,0 +1,173 @@
+use core::hash::{DefaultHasher, Hasher};
+
+#[derive(Debug)]
+struct WindowHolder<T> {
+    tag: i32,
+    items: T,
+}
+
+fn sum_slice(xs: &[i32]) -> i32 {
+    let mut total = 0;
+    for x in xs {
+        total = total + *x;
+    }
+    total
+}
+
+fn tail<T>(xs: &[T]) -> &[T] {
+    if xs.is_empty() {
+        &xs[0..0]
+    } else {
+        &xs[1..xs.len()]
+    }
+}
+
+fn double_in_place(xs: &mut [i32]) {
+    for x in xs.iter_mut() {
+        *x = *x * 2;
+    }
+}
+
+fn join_tail(args: &[string]) -> string {
+    match args.split_first() {
+        Some((_, rest)) => rest.join(","),
+        None => string::new(),
+    }
+}
+
+fn check_slice_subslicing() -> bool {
+    // 1. Vec shared & mutable range sub-slicing (including unsuffixed integer literals)
+    let mut nums = vec![10, 20, 30, 40, 50];
+    let mid = &nums[1..4];
+    assert!(mid.len() == 3);
+    assert!(!mid.is_empty());
+    assert!(mid[0] == 20 && mid[1] == 30 && mid[2] == 40);
+    assert!(mid.first() == Some(&20) && mid.last() == Some(&40));
+    assert!(mid.get(1) == Some(&30) && mid.get(3).is_none());
+    assert!(mid.contains(&30));
+    assert!(!mid.contains(&10));
+    assert!(!mid.contains(&50));
+    assert!(sum_slice(mid) == 90);
+    assert!(format!("{:?}", mid) == "[20, 30, 40]");
+
+    // Chained sub-slicing on &[T]
+    let inner = &mid[1..3];
+    assert!(inner.len() == 2 && inner[0] == 30 && inner[1] == 40);
+    assert!(format!("{:?}", inner) == "[30, 40]");
+    assert!(tail(mid) == inner);
+
+    // Derived Debug holding a sub-slice
+    let holder = WindowHolder { tag: 7, items: inner };
+    assert!(format!("{:?}", holder) == "WindowHolder { tag: 7, items: [30, 40] }");
+
+    // Empty sub-slices (start == end at 0, middle, and len)
+    let empty0 = &nums[0..0];
+    let empty_mid = &nums[2..2];
+    let empty_end = &nums[5..5];
+    assert!(empty0.is_empty() && empty0.len() == 0);
+    assert!(empty_mid.is_empty() && empty_end.is_empty());
+    assert!(empty0 == empty_end);
+    assert!(format!("{:?}", empty0) == "[]");
+
+    // Mutable sub-slicing updates original Vec in place
+    let mut_mid = &mut nums[1..4];
+    mut_mid[0] = 21;
+    double_in_place(&mut mut_mid[1..3]);
+    assert!(nums == vec![10, 21, 60, 80, 50]);
+
+    // 2. Fixed array [T; N] shared & mutable sub-slicing
+    let mut arr: [i32; 5] = [1, 2, 3, 4, 5];
+    let arr_sub = &arr[1..4];
+    assert!(arr_sub.len() == 3);
+    assert!(arr_sub[0] == 2 && arr_sub[2] == 4);
+    assert!(arr_sub.contains(&3) && !arr_sub.contains(&1) && !arr_sub.contains(&5));
+    assert!(sum_slice(arr_sub) == 9);
+    assert!(format!("{:?}", arr_sub) == "[2, 3, 4]");
+    assert!(arr_sub.to_vec() == vec![2, 3, 4]);
+
+    // Cross-backing slice equality: Vec sub-slice == array sub-slice
+    let v_eq = vec![99, 2, 3, 4, 100];
+    assert!(&v_eq[1..4] == arr_sub);
+    assert!(&v_eq[0..3] != arr_sub);
+
+    // Mutable sub-slicing on [T; N]
+    let arr_mut = &mut arr[2..5];
+    arr_mut[1] = 44;
+    for x in arr_mut.iter_mut() {
+        *x = *x + 1;
+    }
+    assert!(arr == [1, 2, 4, 45, 6]);
+
+    // 3. Checked methods: subslice, subslice_mut, split_first, split_last, split_at, slice, slice_mut
+    let mut s_vec = vec![10, 20, 30, 40];
+    assert!(s_vec.subslice(1..3).unwrap().to_vec() == vec![20, 30]);
+    assert!(s_vec.subslice(3..2).is_none());
+    assert!(s_vec.subslice(0..5).is_none());
+    assert!(s_vec.as_slice().slice(1..3).to_vec() == vec![20, 30]);
+    if let Some(sub_m) = s_vec.subslice_mut(1..3) {
+        sub_m[0] = 200;
+    }
+    let tail_mut = s_vec.as_mut_slice().slice_mut(2..4);
+    tail_mut[1] = 400;
+    assert!(s_vec == vec![10, 200, 30, 400]);
+
+    let (first, rest) = s_vec.split_first().unwrap();
+    assert!(*first == 10 && rest.len() == 3 && rest[0] == 200 && rest[2] == 400);
+    let (last, init) = rest.split_last().unwrap();
+    assert!(*last == 400 && init.len() == 2 && init[0] == 200 && init[1] == 30);
+    let (left, right) = s_vec.split_at(2);
+    assert!(left.to_vec() == vec![10, 200] && right.to_vec() == vec![30, 400]);
+
+    let empty_vec: Vec<i32> = Vec::new();
+    assert!(empty_vec.split_first().is_none());
+    assert!(empty_vec.split_last().is_none());
+
+    let arr3: [i32; 3] = [7, 8, 9];
+    let (af, ar) = arr3.split_first().unwrap();
+    assert!(*af == 7 && ar.to_vec() == vec![8, 9]);
+    let (al, ai) = arr3.split_last().unwrap();
+    assert!(*al == 9 && ai.to_vec() == vec![7, 8]);
+    let (al2, ar2) = arr3.split_at(1);
+    assert!(al2.to_vec() == vec![7] && ar2.to_vec() == vec![8, 9]);
+    assert!(arr3.subslice(0..2).unwrap().to_vec() == vec![7, 8]);
+    assert!(arr3.subslice(2..4).is_none());
+
+    // 4. &[string] and &[&str] sub-slice join & argument forwarding
+    let words = vec![
+        "prog".to_string(),
+        "alpha".to_string(),
+        "beta".to_string(),
+        "gamma".to_string(),
+    ];
+    assert!(join_tail(&words) == "alpha,beta,gamma");
+    assert!(words[1..3].join("-") == "alpha-beta");
+    assert!((&words[1..3]).join("-") == "alpha-beta");
+    let literals: [&str; 4] = ["a", "b", "c", "d"];
+    assert!(literals[1..4].join("/") == "b/c/d");
+
+    // 5. Hasher::write respects &[u8] sub-slice window
+    let raw_bytes: [u8; 5] = [0x10u8, 0x20u8, 0x30u8, 0x40u8, 0x50u8];
+    let expected_bytes: [u8; 3] = [0x20u8, 0x30u8, 0x40u8];
+    let mut h1 = DefaultHasher::new();
+    h1.write(&raw_bytes[1..4]);
+    let mut h2 = DefaultHasher::new();
+    h2.write(&expected_bytes);
+    assert!(h1.finish() == h2.finish());
+
+    // 6. Deref (Box<Vec<i32>>) range sub-slicing
+    let mut boxed = Box::new(vec![5, 6, 7, 8]);
+    assert!(sum_slice(&boxed[1..3]) == 13);
+    let bm = &mut boxed[1..3];
+    bm[0] = 60;
+    assert!(boxed[1] == 60 && boxed[2] == 7);
+
+    // 7. Dynamic slice from str::as_bytes() sub-sliced further
+    let text = "abcdef";
+    let b = text.as_bytes();
+    let b_sub = &b[1..4];
+    assert!(b_sub.len() == 3 && b_sub[0] == 98u8 && b_sub[2] == 100u8);
+
+    true
+}
+
+check_slice_subslicing()

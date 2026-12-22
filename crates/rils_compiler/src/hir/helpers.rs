@@ -643,6 +643,49 @@ impl<'a> FunctionLowerer<'a> {
         self.method_receiver_for_depth(expression, receiver, target_depth)
     }
 
+    pub(super) fn slice_index_receiver(
+        &mut self,
+        object: &'a Expr,
+        mutable: bool,
+    ) -> Result<HirExpression, CompileError> {
+        let is_slice_backing = |ty: &Type| {
+            matches!(
+                ty,
+                Type::Array { .. } | Type::ArrayParameter { .. } | Type::Slice(_)
+            ) || rils_frontend::standard_library::builtin_owner_name(ty) == Some("Vec")
+        };
+        let needs_deref = self.contains_deref_trait(object)
+            || self.expression_type(object).is_some_and(|ty| {
+                let mut inner = &ty;
+                while let Type::Reference { inner: next, .. } = inner {
+                    inner = next;
+                }
+                !is_slice_backing(inner)
+            });
+        if needs_deref {
+            let span = object.span();
+            let (mut current_ref, mut current_ty) = self.lower_place_to_ref(object, mutable)?;
+            let mut visited = std::collections::HashSet::new();
+            for _ in 0..32 {
+                if is_slice_backing(&current_ty) || !visited.insert(current_ty.to_string()) {
+                    break;
+                }
+                match self.step_ref_deref(current_ref, &current_ty, mutable, span)? {
+                    Ok((next_ref, next_ty)) => {
+                        current_ref = next_ref;
+                        current_ty = next_ty;
+                    }
+                    Err(unchanged) => {
+                        current_ref = unchanged;
+                        break;
+                    }
+                }
+            }
+            return Ok(current_ref);
+        }
+        self.method_receiver(object, ReceiverMode::Reference { mutable })
+    }
+
     pub(super) fn method_receiver_for_member(
         &mut self,
         expression: &'a Expr,
@@ -683,6 +726,31 @@ impl<'a> FunctionLowerer<'a> {
                         span: *span,
                     })
                 }
+            }
+            Expr::Index {
+                object,
+                index,
+                span,
+            } if matches!(self.expression_type(expression), Some(Type::Slice(_))) => {
+                let Some(Type::Slice(element)) = self.expression_type(expression) else {
+                    unreachable!();
+                };
+                let receiver = self.slice_index_receiver(object, mutable)?;
+                let range = self.expression(index)?;
+                let symbol = if mutable {
+                    "core::slice::slice::slice_mut"
+                } else {
+                    "core::slice::slice::slice"
+                };
+                Ok(HirExpression::CallNative {
+                    symbol: symbol.to_owned(),
+                    return_type: Type::Reference {
+                        mutable,
+                        inner: Box::new(Type::Slice(element)),
+                    },
+                    arguments: vec![receiver, range],
+                    span: *span,
+                })
             }
             Expr::Member { .. }
             | Expr::Index { .. }

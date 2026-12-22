@@ -282,10 +282,9 @@ pub(in crate::image) unsafe fn slot_to_value_mode(
                         slice_ref.is_mutable(),
                     )));
                     slot.borrow_mut().initialize(seq_val);
-                    Value::from_reference(Rc::new(ReferenceValue::new_storage(
-                        slot,
-                        slice_ref.is_mutable(),
-                    )))
+                    let reference = ReferenceValue::new_storage(slot, slice_ref.is_mutable())
+                        .coerce_slice(slice_ref.is_mutable())?;
+                    Value::from_reference(Rc::new(reference))
                 }
             };
             if mode == SlotReadMode::Move {
@@ -723,14 +722,7 @@ pub(in crate::image) unsafe fn value_to_slot_with_depth(
             if *mutable && !reference.mutable {
                 return Err("cannot pass an immutable reference where `&mut` is required".into());
             }
-            let len = reference.with_borrowed_target(|read| match read {
-                Read::View(view) => view
-                    .sequence_len()
-                    .ok()
-                    .or_else(|| view.layout().ok().and_then(|l| l.field_count()))
-                    .unwrap_or(0),
-                _ => 0,
-            })?;
+            let len = reference.slice_len().unwrap_or(0);
             let depth = reference
                 .external_frame_depth()
                 .unwrap_or(default_ref_depth);

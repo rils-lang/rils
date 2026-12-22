@@ -72,6 +72,9 @@
 
 ### Added
 
+- **新增零拷贝切片区间索引 `&xs[start..end]` / `&mut xs[start..end]` 与子切片便捷方法（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）**：
+  - 支持对 `Vec<T>`、固定数组 `[T; N]`、切片 `&[T]`/`&mut [T]` 以及实现 `Deref`/`DerefMut` 的包装类型使用半开区间 `start..end` 执行零拷贝子切片（无后缀整数字面量自动推导为 `usize`，裸 `xs[start..end]` 按值使用在静态阶段拒绝，越界或 `start > end` 返回运行期错误；字节码 VM 经 Tier 1/2 指针偏移 O(1) 执行，不发生堆分配或元素拷贝）。
+  - 为 `[T]`、`Vec<T>` 与 `[T; N]` 新增 `subslice(Range<usize>) -> Option<&[T]>`、`subslice_mut(Range<usize>) -> Option<&mut [T]>`、`split_first() -> Option<(&T, &[T])>`、`split_last() -> Option<(&T, &[T])>` 与 `split_at(usize) -> (&[T], &[T])`（`[T]` 另提供底层 `slice` / `slice_mut`），并导出 `Range::end(&self) -> T`；同步将 `examples/cli`、`examples/minigrep` 与 `tools/rils-scripts` 的命令行参数接收签名迁移至 `&[string]`，移除转发参数时的手动克隆循环。
 - **补齐 `?` 运算符载体一致性静态检查与 `Option<T>?` 传播支持（不改变 `.rilsbc` v9 与 `.rilslib` v1 磁盘格式）**：
   - 静态类型检查与编译器现严格禁止混用 `Option` 与 `Result` 的 `?` 控制流（如在返回 `Option<T>` 的函数中对 `Result` 使用 `?`，或在返回 `Result<T, E>` 的函数中对 `Option` 使用 `?`），并统一拒绝在函数外、非 `Result`/`Option` 操作数或返回类型不匹配的函数中使用 `?`（解释器、字节码编译器与 `rils-analyzer` 行为一致）。
   - 新增 `Option<T>?` 在返回 `Option<U>` 的函数中的空值早退传播支持（HIR 降低为 `match` 匹配，不改变 `.rilsbc` v9 磁盘格式；解释器与字节码 VM 语义一致）。

@@ -78,6 +78,17 @@ pub(super) fn format_reference(
         Ok(codec) => codec,
         Err(_) => return formatter.write_str("<invalid reference>"),
     };
+    if let Some((start, end)) = reference.slice_window() {
+        return match reference.with_borrowed_target(|value| match value {
+            Read::View(view) => {
+                format_slice_window(view, start, end, formatter, spec, codec.as_deref())
+            }
+            _ => formatter.write_str("<invalid slice>"),
+        }) {
+            Ok(result) => result,
+            Err(_) => formatter.write_str("<invalid reference>"),
+        };
+    }
     match reference.with_borrowed_target(|value| match value {
         Read::View(view) => format_view(view, formatter, spec, codec.as_deref()),
         Read::Str(text) => format_str(text, formatter, spec),
@@ -147,6 +158,12 @@ pub(crate) fn render_registered(
         return Ok(None);
     }
     let codec = native_codec(value)?;
+    if let Some(reference) = value.as_reference()
+        && let Ok(target) = reference.projection_referent()
+        && let Some((start, end)) = target.slice_window()
+    {
+        return render_slice_window(&target, start, end, spec, codec.as_deref()).map(Some);
+    }
     let child = |view: DynamicValueRef<'_>, formatter: &mut Formatter<'_>, spec: &FormatSpec| {
         format_view(view, formatter, spec, codec.as_deref())
     };
@@ -234,6 +251,76 @@ fn format_view(
             .map_err(|_| fmt::Error)?;
     }
     write!(formatter, "<{}>", layout.rils_type())
+}
+
+fn format_slice_window(
+    view: DynamicValueRef<'_>,
+    start: usize,
+    end: usize,
+    formatter: &mut Formatter<'_>,
+    spec: &FormatSpec,
+    codec: Option<&NativeRecordCodec>,
+) -> fmt::Result {
+    let indexed = view.indexed().map_err(|_| fmt::Error)?;
+    let child_spec = FormatSpec {
+        kind: spec.kind,
+        alternate: spec.alternate,
+        ..FormatSpec::default()
+    };
+    formatter.write_str("[")?;
+    for (offset, index) in (start..end).enumerate() {
+        if offset > 0 {
+            formatter.write_str(", ")?;
+        }
+        match indexed.item(index) {
+            Ok(item) => format_view(item, formatter, &child_spec, codec)?,
+            Err(_) => formatter.write_str("<moved>")?,
+        }
+    }
+    formatter.write_str("]")
+}
+
+fn render_slice_window(
+    reference: &super::super::ReferenceValue,
+    start: usize,
+    end: usize,
+    spec: &FormatSpec,
+    codec: Option<&NativeRecordCodec>,
+) -> Result<String, String> {
+    if !matches!(spec.kind, FormatKind::Display | FormatKind::Debug) {
+        return Err("unsupported format kind for a slice".into());
+    }
+    if spec.kind == FormatKind::Display && spec.precision.is_some() {
+        return Err("format precision is not supported for a slice".into());
+    }
+    struct Adapter<'a>(
+        &'a super::super::ReferenceValue,
+        usize,
+        usize,
+        &'a FormatSpec,
+        Option<&'a NativeRecordCodec>,
+    );
+    impl fmt::Display for Adapter<'_> {
+        fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+            self.0
+                .with_borrowed_target(|value| match value {
+                    super::super::borrowed::Read::View(view) => {
+                        format_slice_window(view, self.1, self.2, formatter, self.3, self.4)
+                    }
+                    _ => Err(fmt::Error),
+                })
+                .map_err(|_| fmt::Error)?
+        }
+    }
+    let mut rendered = String::new();
+    use std::fmt::Write as _;
+    write!(
+        &mut rendered,
+        "{}",
+        Adapter(reference, start, end, spec, codec)
+    )
+    .map_err(|_| "failed to format slice".to_owned())?;
+    Ok(rils_stdlib::stdlib::fmt::finish_rendered(rendered, spec))
 }
 
 fn uses_native_method(spec: &FormatSpec) -> bool {

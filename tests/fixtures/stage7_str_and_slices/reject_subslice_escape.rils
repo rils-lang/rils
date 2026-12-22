@@ -1,0 +1,8 @@
+fn leak() -> &[i32] {
+    let v = vec![1, 2, 3];
+    &v[0..2]
+}
+
+fn main() {
+    let _ = leak();
+}

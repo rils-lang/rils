@@ -488,6 +488,41 @@ impl Inferencer<'_> {
                     return value_ty;
                 }
                 let index_type = self.expression(index, returns);
+                let resolved_index = self.resolve_type(&index_type);
+                let is_range_index = matches!(index.as_ref(), Expr::Range { .. })
+                    || crate::standard_library::builtin_owner_name(&resolved_index)
+                        == Some("Range");
+                if is_range_index {
+                    let expected_range = Type::Named {
+                        name: "Range".into(),
+                        arguments: vec![Type::USIZE],
+                    };
+                    self.unify(&index_type, &expected_range);
+                    self.apply_expected_type(index, &expected_range);
+                    return match object {
+                        Type::Array { element, .. }
+                        | Type::ArrayParameter { element, .. }
+                        | Type::Slice(element) => Type::Slice(element),
+                        Type::Named { arguments, .. } if owner_name == Some("Vec") => Type::Slice(
+                            Box::new(arguments.into_iter().next().unwrap_or(Type::Unknown)),
+                        ),
+                        ty => {
+                            let ty = self.resolve_type(&ty);
+                            let span = expression.span();
+                            self.unresolved.insert(
+                                id,
+                                (
+                                    span,
+                                    crate::analysis::AnalysisDiagnostic::error(
+                                        format!("type `{ty}` does not support range indexing"),
+                                        span,
+                                    ),
+                                ),
+                            );
+                            Type::Unknown
+                        }
+                    };
+                }
                 self.unify(&index_type, &Type::USIZE);
                 self.apply_expected_type(index, &Type::USIZE);
                 match object {

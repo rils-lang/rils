@@ -162,9 +162,12 @@ let zeroes = [0; 8];
 fn first(values: &[i32]) -> i32 { values[0] }
 let values: [i32; 3] = [7, 8, 9];
 let result = first(&values);
+let tail: &[i32] = &values[1..3];
 ```
 
-数组和切片可调用 `len()`、`is_empty()`、`contains()`、`get()`、`get_mut()`、`first()`、`first_mut()`、`last()`、`last_mut()`、`iter()`、`iter_mut()` 与 `to_vec()`（要求 `T: Clone`，克隆元素构造新 `Vec<T>`）；固定数组 `[T; N]` 还提供 `as_slice() -> &[T]` 与 `as_mut_slice() -> &mut [T]`，`[string]` / `[&str]` 与 `[string; N]` / `[&str; N]` 还提供 `join(separator: &str) -> string`。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。拥有型数组 `[T; N]` 实现消费式 `IntoIterator<Item = T>`；共享/可变切片 `&[T]`、`&mut [T]` 与固定数组引用 `&[T; N]`、`&mut [T; N]`，以及 `&Vec<T>`/`&mut Vec<T>`、`&HashMap<K, V>`/`&mut HashMap<K, V>`、`&BTreeMap<K, V>`/`&mut BTreeMap<K, V>`、`&VecDeque<T>`/`&mut VecDeque<T>`、`&HashSet<T>`、`&BTreeSet<T>` 与 `&BinaryHeap<T>` 均实现了借用式 `IntoIterator`，可直接用于 `for x in &collection` / `for x in &mut collection`（在循环体内遵守词法借用与独占可变借用约束）。
+数组 `[T; N]`、`Vec<T>` 与切片 `&[T]`/`&mut [T]` 支持零拷贝区间子切片索引 `&xs[start..end]` 与 `&mut xs[start..end]`（区间起止为 `usize`，无后缀整数字面量自动推导为 `usize`；越界或 `start > end` 返回运行期错误；裸 `xs[start..end]` 按值使用会被静态拒绝）。子切片继续遵循词法借用、独占可变借用与 NLL 规则。
+
+数组和切片可调用 `len()`、`is_empty()`、`contains()`、`get()`、`get_mut()`、`first()`、`first_mut()`、`last()`、`last_mut()`、`subslice(range)`、`subslice_mut(range)`、`split_first()`、`split_last()`、`split_at(mid)`、`iter()`、`iter_mut()` 与 `to_vec()`（要求 `T: Clone`，克隆元素构造新 `Vec<T>`）；切片 `[T]` 还提供底层 `slice(range) -> &[T]` 与 `slice_mut(range) -> &mut [T]`，固定数组 `[T; N]` 还提供 `as_slice() -> &[T]` 与 `as_mut_slice() -> &mut [T]`，`[string]` / `[&str]` 与 `[string; N]` / `[&str; N]` 还提供 `join(separator: &str) -> string`。`contains(&value)` 与 Vec 查询一样要求 `T: PartialEq`，逐项调用相等方法并在匹配后停止。拥有型数组 `[T; N]` 实现消费式 `IntoIterator<Item = T>`；共享/可变切片 `&[T]`、`&mut [T]` 与固定数组引用 `&[T; N]`、`&mut [T; N]`，以及 `&Vec<T>`/`&mut Vec<T>`、`&HashMap<K, V>`/`&mut HashMap<K, V>`、`&BTreeMap<K, V>`/`&mut BTreeMap<K, V>`、`&VecDeque<T>`/`&mut VecDeque<T>`、`&HashSet<T>`、`&BTreeSet<T>` 与 `&BinaryHeap<T>` 均实现了借用式 `IntoIterator`，可直接用于 `for x in &collection` / `for x in &mut collection`（在循环体内遵守词法借用与独占可变借用约束）。
 
 数组和切片的成员分别来自标准库声明，不继承 `Vec` 的成员；`push()`、`clear()`、`truncate()` 等改变长度的方法不可用于数组或切片。固定数组的元素布局和长度保持不变。
 
@@ -175,7 +178,7 @@ let result = first(&values);
 
 - **构造与容量**：`Vec::new()`、`Vec::with_capacity(capacity)`、`vec![...]`、`vec![val; n]`、`len()`、`is_empty()`、`capacity()`、`reserve(additional)`
 - **增删与原地重排**：`push(value)`、`pop()`、`insert(index, value)`、`remove(index)`、`swap_remove(index)`、`truncate(length)`、`clear()`、`swap(a, b)`、`reverse()`、`sort()`（`T: Ord`，稳定排序）、`sort_by(compare)`（`FnMut<(&T, &T), Ordering>`，稳定排序，兼容非 `Copy`/非 `Clone` 元素）、`retain(predicate)`（`FnMut<(&T,), bool>`）、`dedup()`（`T: PartialEq`，移除相邻重复项）、`resize(new_len, value)`（`T: Clone`）
-- **借用视图与文本拼接**：`as_slice() -> &[T]`、`as_mut_slice() -> &mut [T]`、`get(index)`、`get_mut(index)`、`first()`、`first_mut()`、`last()`、`last_mut()`（返回受词法借用与 NLL 约束的 `Option<&T>` / `Option<&mut T>`）；`Vec<string>` 与 `Vec<&str>` 还提供 `join(separator: &str) -> string`（支持字面量与 `&string` 自动强制）
+- **借用视图与文本拼接**：`as_slice() -> &[T]`、`as_mut_slice() -> &mut [T]`、`get(index)`、`get_mut(index)`、`first()`、`first_mut()`、`last()`、`last_mut()`、`subslice(range)`、`subslice_mut(range)`、`split_first()`、`split_last()`、`split_at(mid)`（返回受词法借用与 NLL 约束的引用或切片）；`Vec<string>` 与 `Vec<&str>` 还提供 `join(separator: &str) -> string`（支持字面量与 `&string` 自动强制）
 
 ```rust
 let mut values = Vec::with_capacity(4usize);

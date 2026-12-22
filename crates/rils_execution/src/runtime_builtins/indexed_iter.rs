@@ -45,6 +45,7 @@ pub(super) fn borrow(
     {
         return Err("borrowed iterator projection does not match its declared item".into());
     }
+    let window = receiver.projection_referent()?.slice_window();
     let (storage, length, element_type) = if let Some(object) = &native
         && let Type::Array { element, length } = object.descriptor().layout().rils_type()
     {
@@ -54,9 +55,12 @@ pub(super) fn borrow(
             }
             Ok::<_, String>(())
         })??;
+        let iter_len = window.map_or(*length, |(start, end)| end - start);
         (
-            IndexedIteratorStorage::NativeArray,
-            *length,
+            IndexedIteratorStorage::NativeArray {
+                expected_len: *length,
+            },
+            iter_len,
             element.as_ref().clone(),
         )
     } else if let Some(object) = native
@@ -76,12 +80,13 @@ pub(super) fn borrow(
         } else {
             ledger.begin_iteration()?
         };
+        let iter_len = window.map_or(length, |(start, end)| end - start);
         (
             IndexedIteratorStorage::Native {
                 ledger,
                 _lease: lease,
             },
-            length,
+            iter_len,
             element_type,
         )
     } else {

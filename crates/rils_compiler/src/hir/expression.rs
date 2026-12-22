@@ -226,6 +226,14 @@ impl<'a> FunctionLowerer<'a> {
                 })
             }
             Expr::Index { .. } | Expr::Member { .. } => {
+                if let Expr::Index { .. } = expression
+                    && let Some(Type::Slice(_)) = self.expression_type(expression)
+                {
+                    return Err(CompileError::unsupported(
+                        "cannot use unsized slice value directly; borrow it with `&` or `&mut`",
+                        expression.span(),
+                    ));
+                }
                 if let Some(value) = self.builtin_impl_value(expression)? {
                     return Ok(value);
                 }
@@ -389,6 +397,27 @@ impl<'a> FunctionLowerer<'a> {
                 target,
                 span,
             } => {
+                if let Expr::Index { object, index, .. } = target.as_ref()
+                    && let Some(Type::Slice(element)) = self.expression_type(target)
+                {
+                    let receiver = self.slice_index_receiver(object, *mutable)?;
+                    let range = self.expression(index)?;
+                    let symbol = if *mutable {
+                        "core::slice::slice::slice_mut"
+                    } else {
+                        "core::slice::slice::slice"
+                    };
+                    let return_type = Type::Reference {
+                        mutable: *mutable,
+                        inner: Box::new(Type::Slice(element)),
+                    };
+                    return Ok(HirExpression::CallNative {
+                        symbol: symbol.to_owned(),
+                        return_type,
+                        arguments: vec![receiver, range],
+                        span: *span,
+                    });
+                }
                 if self.contains_deref_trait(target) {
                     let (target_ref, _) = self.lower_place_to_ref(target, *mutable)?;
                     return Ok(target_ref);

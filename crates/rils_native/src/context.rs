@@ -44,6 +44,23 @@ pub trait NativeCallContext {
     fn is_slice(&self, _value: &Self::Value) -> bool {
         false
     }
+    /// Returns the active `(start, end)` window if `value` is a sub-sliced `&[T]`/`&mut [T]`.
+    fn slice_window(&self, _value: &Self::Value) -> Result<Option<(usize, usize)>, Self::Error> {
+        Ok(None)
+    }
+    /// Creates a zero-copy `&[T]` or `&mut [T]` sub-slice borrowing from `receiver`.
+    fn subslice(
+        &self,
+        receiver: &Self::Value,
+        start: usize,
+        end: usize,
+        mutable: bool,
+    ) -> Result<Self::Value, Self::Error> {
+        let _ = (receiver, start, end, mutable);
+        Err("slice subslicing is unavailable in this native context"
+            .to_owned()
+            .into())
+    }
     /// Render with the caller's script and host formatting implementations.
     fn format_value(
         &mut self,

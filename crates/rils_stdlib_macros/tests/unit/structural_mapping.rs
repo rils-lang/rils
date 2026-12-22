@@ -6,7 +6,7 @@ fn definition(source: &str) -> syn::Result<Definition> {
         .items
         .into_iter()
         .find_map(|item| match item {
-            Item::Mod(module) => Some(module),
+            Item::Mod(module) if module.content.is_some() => Some(module),
             _ => None,
         })
         .unwrap();
