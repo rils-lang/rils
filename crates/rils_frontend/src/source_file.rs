@@ -202,6 +202,7 @@ impl FileModules {
 
     pub(crate) fn script_at_path(
         &self,
+        packages: &crate::exports::PackageScopes,
         module: &[String],
         path: &[String],
         span: Span,
@@ -209,7 +210,7 @@ impl FileModules {
         if self.0.is_empty() {
             return None;
         }
-        let candidates = crate::exports::module_candidates(module, path);
+        let candidates = crate::exports::module_candidates_in_package(packages, module, path);
         let current = module.join("::");
         for (index, candidate) in candidates.iter().enumerate() {
             let mut prefix = candidate.as_str();

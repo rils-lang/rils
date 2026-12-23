@@ -9,8 +9,8 @@ fn query<K: Eq + Hash>(map: &Scores<K>, key: &K) -> i32 {
     Scores::get_cloned(map, key).unwrap()
 }
 let mut map = Scores::<string>::new();
-Scores::insert(&mut map, "key", 42);
-let key = "key";
+Scores::insert(&mut map, "key".to_string(), 42);
+let key = "key".to_string();
 let a = Scores::get_cloned(&map, &key).unwrap();
 let b = Scores::<string>::get_cloned(&map, &key).unwrap();
 let c = Points::get_cloned(&map, &key).unwrap();

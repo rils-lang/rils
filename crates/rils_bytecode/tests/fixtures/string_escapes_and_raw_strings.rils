@@ -1,0 +1,88 @@
+macro wrap_lit {
+    ($lit:lit) => { $lit };
+}
+
+const RAW_JSON: &str = r#"{"name": "Rils", "path": "C:\tools\rils"}"#;
+const SPECIAL_STR: &str = "a\0b\x41\x7f\u{4E2D}\u{1_F600}";
+const JOINED: &str = "alpha \
+    beta\
+
+    -gamma";
+
+fn main() -> bool {
+    // 1. Embedded NUL, ASCII hex, and Unicode escapes in strings and chars.
+    assert_eq!("a\0b".len(), 3usize);
+    assert_eq!("a\0b", "a\x00b");
+    assert_eq!("a\0b", "a\u{0}b");
+    assert_eq!('\0', '\x00');
+    assert_eq!('\0', '\u{0}');
+    assert_eq!('\x41', 'A');
+    assert_eq!('\x7f', '\u{7F}');
+    assert_eq!('\u{4E2D}', '中');
+    assert_eq!('\u{1_F600}', '😀');
+    assert_eq!('\u{10FFFF}', '\u{10_FFFF}');
+    assert_eq!(SPECIAL_STR, "a\x00bA\x7F中😀");
+
+    // 2. Quote ergonomics: unescaped `"` in char and `'` in string, plus optional `\"`/`\'`.
+    assert_eq!('"', '\"');
+    assert_eq!("'", "\'");
+    assert_eq!("\"", "\"");
+    assert_eq!('\'', '\x27');
+    assert_eq!('"', '\x22');
+
+    // 3. String line continuation strips newline and following ASCII indentation/blank lines.
+    assert_eq!(JOINED, "alpha beta-gamma");
+    let local_cont = "one\
+        \t  two";
+    assert_eq!(local_cont, "one\t  two");
+
+    // 4. Raw strings: zero, one, and multiple `#` delimiters, multiline, and verbatim backslashes.
+    assert_eq!(r"", "");
+    assert_eq!(r#""#, "");
+    assert_eq!(r"a\nb\0\x41\u{41}", "a\\nb\\0\\x41\\u{41}");
+    assert_eq!(r"C:\dir\", "C:\\dir\\");
+    assert_eq!(r#"say "hi""#, "say \"hi\"");
+    assert_eq!(r##"nested "# and ""##, "nested \"# and \"");
+    assert_eq!(
+        r#"line1
+line2"#,
+        "line1\nline2"
+    );
+
+    // 5. Integration with format!, Debug formatting, match patterns, macros, and collections.
+    let formatted = format!(r#"C:\Users\{}\"{}""#, "rils", '\x41');
+    assert_eq!(formatted, "C:\\Users\\rils\\\"A\"");
+    assert_eq!(format!("{:?}", "a\0b"), "\"a\\0b\"");
+    assert_eq!(format!("{:?}", '\x7f'), "'\\u{7f}'");
+
+    let raw_items = vec![r"a\b"; 2];
+    assert_eq!(raw_items.len(), 2usize);
+    assert_eq!(raw_items[0usize], "a\\b");
+    assert_eq!(raw_items[1usize], wrap_lit!(r#"a\b"#));
+
+    let matched_str = match RAW_JSON {
+        r#"{"name": "Rils", "path": "C:\tools\rils"}"# => true,
+        _ => false,
+    };
+    assert!(matched_str);
+
+    let matched_nul = match "x\0y" {
+        "x\x00y" => true,
+        _ => false,
+    };
+    assert!(matched_nul);
+
+    let matched_char = match '😀' {
+        '\u{1F600}' => true,
+        _ => false,
+    };
+    assert!(matched_char);
+
+    // 6. Identifier `r` continues to work normally alongside raw strings.
+    let r = 10i32;
+    assert_eq!(r + 5, 15);
+
+    true
+}
+
+main()

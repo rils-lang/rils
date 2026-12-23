@@ -20,21 +20,40 @@ impl Inferencer<'_> {
             _ => return,
         };
         let span = expression.span();
+        if let Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } = expression
+            && let Some(dep) = self
+                .declaration_types
+                .packages
+                .external_package_via_crate(&self.module_path, segments)
+        {
+            let error = crate::analysis::AnalysisDiagnostic::error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                span,
+            );
+            self.unresolved.insert(id, (span, error));
+            return;
+        }
         let owner = match expression {
             Expr::Path { segments, .. } => self.associated_owner(segments, &[]),
             Expr::GenericPath {
                 segments,
-                arguments,
+                owner_arguments,
                 ..
-            } => self.associated_owner(segments, arguments),
+            } => self.associated_owner(segments, owner_arguments),
             _ => None,
         };
         let reason = owner
             .map(|owner| self.missing_inherent_bound(&self.with_parameter_bounds(&owner), member))
             .unwrap_or_default();
+        let member_span = match expression {
+            Expr::GenericPath { member_span, .. } => *member_span,
+            _ => crate::analysis::member_name_span(span, member),
+        };
         let error = crate::analysis::AnalysisDiagnostic::error(
             format!("cannot resolve value path `{path}`{reason}"),
-            crate::analysis::member_name_span(span, member),
+            member_span,
         );
         self.unresolved.insert(id, (span, error));
     }

@@ -1,8 +1,8 @@
 struct Item { text: string, value: i32 }
 {
-    let cell: RefCell<Item> = RefCell::new(Item { text: "before", value: 1 });
+    let cell: RefCell<Item> = RefCell::new(Item { text: "before".to_string(), value: 1 });
     let write = cell.borrow_mut();
     let read = cell.borrow();
-    *write = Item { text: "after", value: 42 };
+    *write = Item { text: "after".to_string(), value: 42 };
     if read.text.len() == 5 { read.value } else { 0 }
 }

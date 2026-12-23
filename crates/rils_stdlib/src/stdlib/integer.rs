@@ -2,7 +2,13 @@
 
 use rils_stdlib_macros::decl_rils;
 
-use super::prelude::{Option, Result};
+use super::{
+    num::{
+        FloatToInt, ParseIntError, TryFromFloatError, TryFromIntError, parse_int, try_from_signed,
+        try_from_unsigned,
+    },
+    prelude::{Option, Result},
+};
 
 mod format;
 pub use format::{NativeFormat, requirements as format_requirements};
@@ -14,13 +20,13 @@ pub enum Integer {
     Unsigned(u128, &'static str),
 }
 
-fn try_convert<T>(value: &Integer) -> std::option::Option<T>
+fn try_convert<T>(value: &Integer) -> std::result::Result<T, TryFromIntError>
 where
     T: TryFrom<i128> + TryFrom<u128>,
 {
     match value {
-        Integer::Signed(value, _) => T::try_from(*value).ok(),
-        Integer::Unsigned(value, _) => T::try_from(*value).ok(),
+        Integer::Signed(value, _) => try_from_signed(*value),
+        Integer::Unsigned(value, _) => try_from_unsigned(*value),
     }
 }
 
@@ -58,7 +64,10 @@ unsigned_magnitude!(u8, u16, u32, u64, u128, usize);
 
 #[decl_rils(core::integer)]
 mod native {
-    use super::{Integer, IntegerMagnitude, Option, Result};
+    use super::{
+        FloatToInt, Integer, IntegerMagnitude, Option, ParseIntError, Result, TryFromFloatError,
+        TryFromIntError, parse_int,
+    };
 
     #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]
     primitive_integer_family!(
@@ -153,7 +162,59 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    impl<TNum> ::core::ops::BitAnd for Number<TNum> {
+        type Output = Self;
+        /// Computes the bitwise AND of two integers.
+        fn bitand(self, rhs: Self) -> Self {
+            Self(self.0 & rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::BitOr for Number<TNum> {
+        type Output = Self;
+        /// Computes the bitwise OR of two integers.
+        fn bitor(self, rhs: Self) -> Self {
+            Self(self.0 | rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::BitXor for Number<TNum> {
+        type Output = Self;
+        /// Computes the bitwise XOR of two integers.
+        fn bitxor(self, rhs: Self) -> Self {
+            Self(self.0 ^ rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Shl<u32> for Number<TNum> {
+        type Output = Self;
+        /// Shifts bits left, reporting overflow when `rhs` is at least the bit width.
+        fn shl(self, rhs: u32) -> Self {
+            match self.0.checked_shl(rhs) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::ops::Shr<u32> for Number<TNum> {
+        type Output = Self;
+        /// Shifts bits right (arithmetic for signed, logical for unsigned), reporting overflow when `rhs` is at least the bit width.
+        fn shr(self, rhs: u32) -> Self {
+            match self.0.checked_shr(rhs) {
+                Some(value) => Self(value),
+                None => panic!("integer overflow"),
+            }
+        }
+    }
+
     impl<TNum> rils_stdlib::arithmetic::PrimitiveArithmetic for Number<TNum> {
+        #[allow(clippy::unnecessary_fallible_conversions, clippy::useless_conversion)]
         fn binary(
             self,
             operator: rils_syntax::ast::BinaryOp,
@@ -168,6 +229,19 @@ mod native {
                 Multiply => ArithmeticResult::Number(self.__rils_try_Mul_mul(right)?),
                 Divide => ArithmeticResult::Number(self.__rils_try_Div_div(right)?),
                 Remainder => ArithmeticResult::Number(self.__rils_try_Rem_rem(right)?),
+                BitAnd => ArithmeticResult::Number(Self(self.0 & right.0)),
+                BitOr => ArithmeticResult::Number(Self(self.0 | right.0)),
+                BitXor => ArithmeticResult::Number(Self(self.0 ^ right.0)),
+                ShiftLeft => {
+                    let shift = u32::try_from(right.0)
+                        .map_err(|_| std::string::String::from("integer overflow"))?;
+                    ArithmeticResult::Number(self.__rils_try_Shl_shl(shift)?)
+                }
+                ShiftRight => {
+                    let shift = u32::try_from(right.0)
+                        .map_err(|_| std::string::String::from("integer overflow"))?;
+                    ArithmeticResult::Number(self.__rils_try_Shr_shr(shift)?)
+                }
                 Greater => ArithmeticResult::Bool(::core::cmp::PartialOrd::gt(&self.0, &right.0)),
                 GreaterEqual => {
                     ArithmeticResult::Bool(::core::cmp::PartialOrd::ge(&self.0, &right.0))
@@ -188,6 +262,16 @@ mod native {
         }
     }
 
+    #[rils_impl]
+    impl<TNum> ::core::str::FromStr for Number<TNum> {
+        type Err = ParseIntError;
+
+        /// Parses a decimal integer from a string slice.
+        fn from_str(s: &str) -> std::result::Result<Self, ParseIntError> {
+            parse_int::<TNum>(s).map(Self)
+        }
+    }
+
     #[allow(non_snake_case)]
     impl<TNum> Number<TNum> {
         fn optional(value: std::option::Option<TNum>) -> Option<Self> {
@@ -203,17 +287,28 @@ mod native {
 
         /// Converts an integer when its value is representable by the target type.
         #[export_rils]
-        pub fn try_from(value: Integer) -> Result<Self, String> {
-            let source_name = match &value {
-                Integer::Signed(_, name) | Integer::Unsigned(_, name) => name,
-            };
-            let converted = super::try_convert::<TNum>(&value);
-            match converted {
-                Some(value) => Result::Ok(Self(value)),
-                None => Result::Err(format!(
-                    "value of type `{source_name}` is outside the `{}` range",
-                    stringify!(TNum)
-                )),
+        pub fn try_from(value: Integer) -> Result<Self, TryFromIntError> {
+            match super::try_convert::<TNum>(&value) {
+                Ok(value) => Result::Ok(Self(value)),
+                Err(error) => Result::Err(error),
+            }
+        }
+
+        /// Converts an f32 by truncating toward zero, rejecting NaN, infinities, and out-of-range values.
+        #[export_rils]
+        pub fn try_from_f32(value: f32) -> Result<Self, TryFromFloatError> {
+            match <TNum as FloatToInt>::try_from_f64(value as f64) {
+                Ok(value) => Result::Ok(Self(value)),
+                Err(error) => Result::Err(error),
+            }
+        }
+
+        /// Converts an f64 by truncating toward zero, rejecting NaN, infinities, and out-of-range values.
+        #[export_rils]
+        pub fn try_from_f64(value: f64) -> Result<Self, TryFromFloatError> {
+            match <TNum as FloatToInt>::try_from_f64(value) {
+                Ok(value) => Result::Ok(Self(value)),
+                Err(error) => Result::Err(error),
             }
         }
 

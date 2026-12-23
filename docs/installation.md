@@ -1,31 +1,19 @@
 # 安装与环境包
 
-Rils 的 GitHub Release 为常用桌面和服务器平台提供自包含安装器与预编译环境包。普通用户不需要
-安装 Rust、Cargo 或克隆源码仓库。
+Rils 的 GitHub Release 为常用桌面和服务器平台提供预编译工具链环境包，独立版本管理器 `rils-up`
+由 [rils-lang/rils-up](https://github.com/rils-lang/rils-up) 仓库单独发布。普通用户不需要安装 Rust、
+Cargo 或克隆源码仓库。
 
 ## 下载
 
-Windows 推荐从 [GitHub Releases](https://github.com/rils-lang/rils/releases) 下载
-`rils-installer-<version>-windows-x86_64.exe` 并双击运行。安装器会先显示 Rils 版本、目标目录和
-PATH 变更，确认后将工具链、全局 `rils-up` 及固定代理安装到 `~/.rils`，自动把 `.rils/bin`
-加入用户 `PATH`，并在结束时等待确认后关闭。打开新终端即可使用 `rils`。
-
-自动化环境可以跳过交互，也可以明确禁止修改 PATH：
-
-```console
-rils-installer-<version>-windows-x86_64.exe --yes
-rils-installer-<version>-windows-x86_64.exe --yes --no-path
-```
-
-Linux、macOS 以及只需要版本管理器的用户，可以下载独立 `rils-up`。首次下载后赋予执行权限，
-将带版本和平台后缀的文件重命名为 `rils-up`，随后安装当前稳定版：
+推荐从 [rils-up Releases](https://github.com/rils-lang/rils-up/releases) 下载对应平台的 `rils-up`
+可执行文件（Linux/macOS 赋予执行权限并重命名为 `rils-up`），随后安装当前稳定版 Rils 工具链：
 
 ```console
 rils-up install stable
 ```
 
-若没有使用 Windows 安装器，请将提示的 `.rils/bin` 目录加入 `PATH`。此后使用固定的 `rils-up`
-命令管理版本：
+安装完成后请将提示的 `~/.rils/bin` 目录加入 `PATH`。此后使用固定的 `rils-up` 命令管理多版本：
 
 ```console
 rils-up update
@@ -45,9 +33,9 @@ rils-up list
 | `rils-up which [rils-analyzer]` | 显示当前选择的真实可执行文件及版本 |
 | `rils-up uninstall <version>` | 删除非默认版本 |
 | `rils-up home` | 显示 Rils 安装目录 |
-| `rils-up self update` | 从独立的 `rils-up-v*` Release 更新全局管理器和代理 |
+| `rils-up self update` | 从 [rils-lang/rils-up](https://github.com/rils-lang/rils-up/releases) 更新全局管理器和代理 |
 
-也可以直接选择与系统匹配的离线归档：
+也可以直接从 [Rils Releases](https://github.com/rils-lang/rils/releases) 下载与系统匹配的离线工具链归档：
 
 | 系统 | 架构 | 文件名后缀 |
 | --- | --- | --- |
@@ -86,21 +74,37 @@ rils --version
 运行脚本和启动交互环境：
 
 ```console
-rils examples/hello.rils
+rils run examples/hello.rils
+rils run --interpreter examples/hello.rils
 rils repl
 ```
+
+`rils run` 对 `.rils` 源码文件与项目目录默认先编译为字节码并在 VM 上执行，以获得更好的运行性能；如需以 AST 参考解释器执行以排查语义差异，可显式传入 `--interpreter`（仅支持源码与项目目录，不适用于 `.rilsbc` 字节码）。
 
 VS Code 插件的正式平台包会自带匹配的 Analyzer；只有其他编辑器或自定义 LSP 客户端需要直接配置
 `rils-analyzer` 命令。
 
 ### 命令行输出
 
-运行源码、项目目录或字节码时，程序写入标准输出的内容会直接出现在终端。需要同时查看入口的返回值时，加上 `--print-result`。成功执行后，CLI 会将非 `()` 返回值追加到标准输出，并在值的末尾换行。REPL 默认回显每次输入的非 `()` 结果。
+运行源码、项目目录或字节码时，程序写入标准输出的内容会直接出现在终端。
+
+- 当入口（如 `fn main() -> Result<(), E>`）返回 `Result::Err(err)` 时，与 Rust 保持一致：CLI 会按 `core::fmt::Debug`（存在脚本 `Debug` 实现时调用之，否则回退结构化调试格式）将 `Error: <err>` 输出到标准错误，并以非零状态码退出（即使传入 `--print-result` 也不会把 `Err(...)` 打印到标准输出）。
+- 成功执行后（含返回 `Result::Ok(...)`），默认静默退出；需要同时查看入口的返回值时，加上 `--print-result`，CLI 会将非 `()` 返回值追加到标准输出并在末尾换行。REPL 默认回显每次输入的非 `()` 结果。
 
 ```console
-rils --print-result examples/hello.rils
+rils run --print-result examples/hello.rils
 rils run --print-result path/to/project
-rils run --print-result scripts/main.rilbc
+rils run --print-result scripts/main.rilsbc
+```
+
+### 向脚本传递命令行参数
+
+使用 `--` 可将尾随参数透传给脚本的 `std::env::args()`（`args[0]` 为入口文件路径，后续元素为 `--` 后的参数）：
+
+```console
+rils run app.rils -- --pattern foo src/
+rils run path/to/project -- hello world
+rils run -- --flag 1
 ```
 
 ### 命令行执行步数
@@ -112,8 +116,8 @@ CLI 默认将步数预算设为平台的 `usize::MAX`，不再使用原来的 10
 需要限额时，传入正整数 `--max-steps N`；参数可以放在子命令前后：
 
 ```console
-rils --max-steps 1000000 examples/hello.rils
-rils run scripts/main.rilbc --max-steps 1000000
+rils --max-steps 1000000 run examples/hello.rils
+rils run scripts/main.rilsbc --max-steps 1000000
 rils run path/to/project --max-steps 1000000
 rils repl --max-steps 1000000
 ```
@@ -161,7 +165,7 @@ rils-up override set 0.4.0
 `.rils-version`、全局默认版本。也可以仅为一次命令选择版本：
 
 ```console
-rils +0.4.0 script.rils
+rils +0.5.0 run script.rils
 ```
 
 ## 从源码构建

@@ -1,0 +1,39 @@
+use std::env;
+
+use cli::{App, ParseOutcome};
+
+fn root_app() -> App {
+    App::new("rils run tools/rils-scripts --")
+        .about("Rils workspace automation scripts.")
+        .arg_required_else_help(true)
+        .subcommand_required(true)
+        .subcommand(rils_scripts::benchmark::command())
+        .subcommand(rils_scripts::generate_test_suites::command())
+        .subcommand(rils_scripts::release_rils::command())
+        .subcommand(rils_scripts::release_vscode::command())
+        .footer("Run `rils run tools/rils-scripts -- <COMMAND> --help` for script-specific options.")
+}
+
+fn main() -> Result<(), string> {
+    let args = env::args();
+    let cli_args = if args.len() > 1 {
+        &args[1..args.len()]
+    } else {
+        &args[0..0]
+    };
+
+    match root_app().parse(cli_args)? {
+        ParseOutcome::Help(text) => {
+            println!("{}", text);
+            Ok(())
+        }
+        ParseOutcome::Matched(matches) => match matches.subcommand() {
+            Some(("benchmark", sub)) => rils_scripts::benchmark::execute(sub),
+            Some(("generate-test-suites", sub)) => rils_scripts::generate_test_suites::execute(sub),
+            Some(("release-rils", sub)) => rils_scripts::release_rils::execute(sub),
+            Some(("release-vscode", sub)) => rils_scripts::release_vscode::execute(sub),
+            Some((other, _)) => Err(format!("unknown script `{}`", other)),
+            None => Err("missing script subcommand".to_string()),
+        },
+    }
+}

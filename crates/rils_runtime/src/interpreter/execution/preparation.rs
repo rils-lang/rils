@@ -93,26 +93,30 @@ impl Interpreter {
         for (index, statement) in statements.iter().enumerate() {
             if let Stmt::Let {
                 kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
-                name,
-                name_span,
+                pattern,
                 ..
             } = statement
             {
+                let Some((name, name_span, _)) = pattern.simple_binding() else {
+                    continue;
+                };
                 let scope = environment.borrow();
                 if scope.contains_local(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
-                        *name_span,
+                        name_span,
                     ));
                 }
                 let context = crate::runtime_builtins::NativeOwnedContext::from_environment(&scope);
                 let slot = scope
                     .module_data_slot(name, &context)
-                    .map_err(|msg| RuntimeError::new(msg, *name_span))?;
+                    .map_err(|msg| RuntimeError::new(msg, name_span))?;
                 drop(scope);
-                environment.borrow_mut().define_slot(name.clone(), slot);
-            } else if let Stmt::Let { name, .. } = statement {
-                positions.entry(name.clone()).or_insert(index);
+                environment.borrow_mut().define_slot(name.to_owned(), slot);
+            } else if let Stmt::Let { pattern, .. } = statement {
+                pattern.for_each_binding(&mut |name, _, _| {
+                    positions.entry(name.to_owned()).or_insert(index);
+                });
             }
         }
         let positions = Rc::new(positions);
@@ -137,26 +141,50 @@ impl Interpreter {
                 ..
             } = statement
             {
-                if environment.borrow().contains_local(name) || prepared.children.contains_key(name)
-                {
+                if prepared.children.contains_key(name) {
                     return Err(RuntimeError::new(
                         format!("name `{name}` is already defined"),
                         *span,
                     ));
                 }
-                let members = Environment::named_module_child(environment.clone(), name);
-                let module = Rc::new(ModuleValue {
-                    name: name.clone(),
-                    members,
-                    public: RefCell::default(),
-                });
+                let existing = match environment.borrow().local_binding(name) {
+                    Some(crate::value::Binding::Declaration(
+                        crate::value::Declaration::Module(module),
+                    )) => Some(module),
+                    Some(_) => {
+                        return Err(RuntimeError::new(
+                            format!("name `{name}` is already defined"),
+                            *span,
+                        ));
+                    }
+                    None => None,
+                };
+                let (module, already_defined) = match existing {
+                    Some(module) => {
+                        module.public.borrow_mut().clear();
+                        (module, true)
+                    }
+                    None => {
+                        let members = Environment::named_module_child(environment.clone(), name);
+                        (
+                            Rc::new(ModuleValue {
+                                name: name.clone(),
+                                members,
+                                public: RefCell::default(),
+                            }),
+                            false,
+                        )
+                    }
+                };
                 let child = self.prepare_module(body, &module.members)?;
-                environment.borrow_mut().define(
-                    name.clone(),
-                    crate::value::Declaration::Module(module.clone()),
-                    false,
-                    None,
-                );
+                if !already_defined {
+                    environment.borrow_mut().define(
+                        name.clone(),
+                        crate::value::Declaration::Module(module.clone()),
+                        false,
+                        None,
+                    );
+                }
                 prepared.children.insert(name.clone(), (module, child));
             }
         }
@@ -249,13 +277,18 @@ impl Interpreter {
         else {
             unreachable!()
         };
-        if environment.borrow().contains_local(name) {
-            return Err(RuntimeError::new(
-                format!("name `{name}` is already defined"),
-                *span,
-            ));
-        }
         let Some(statements) = statements else {
+            // In project mode, external `mod foo;` files are pre-mounted from `ModuleGraph`.
+            if matches!(
+                environment.borrow().local_binding(name),
+                Some(crate::value::Binding::Declaration(
+                    crate::value::Declaration::Module(_)
+                ))
+            ) {
+                return Ok(Flow::Value(Value::from(
+                    rils_execution::value::native_unit(),
+                )));
+            }
             return Err(RuntimeError::new(
                 format!(
                     "external module `{name}` has not been loaded; use Engine::eval_file or an inline module"
@@ -263,6 +296,12 @@ impl Interpreter {
                 *span,
             ));
         };
+        if environment.borrow().contains_local(name) {
+            return Err(RuntimeError::new(
+                format!("name `{name}` is already defined"),
+                *span,
+            ));
+        }
         let module = Rc::new(ModuleValue {
             name: name.clone(),
             members: Environment::named_module_child(environment.clone(), name),

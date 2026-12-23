@@ -1,0 +1,230 @@
+use core::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+use core::fmt::{Debug, FormatError, Formatter};
+use core::hash::{Hash, Hasher};
+
+#[derive(Clone, Debug)]
+struct ModKey {
+    id: i32,
+    tag: string,
+}
+
+impl PartialEq for ModKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for ModKey {}
+
+impl Hash for ModKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Item {
+    name: string,
+    score: i32,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Bundle {
+    hm: HashMap<string, Item>,
+    bm: BTreeMap<i32, Item>,
+    hs: HashSet<string>,
+    bs: BTreeSet<i32>,
+}
+
+struct ManualDebug {
+    m: BTreeMap<i32, i32>,
+}
+
+impl Debug for ManualDebug {
+    fn fmt(&self, f: &mut Formatter) -> Result<(), FormatError> {
+        f.write_str("Manual(")?;
+        <BTreeMap<i32, i32> as Debug>::fmt(&self.m, f)?;
+        f.write_str(")")
+    }
+}
+
+fn check_hash_map() -> bool {
+    let mut a: HashMap<string, i32> = HashMap::new();
+    a.insert("one".to_string(), 1);
+    a.insert("two".to_string(), 2);
+
+    // Order-independent equality.
+    let mut b: HashMap<string, i32> = HashMap::new();
+    b.insert("two".to_string(), 2);
+    b.insert("one".to_string(), 1);
+    assert!(a == b);
+    assert!(a.eq(&b));
+    assert!(<HashMap<string, i32> as PartialEq>::eq(&a, &b));
+
+    // Clone produces an independent map whose lazy index works on lookup and equality.
+    let mut c = a.clone();
+    assert!(c == a);
+    assert!(c == b);
+    assert!(c.get_cloned("one") == Some(1));
+    c.insert("three".to_string(), 3);
+    assert!(c != a);
+    assert!(a.len() == 2usize);
+    assert!(c.len() == 3usize);
+
+    // Custom Hash + PartialEq + Eq key, including comparing two cloned maps.
+    let mut ka: HashMap<ModKey, string> = HashMap::new();
+    ka.insert(ModKey { id: 1, tag: "a".to_string() }, "x".to_string());
+    ka.insert(ModKey { id: 2, tag: "b".to_string() }, "y".to_string());
+    let mut kb: HashMap<ModKey, string> = HashMap::new();
+    kb.insert(ModKey { id: 2, tag: "b2".to_string() }, "y".to_string());
+    kb.insert(ModKey { id: 1, tag: "a2".to_string() }, "x".to_string());
+    let ka2 = ka.clone();
+    let kb2 = kb.clone();
+    assert!(ka == kb);
+    assert!(ka2 == kb2);
+    assert!(ka2.get_cloned(&ModKey { id: 1, tag: "q".to_string() }) == Some("x".to_string()));
+    true
+}
+
+fn check_hash_set() -> bool {
+    let mut a: HashSet<string> = HashSet::new();
+    a.insert("alpha".to_string());
+    a.insert("beta".to_string());
+
+    let mut b: HashSet<string> = HashSet::new();
+    b.insert("beta".to_string());
+    b.insert("alpha".to_string());
+    assert!(a == b);
+    assert!(a.eq(&b));
+
+    let mut c = a.clone();
+    assert!(c == b);
+    assert!(c.contains("alpha"));
+    c.insert("gamma".to_string());
+    assert!(c != a);
+    assert!(a.len() == 2usize);
+
+    let mut ka: HashSet<ModKey> = HashSet::new();
+    ka.insert(ModKey { id: 7, tag: "u".to_string() });
+    let mut kb: HashSet<ModKey> = HashSet::new();
+    kb.insert(ModKey { id: 7, tag: "v".to_string() });
+    assert!(ka.clone() == kb.clone());
+    true
+}
+
+fn check_btree_map_and_set() -> bool {
+    // Insert > 150 elements in opposite orders so multi-chunk boundaries differ,
+    // then verify lockstep equality & clone independence.
+    let mut bm1: BTreeMap<i32, i32> = BTreeMap::new();
+    let mut bm2: BTreeMap<i32, i32> = BTreeMap::new();
+    let mut bs1: BTreeSet<i32> = BTreeSet::new();
+    let mut bs2: BTreeSet<i32> = BTreeSet::new();
+    let mut i = 0;
+    while i < 160 {
+        bm1.insert(i, i * 10);
+        bs1.insert(i);
+        let rev = 159 - i;
+        bm2.insert(rev, rev * 10);
+        bs2.insert(rev);
+        i = i + 1;
+    }
+    assert!(bm1 == bm2);
+    assert!(bm1.eq(&bm2));
+    assert!(bs1 == bs2);
+    assert!(bs1.eq(&bs2));
+
+    let mut bm_copy = bm1.clone();
+    let mut bs_copy = bs1.clone();
+    assert!(bm_copy == bm2);
+    assert!(bs_copy == bs2);
+    bm_copy.insert(160, 1600);
+    bs_copy.insert(160);
+    assert!(bm_copy != bm1);
+    assert!(bs_copy != bs1);
+    assert!(bm1.len() == 160usize);
+    assert!(bs1.len() == 160usize);
+    true
+}
+
+fn check_heap_clone() -> bool {
+    let mut h: BinaryHeap<string> = BinaryHeap::new();
+    h.push("b".to_string());
+    h.push("d".to_string());
+    h.push("a".to_string());
+    h.push("c".to_string());
+
+    let mut h2 = h.clone();
+    h2.push("z".to_string());
+    assert!(h.len() == 4usize);
+    assert!(h2.len() == 5usize);
+    assert!(h.pop() == Some("d".to_string()));
+    assert!(h2.pop() == Some("z".to_string()));
+    assert!(h2.pop() == Some("d".to_string()));
+    true
+}
+
+fn check_debug_and_derive() -> bool {
+    // Empty collections
+    let empty_hm: HashMap<i32, i32> = HashMap::new();
+    let empty_bm: BTreeMap<i32, i32> = BTreeMap::new();
+    let empty_hs: HashSet<i32> = HashSet::new();
+    let empty_bs: BTreeSet<i32> = BTreeSet::new();
+    let empty_hp: BinaryHeap<i32> = BinaryHeap::new();
+    assert!(format!("{:?}", empty_hm) == "{}");
+    assert!(format!("{:?}", empty_bm) == "{}");
+    assert!(format!("{:?}", empty_hs) == "{}");
+    assert!(format!("{:?}", empty_bs) == "{}");
+    assert!(format!("{:?}", empty_hp) == "[]");
+
+    // Deterministic Debug on BTreeMap, BTreeSet, single-entry HashMap/HashSet, BinaryHeap.
+    let mut bm: BTreeMap<i32, Item> = BTreeMap::new();
+    bm.insert(2, Item { name: "b".to_string(), score: 20 });
+    bm.insert(1, Item { name: "a".to_string(), score: 10 });
+    let bm_dbg = format!("{:?}", bm);
+    assert!(bm_dbg == "{1: Item { name: \"a\", score: 10 }, 2: Item { name: \"b\", score: 20 }}");
+    let bm_pretty = format!("{:#?}", bm);
+    assert!(bm_pretty.contains("1: Item {\n"));
+    assert!(bm_pretty.contains("2: Item {\n"));
+
+    let mut bs: BTreeSet<i32> = BTreeSet::new();
+    bs.insert(3);
+    bs.insert(1);
+    bs.insert(2);
+    assert!(format!("{:?}", bs) == "{1, 2, 3}");
+    assert!(format!("{:#?}", bs) == "{\n    1,\n    2,\n    3,\n}");
+
+    let mut hm: HashMap<string, Item> = HashMap::new();
+    hm.insert("k".to_string(), Item { name: "v".to_string(), score: 9 });
+    assert!(format!("{:?}", hm) == "{\"k\": Item { name: \"v\", score: 9 }}");
+
+    let mut hs: HashSet<string> = HashSet::new();
+    hs.insert("only".to_string());
+    assert!(format!("{:?}", hs) == "{\"only\"}");
+
+    let mut hp: BinaryHeap<i32> = BinaryHeap::new();
+    hp.push(42);
+    assert!(format!("{:?}", hp) == "[42]");
+    assert!(format!("{:#?}", hp) == "[\n    42,\n]");
+
+    // Nested inside Option / Vec (FormatRegistration::view path) and #[derive(Debug, Clone, PartialEq, Eq)].
+    let mut small_bm: BTreeMap<i32, i32> = BTreeMap::new();
+    small_bm.insert(1, 10);
+    small_bm.insert(2, 20);
+    assert!(format!("{:?}", Some(small_bm.clone())) == "Some({1: 10, 2: 20})");
+    assert!(format!("{:?}", vec![bs.clone()]) == "[{1, 2, 3}]");
+    assert!(format!("{:?}", Some(hp.clone())) == "Some([42])");
+
+    let manual = ManualDebug { m: small_bm };
+    assert!(format!("{:?}", manual) == "Manual({1: 10, 2: 20})");
+
+    let bundle = Bundle { hm: hm, bm: bm, hs: hs, bs: bs };
+    let bundle2 = bundle.clone();
+    assert!(bundle == bundle2);
+    let b_dbg = format!("{:?}", bundle);
+    assert!(b_dbg.contains("Bundle {"));
+    assert!(b_dbg.contains("hm: {\"k\": Item { name: \"v\", score: 9 }}"));
+    assert!(b_dbg.contains("bs: {1, 2, 3}"));
+    true
+}
+
+check_hash_map() && check_hash_set() && check_btree_map_and_set() && check_heap_clone() && check_debug_and_derive()

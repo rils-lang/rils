@@ -1,0 +1,204 @@
+use core::ops::{Deref, DerefMut};
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+struct Counter {
+    value: i32,
+}
+
+impl Counter {
+    fn get(&self) -> i32 {
+        self.value
+    }
+
+    fn bump(&mut self, delta: i32) {
+        self.value = self.value + delta;
+    }
+}
+
+struct Holder {
+    boxed: Box<Point>,
+}
+
+enum Tree {
+    Leaf(i32),
+    Node(i32, Box<Tree>, Box<Tree>),
+}
+
+fn sum_tree(tree: &Tree) -> i32 {
+    match tree {
+        Tree::Leaf(v) => *v,
+        Tree::Node(v, left, right) => *v + sum_tree(&**left) + sum_tree(&**right),
+    }
+}
+
+struct MyBox<T> {
+    inner: T,
+}
+
+impl<T> Deref for MyBox<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.inner
+    }
+}
+
+impl<T> DerefMut for MyBox<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.inner
+    }
+}
+
+fn read_box(b: &Box<i32>) -> &i32 {
+    &**b
+}
+
+fn edit_box(b: &mut Box<i32>) -> &mut i32 {
+    &mut **b
+}
+
+fn check_basic_and_nested() -> bool {
+    let mut b = Box::new(10);
+    let initial = *b;
+    *b = 25;
+    let updated = *b;
+    let temp_read = *Box::new(7);
+
+    // Explicit &*b and &mut *b with NLL release before subsequent writes / into_inner
+    let r = &*b;
+    let from_ref = *r;
+    let rm = &mut *b;
+    *rm = 40;
+    *b = 42;
+    let after_nll = *b;
+
+    // Non-Copy replacement through *b = val
+    let mut text = Box::new("hello".to_string());
+    let len_before = text.len();
+    *text = "world!".to_string();
+    let len_after = (&*text).len();
+    let moved_text = text.into_inner();
+
+    // Nested Box<Box<i32>>
+    let mut bb = Box::new(Box::new(3));
+    let nested_before = **bb;
+    **bb = 99;
+    let nested_ref = &**bb;
+    let nested_after = *nested_ref;
+
+    // Function parameter &Box<i32> and &mut Box<i32>
+    let mut param_box = Box::new(11);
+    let from_param_ref = *read_box(&param_box);
+    *edit_box(&mut param_box) = 55;
+    let from_param_mut = *param_box;
+
+    // Explicit trait calls
+    let mut trait_box = Box::new(4);
+    let via_method = *trait_box.deref();
+    *trait_box.deref_mut() = 8;
+    let via_ufcs = *Deref::deref(&trait_box);
+    *DerefMut::deref_mut(&mut trait_box) = 12;
+    let after_ufcs = *trait_box;
+
+    initial == 10
+        && updated == 25
+        && temp_read == 7
+        && from_ref == 25
+        && after_nll == 42
+        && len_before == 5usize
+        && len_after == 6usize
+        && moved_text == "world!"
+        && nested_before == 3
+        && nested_after == 99
+        && from_param_ref == 11
+        && from_param_mut == 55
+        && via_method == 4
+        && via_ufcs == 8
+        && after_ufcs == 12
+}
+
+fn check_fields_indices_and_methods() -> bool {
+    // Struct fields via auto-deref and explicit (*b).field
+    let mut bp = Box::new(Point { x: 1, y: 2 });
+    bp.x = 10;
+    (*bp).y = 20;
+    let sum_fields = bp.x + (*bp).y;
+    let rx = &bp.x;
+    let rx_val = *rx;
+    let ry = &mut bp.y;
+    *ry = 30;
+    let updated_y = bp.y;
+
+    // Struct containing Box<Point>
+    let mut holder = Holder {
+        boxed: Box::new(Point { x: 5, y: 6 }),
+    };
+    holder.boxed.x = 50;
+    let holder_sum = holder.boxed.x + holder.boxed.y;
+
+    // Tuple & Array & Vec through Box
+    let mut bt = Box::new((3, 4));
+    bt.0 = 30;
+    let tuple_sum = bt.0 + bt.1;
+
+    let mut ba = Box::new([10, 20, 30]);
+    ba[1usize] = 25;
+    let array_val = ba[0usize] + ba[1usize] + ba[2usize];
+
+    let mut bv: Box<Vec<i32>> = Box::new(Vec::new());
+    bv.push(100);
+    bv.push(200);
+    bv[0usize] = 150;
+    let vec_ok = bv.len() == 2usize && bv[0usize] == 150 && bv[1usize] == 200;
+
+    // User methods & Copy intrinsic methods through Box
+    let mut bc = Box::new(Counter { value: 5 });
+    bc.bump(7);
+    let counter_val = bc.get();
+
+    let bn = Box::new(-9);
+    let abs_val = bn.abs();
+
+    // Borrowed recursive tree traversal via &**child
+    let tree = Tree::Node(
+        10,
+        Box::new(Tree::Leaf(4)),
+        Box::new(Tree::Node(6, Box::new(Tree::Leaf(2)), Box::new(Tree::Leaf(8))))
+    );
+    let tree_sum = sum_tree(&tree) + sum_tree(&tree);
+
+    sum_fields == 30
+        && rx_val == 10
+        && updated_y == 30
+        && holder_sum == 56
+        && tuple_sum == 34
+        && array_val == 65
+        && vec_ok
+        && counter_val == 12
+        && abs_val == 9
+        && tree_sum == 60
+}
+
+fn check_user_deref_impl() -> bool {
+    let mut my = MyBox { inner: 10 };
+    let a = *my;
+    *my = 25;
+    let r = &*my;
+    let b = *r;
+    let rm = &mut *my;
+    *rm = 35;
+
+    let mut my_counter = MyBox {
+        inner: Counter { value: 3 },
+    };
+    my_counter.bump(4);
+    let c = my_counter.get();
+
+    a == 10 && b == 25 && *my == 35 && c == 7
+}
+
+check_basic_and_nested() && check_fields_indices_and_methods() && check_user_deref_impl()

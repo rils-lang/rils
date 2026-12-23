@@ -274,7 +274,7 @@ fn nests_tuples_and_arrays_in_record_bytes_without_value_slots() {
                 DynamicValue::from_rust(integer.clone(), number).unwrap(),
                 DynamicValue::from_rust(
                     string.clone(),
-                    rils_stdlib::stdlib::string::String::from(label.to_owned()),
+                    rils_stdlib::stdlib::string::String::from(label),
                 )
                 .unwrap(),
             ],

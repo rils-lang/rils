@@ -1,0 +1,29 @@
+struct Holder<T> {
+    value: T,
+}
+
+trait Peek<T> {
+    fn peek(&self) -> T;
+}
+
+impl<T: Copy> Holder<T> {
+    fn read(&self) -> T {
+        self.value
+    }
+
+    fn read_pair<U: Copy>(&self, pair: &(U,)) -> U {
+        pair.0
+    }
+}
+
+impl<T: Copy> Peek<T> for Holder<T> {
+    fn peek(&self) -> T {
+        self.value
+    }
+}
+
+{
+    let holder = Holder { value: 20 };
+    let pair = (22,);
+    holder.read() + holder.read_pair(&pair) - holder.peek() + 20
+}

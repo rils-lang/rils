@@ -1,0 +1,386 @@
+//! CSS Color 4 string parser (`parse_color`), matching `color::parse_color`.
+//!
+//! Supports:
+//! - Hex notation: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`
+//! - Named CSS colors (case-insensitive)
+//! - Functional notation with space or comma syntax, optional `/ alpha`, and `none` components:
+//!   `rgb(...)`, `rgba(...)`, `hsl(...)`, `hsla(...)`, `oklab(...)`, `oklch(...)`,
+//!   and `color(srgb | srgb-linear | display-p3 | xyz-d65 ...)`.
+
+use super::color_space::ColorSpaceTag;
+use super::dynamic_color::DynamicColor;
+use super::flags::{Flags, Missing};
+use super::math::{RAD_TO_DEG, rem_euclid_f32, u8_to_unit_f32};
+use super::palette::lookup_css_name;
+
+/// Structured CSS color parse error.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ParseError {
+    pub message: string,
+}
+
+impl ParseError {
+    fn new(message: string) -> Self {
+        Self { message }
+    }
+}
+
+impl core::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut core::fmt::Formatter) -> Result<(), core::fmt::FormatError> {
+        f.write_str(&self.message)
+    }
+}
+
+impl core::convert::From<ParseError> for string {
+    fn from(err: ParseError) -> string {
+        err.message
+    }
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    if byte >= 48u8 && byte <= 57u8 {
+        Some(byte - 48u8)
+    } else if byte >= 65u8 && byte <= 70u8 {
+        Some(byte - 55u8)
+    } else if byte >= 97u8 && byte <= 102u8 {
+        Some(byte - 87u8)
+    } else {
+        None
+    }
+}
+
+fn parse_hex(digits: &str) -> Result<DynamicColor, ParseError> {
+    let mut vals: Vec<u8> = Vec::new();
+    for byte in digits.bytes() {
+        match hex_value(byte) {
+            Some(v) => vals.push(v),
+            None => {
+                return Err(ParseError::new(format!(
+                    "invalid hex digit in `#{}`",
+                    digits
+                )));
+            }
+        }
+    }
+    let (r, g, b, a) = match vals.len() {
+        3usize => (
+            vals[0] * 17u8,
+            vals[1] * 17u8,
+            vals[2] * 17u8,
+            255u8,
+        ),
+        4usize => (
+            vals[0] * 17u8,
+            vals[1] * 17u8,
+            vals[2] * 17u8,
+            vals[3] * 17u8,
+        ),
+        6usize => (
+            vals[0] * 16u8 + vals[1],
+            vals[2] * 16u8 + vals[3],
+            vals[4] * 16u8 + vals[5],
+            255u8,
+        ),
+        8usize => (
+            vals[0] * 16u8 + vals[1],
+            vals[2] * 16u8 + vals[3],
+            vals[4] * 16u8 + vals[5],
+            vals[6] * 16u8 + vals[7],
+        ),
+        _ => {
+            return Err(ParseError::new(format!(
+                "hex color `#{}` must have 3, 4, 6, or 8 digits",
+                digits
+            )));
+        }
+    };
+    Ok(DynamicColor::new(
+        ColorSpaceTag::Srgb,
+        Flags::default(),
+        [
+            u8_to_unit_f32(r),
+            u8_to_unit_f32(g),
+            u8_to_unit_f32(b),
+            u8_to_unit_f32(a),
+        ],
+    ))
+}
+
+fn parse_f32_token(text: &str) -> Result<f32, ParseError> {
+    match text.parse::<f32>() {
+        Ok(v) => Ok(v),
+        Err(_) => Err(ParseError::new(format!("invalid number `{}`", text))),
+    }
+}
+
+/// Parses a CSS component token: `none`, `<num>%` (scaled by `pct_scale`), or `<num>` (scaled by `num_scale`).
+fn parse_component(
+    token: &str,
+    num_scale: f32,
+    pct_scale: f32
+) -> Result<Option<f32>, ParseError> {
+    let t = token.trim();
+    if t.to_lowercase() == "none" {
+        return Ok(None);
+    }
+    if let Some(prefix) = t.strip_suffix("%") {
+        let v = parse_f32_token(prefix)?;
+        return Ok(Some((v / 100.0f32) * pct_scale));
+    }
+    let v = parse_f32_token(t)?;
+    Ok(Some(v * num_scale))
+}
+
+/// Parses a CSS angle token (`deg`, `rad`, `turn`, `grad`, or unitless degrees) or `none`.
+fn parse_angle_deg(token: &str) -> Result<Option<f32>, ParseError> {
+    let t = token.trim();
+    if t.to_lowercase() == "none" {
+        return Ok(None);
+    }
+    let lower = t.to_lowercase();
+    let deg = if let Some(prefix) = lower.strip_suffix("deg") {
+        parse_f32_token(prefix)?
+    } else if let Some(prefix) = lower.strip_suffix("turn") {
+        parse_f32_token(prefix)? * 360.0f32
+    } else if let Some(prefix) = lower.strip_suffix("grad") {
+        parse_f32_token(prefix)? * 0.9f32
+    } else if let Some(prefix) = lower.strip_suffix("rad") {
+        parse_f32_token(prefix)? * RAD_TO_DEG
+    } else {
+        parse_f32_token(&lower)?
+    };
+    Ok(Some(rem_euclid_f32(deg, 360.0f32)))
+}
+
+fn parse_alpha(token: &str) -> Result<Option<f32>, ParseError> {
+    match parse_component(token, 1.0f32, 1.0f32)? {
+        Some(v) => Ok(Some(v.clamp(0.0f32, 1.0f32))),
+        None => Ok(None),
+    }
+}
+
+/// Splits functional argument list into `(channel_tokens, optional_alpha_token)`.
+fn split_func_args(inner: &str) -> Result<(Vec<string>, Option<string>), ParseError> {
+    let trimmed = inner.trim();
+    if trimmed.contains(",") {
+        if trimmed.contains("/") {
+            return Err(ParseError::new(
+                "cannot mix commas and `/` in CSS color function".to_string(),
+            ));
+        }
+        let mut parts: Vec<string> = Vec::new();
+        for piece in trimmed.split(",") {
+            let p = piece.trim();
+            if p.is_empty() {
+                return Err(ParseError::new("empty argument in CSS color function".to_string()));
+            }
+            parts.push(p.to_string());
+        }
+        if parts.len() == 4usize {
+            let alpha = parts.pop();
+            return Ok((parts, alpha));
+        }
+        return Ok((parts, None));
+    }
+    let (channels_part, alpha_opt) = match trimmed.split_once("/") {
+        Some((left, right)) => {
+            let a = right.trim();
+            if a.is_empty() || a.contains("/") {
+                return Err(ParseError::new("invalid alpha separator `/`".to_string()));
+            };
+            (left, Some(a.to_string()))
+        }
+        None => (trimmed, None),
+    };
+    let mut channels: Vec<string> = Vec::new();
+    for piece in channels_part.split_whitespace() {
+        channels.push(piece.to_string());
+    }
+    Ok((channels, alpha_opt))
+}
+
+fn build_dynamic(
+    cs: ColorSpaceTag,
+    c0: Option<f32>,
+    c1: Option<f32>,
+    c2: Option<f32>,
+    alpha: Option<f32>
+) -> DynamicColor {
+    let mut missing = Missing::empty();
+    let v0 = match c0 {
+        Some(v) => v,
+        None => {
+            missing.insert(0usize);
+            0.0f32
+        }
+    };
+    let v1 = match c1 {
+        Some(v) => v,
+        None => {
+            missing.insert(1usize);
+            0.0f32
+        }
+    };
+    let v2 = match c2 {
+        Some(v) => v,
+        None => {
+            missing.insert(2usize);
+            0.0f32
+        }
+    };
+    let v3 = match alpha {
+        Some(v) => v,
+        None => {
+            missing.insert(3usize);
+            0.0f32
+        }
+    };
+    DynamicColor::new(cs, Flags::from_missing(missing), [v0, v1, v2, v3])
+}
+
+fn parse_rgb_func(inner: &str) -> Result<DynamicColor, ParseError> {
+    let (ch, alpha_tok) = split_func_args(inner)?;
+    if ch.len() != 3usize {
+        return Err(ParseError::new(format!(
+            "rgb() expects 3 color channels, found {}",
+            ch.len()
+        )));
+    }
+    let r = parse_component(&ch[0], 1.0f32 / 255.0f32, 1.0f32)?;
+    let g = parse_component(&ch[1], 1.0f32 / 255.0f32, 1.0f32)?;
+    let b = parse_component(&ch[2], 1.0f32 / 255.0f32, 1.0f32)?;
+    let a = match alpha_tok {
+        Some(tok) => parse_alpha(&tok)?,
+        None => Some(1.0f32),
+    };
+    Ok(build_dynamic(ColorSpaceTag::Srgb, r, g, b, a))
+}
+
+fn parse_hsl_func(inner: &str) -> Result<DynamicColor, ParseError> {
+    let (ch, alpha_tok) = split_func_args(inner)?;
+    if ch.len() != 3usize {
+        return Err(ParseError::new(format!(
+            "hsl() expects 3 color channels, found {}",
+            ch.len()
+        )));
+    }
+    let h = parse_angle_deg(&ch[0])?;
+    let s = parse_component(&ch[1], 1.0f32, 100.0f32)?;
+    let l = parse_component(&ch[2], 1.0f32, 100.0f32)?;
+    let a = match alpha_tok {
+        Some(tok) => parse_alpha(&tok)?,
+        None => Some(1.0f32),
+    };
+    Ok(build_dynamic(ColorSpaceTag::Hsl, h, s, l, a))
+}
+
+fn parse_oklab_func(inner: &str) -> Result<DynamicColor, ParseError> {
+    let (ch, alpha_tok) = split_func_args(inner)?;
+    if ch.len() != 3usize {
+        return Err(ParseError::new(format!(
+            "oklab() expects 3 color channels, found {}",
+            ch.len()
+        )));
+    }
+    let l = parse_component(&ch[0], 1.0f32, 1.0f32)?;
+    let a_ch = parse_component(&ch[1], 1.0f32, 0.4f32)?;
+    let b_ch = parse_component(&ch[2], 1.0f32, 0.4f32)?;
+    let a = match alpha_tok {
+        Some(tok) => parse_alpha(&tok)?,
+        None => Some(1.0f32),
+    };
+    Ok(build_dynamic(ColorSpaceTag::Oklab, l, a_ch, b_ch, a))
+}
+
+fn parse_oklch_func(inner: &str) -> Result<DynamicColor, ParseError> {
+    let (ch, alpha_tok) = split_func_args(inner)?;
+    if ch.len() != 3usize {
+        return Err(ParseError::new(format!(
+            "oklch() expects 3 color channels, found {}",
+            ch.len()
+        )));
+    }
+    let l = parse_component(&ch[0], 1.0f32, 1.0f32)?;
+    let c = parse_component(&ch[1], 1.0f32, 0.4f32)?;
+    let h = parse_angle_deg(&ch[2])?;
+    let a = match alpha_tok {
+        Some(tok) => parse_alpha(&tok)?,
+        None => Some(1.0f32),
+    };
+    Ok(build_dynamic(ColorSpaceTag::Oklch, l, c, h, a))
+}
+
+fn parse_color_func(inner: &str) -> Result<DynamicColor, ParseError> {
+    let (tokens, alpha_tok) = split_func_args(inner)?;
+    if tokens.len() != 4usize {
+        return Err(ParseError::new(format!(
+            "color() expects a color space name plus 3 channels, found {} tokens",
+            tokens.len()
+        )));
+    }
+    let space_name = tokens[0].to_lowercase();
+    let cs = match space_name.as_str() {
+        "srgb" => ColorSpaceTag::Srgb,
+        "srgb-linear" => ColorSpaceTag::LinearSrgb,
+        "display-p3" => ColorSpaceTag::DisplayP3,
+        "xyz" | "xyz-d65" => ColorSpaceTag::XyzD65,
+        _ => {
+            return Err(ParseError::new(format!(
+                "unsupported color() space `{}`",
+                &tokens[0]
+            )));
+        }
+    };
+    let c0 = parse_component(&tokens[1], 1.0f32, 1.0f32)?;
+    let c1 = parse_component(&tokens[2], 1.0f32, 1.0f32)?;
+    let c2 = parse_component(&tokens[3], 1.0f32, 1.0f32)?;
+    let a = match alpha_tok {
+        Some(tok) => parse_alpha(&tok)?,
+        None => Some(1.0f32),
+    };
+    Ok(build_dynamic(cs, c0, c1, c2, a))
+}
+
+/// Parses a CSS Color 4 color string into a `DynamicColor`.
+pub fn parse_color(input: &str) -> Result<DynamicColor, ParseError> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(ParseError::new("empty color string".to_string()));
+    }
+    if let Some(hex) = trimmed.strip_prefix("#") {
+        return parse_hex(hex);
+    }
+    if let Some((func_name, rest)) = trimmed.split_once("(") {
+        let Some(inner) = rest.strip_suffix(")") else {
+            return Err(ParseError::new(format!(
+                "missing closing `)` in `{}`",
+                trimmed
+            )));
+        };
+        let name = func_name.trim().to_lowercase();
+        return match name.as_str() {
+            "rgb" | "rgba" => parse_rgb_func(inner),
+            "hsl" | "hsla" => parse_hsl_func(inner),
+            "oklab" => parse_oklab_func(inner),
+            "oklch" => parse_oklch_func(inner),
+            "color" => parse_color_func(inner),
+            _ => Err(ParseError::new(format!(
+                "unsupported CSS color function `{}`",
+                func_name.trim()
+            ))),
+        };
+    }
+    if let Some((tag, rgba)) = lookup_css_name(trimmed) {
+        return Ok(DynamicColor::new(
+            ColorSpaceTag::Srgb,
+            Flags::from_name(tag),
+            [
+                u8_to_unit_f32(rgba.r),
+                u8_to_unit_f32(rgba.g),
+                u8_to_unit_f32(rgba.b),
+                u8_to_unit_f32(rgba.a),
+            ],
+        ));
+    }
+    Err(ParseError::new(format!("unknown color `{}`", trimmed)))
+}

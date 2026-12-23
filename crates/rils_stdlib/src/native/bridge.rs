@@ -65,7 +65,7 @@ pub trait NativeBridge {
     type Value: std::fmt::Display;
 
     fn input<T: NativeInput>(&self, value: Self::Value) -> Result<T, String>;
-    fn with_ref<T: RilsHostType, R>(
+    fn with_ref<T: RilsHostType + ?Sized, R>(
         &self,
         value: &Self::Value,
         call: impl FnOnce(&T) -> R,

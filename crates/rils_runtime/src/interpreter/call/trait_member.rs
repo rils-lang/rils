@@ -115,32 +115,43 @@ impl Interpreter {
             && let Some(trait_member) = rils_builtins::builtin(trait_name)
                 .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
                 .and_then(|declaration| declaration.member(&selector.method_name))
-            && (rils_frontend::standard_library::builtin_trait_member_for_type(
+        {
+            let type_member = rils_frontend::standard_library::builtin_trait_member_for_type(
                 actual_target,
                 trait_name,
                 &selector.method_name,
-            )
-            .is_some()
+            );
+            if (type_member.is_some()
                 || crate::value::native_ops::has_registered_trait_methods(
                     receiver,
                     &selector.trait_name,
                 )
                 || (trait_member.native_bridge
-                    && (rils_frontend::standard_library::builtin_owner_name(actual_target)
-                        .is_some()
-                        || !matches!(actual_target, Type::Named { .. }))
-                    && !matches!(actual_target, Type::Named { name, .. } if selector.environment.borrow().is_declared_type(name))
+                    && (!trait_member.required
+                        || ((rils_frontend::standard_library::builtin_owner_name(actual_target)
+                            .is_some()
+                            || !matches!(actual_target, Type::Named { .. }))
+                            && !matches!(actual_target, Type::Named { name, .. } if selector.environment.borrow().is_declared_type(name))))
                     && type_implements_trait(
                         actual_target,
                         &selector_trait_name,
                         &selector.environment,
                     )))
-            && let Some(symbol) = trait_member.native_symbol
-        {
-            return Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
-                receiver: Rc::new(receiver.clone()),
-                method: BuiltinMethod::Native(symbol),
-            })));
+                && let Some(symbol) = if trait_member.native_bridge {
+                    trait_member
+                        .native_symbol
+                        .or_else(|| type_member.and_then(|member| member.native_symbol))
+                } else {
+                    type_member
+                        .and_then(|member| member.native_symbol)
+                        .or(trait_member.native_symbol)
+                }
+            {
+                return Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
+                    receiver: Rc::new(receiver.clone()),
+                    method: BuiltinMethod::Native(symbol),
+                })));
+            }
         }
         if let Some(method) = self.bind_qualified_builtin_default(
             receiver,

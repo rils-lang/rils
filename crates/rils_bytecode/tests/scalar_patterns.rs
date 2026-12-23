@@ -36,15 +36,9 @@ fn scalar_patterns_match_at_each_numeric_width() {
         ("f32", "1.5"),
         ("f64", "1.5"),
     ] {
-        // In an expression the minus sign calls Neg on its positive operand.
-        let input = if value.starts_with('-') {
-            format!("{kind}::MIN")
-        } else {
-            value.to_owned()
-        };
         let source = format!(
             "fn hit(v: {kind}) -> bool {{ match v {{ {value} => true, _ => false }} }}
-                              hit({input}) && !hit(0{kind})"
+                              hit({value}) && !hit(0{kind})"
         );
         assert_backends(&source);
     }

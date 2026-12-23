@@ -1,0 +1,9 @@
+use std::env;
+
+fn main() -> Result<(), string> {
+    let args = env::args();
+    match args.split_first() {
+        Some((_, rest)) => minigrep::run_args(rest),
+        None => minigrep::run_args(&args[0..0]),
+    }
+}

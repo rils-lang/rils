@@ -89,7 +89,7 @@ fn edit_batch_publishes_each_affected_document_once_using_the_last_successful_pa
         assert!(published.insert(uri));
     }
     assert!(published.contains(&origin) && published.contains(&main));
-    assert_eq!(published.len(), server.projects[0].modules().len());
+    assert_eq!(published.len(), server.projects[0].source_files().len());
     assert!(Arc::ptr_eq(
         &other,
         server.project_snapshot(&server.projects[1]).unwrap()

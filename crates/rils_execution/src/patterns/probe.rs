@@ -66,7 +66,11 @@ impl Source<'_> {
 }
 
 fn needs_probe<O, B, L>(pattern: &MatchPattern<O, B, L>) -> bool {
-    !matches!(pattern, MatchPattern::Wildcard | MatchPattern::Binding(_))
+    match pattern {
+        MatchPattern::Wildcard | MatchPattern::Binding(_) => false,
+        MatchPattern::At { pattern, .. } => needs_probe(pattern),
+        _ => true,
+    }
 }
 
 pub fn matches<C: PatternContext, B>(
@@ -94,6 +98,20 @@ fn probe<C: PatternContext, B>(
     read: Read<'_>,
     source: Source<'_>,
 ) -> Result<bool, String> {
+    if let MatchPattern::Wildcard | MatchPattern::Binding(_) = pattern {
+        return Ok(true);
+    }
+    if let MatchPattern::At { pattern, .. } = pattern {
+        return probe(context, pattern, read, source);
+    }
+    if let MatchPattern::Or(alternatives) = pattern {
+        for alt in alternatives {
+            if probe(context, alt, read.clone(), source)? {
+                return Ok(true);
+            }
+        }
+        return Ok(false);
+    }
     read.with_referent(|read, reference| {
         if let MatchPattern::Literal(literal) = pattern {
             return literal_matches_read(&context.literal_value(literal)?, read);
@@ -113,6 +131,86 @@ fn probe<C: PatternContext, B>(
             source
         };
         match pattern {
+            MatchPattern::Tuple {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
+                let layout = view.layout()?;
+                let crate::Type::Tuple(types) = layout.rils_type() else {
+                    return Ok(false);
+                };
+                let len = types.len();
+                let ok = if *has_rest {
+                    prefix.len() + suffix.len() <= len
+                } else {
+                    prefix.len() == len
+                };
+                if !ok {
+                    return Ok(false);
+                }
+                for (index, child) in prefix.iter().enumerate() {
+                    if !field_matches(context, child, &view, None, index, source)? {
+                        return Ok(false);
+                    }
+                }
+                if *has_rest {
+                    let suffix_start = len - suffix.len();
+                    for (offset, child) in suffix.iter().enumerate() {
+                        if !field_matches(
+                            context,
+                            child,
+                            &view,
+                            None,
+                            suffix_start + offset,
+                            source,
+                        )? {
+                            return Ok(false);
+                        }
+                    }
+                }
+                Ok(true)
+            }
+            MatchPattern::Array {
+                prefix,
+                suffix,
+                has_rest,
+            } => {
+                let layout = view.layout()?;
+                let crate::Type::Array { length, .. } = layout.rils_type() else {
+                    return Ok(false);
+                };
+                let len = *length;
+                let ok = if *has_rest {
+                    prefix.len() + suffix.len() <= len
+                } else {
+                    prefix.len() == len
+                };
+                if !ok {
+                    return Ok(false);
+                }
+                for (index, child) in prefix.iter().enumerate() {
+                    if !field_matches(context, child, &view, None, index, source)? {
+                        return Ok(false);
+                    }
+                }
+                if *has_rest {
+                    let suffix_start = len - suffix.len();
+                    for (offset, child) in suffix.iter().enumerate() {
+                        if !field_matches(
+                            context,
+                            child,
+                            &view,
+                            None,
+                            suffix_start + offset,
+                            source,
+                        )? {
+                            return Ok(false);
+                        }
+                    }
+                }
+                Ok(true)
+            }
             MatchPattern::Record {
                 owner,
                 variant,
@@ -153,7 +251,11 @@ fn probe<C: PatternContext, B>(
                 }
                 Ok(true)
             }
-            MatchPattern::Wildcard | MatchPattern::Binding(_) | MatchPattern::Literal(_) => {
+            MatchPattern::Wildcard
+            | MatchPattern::Binding(_)
+            | MatchPattern::At { .. }
+            | MatchPattern::Or(_)
+            | MatchPattern::Literal(_) => {
                 unreachable!("only structural patterns require a storage view")
             }
         }

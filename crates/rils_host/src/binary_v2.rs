@@ -704,6 +704,14 @@ fn encode_type_ref(
             Some(17)
         }
         Type::Char if format_version >= HOST_MANIFEST_FORMAT_VERSION => Some(18),
+        Type::Reference {
+            mutable: false,
+            inner,
+        } if matches!(inner.as_ref(), Type::Str)
+            && format_version >= HOST_MANIFEST_FORMAT_VERSION =>
+        {
+            Some(19)
+        }
         Type::Named { name, arguments } if arguments.is_empty() => {
             let index = *type_indices
                 .get(name.as_str())
@@ -757,6 +765,7 @@ fn decode_type_ref(
             Ok(Type::Integer(IntegerType::Usize))
         }
         18 if format_version >= HOST_MANIFEST_FORMAT_VERSION => Ok(Type::Char),
+        19 if format_version >= HOST_MANIFEST_FORMAT_VERSION => Ok(Type::str_ref()),
         value => Err(format!("unsupported binary host type reference {value}")),
     }
 }

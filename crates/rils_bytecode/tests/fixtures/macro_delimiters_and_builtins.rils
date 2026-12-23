@@ -1,0 +1,165 @@
+macro sum_pair {
+    [$a:expr, $b:expr] => { ($a) + ($b) }
+}
+
+macro scale_brace {
+    {$x:expr} => { ($x) * 3 }
+}
+
+macro id_any {
+    ($x:expr) => { $x }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Pair {
+    left: i32,
+    right: string,
+}
+
+#[derive(Debug, PartialEq)]
+enum Event {
+    Ping,
+    Value(i32),
+    Named { tag: string, code: i32 },
+}
+
+mod shadowed {
+    pub struct Vec {
+        pub marker: i32,
+    }
+
+    pub fn check() -> bool {
+        let own = Vec { marker: 9 };
+        let built = vec![10, 20, 30];
+        let repeated = vec![7; 3];
+        own.marker == 9 && built.len() == 3usize && repeated == vec![7, 7, 7]
+    }
+}
+
+fn bump(counter: &mut i32, value: i32) -> i32 {
+    *counter = *counter + 1;
+    value
+}
+
+fn make_text(counter: &mut i32, label: &str) -> string {
+    *counter = *counter + 1;
+    string::from(label)
+}
+
+fn run() -> bool {
+    // 1. User macros across (), [], {} matchers & invocations
+    assert_eq!(sum_pair!(20, 22), 42);
+    assert_eq!(sum_pair![20, 22], 42);
+    assert_eq!(sum_pair!{ 20, 22 }, 42);
+    assert_eq!(scale_brace!(7), 21);
+    assert_eq!(scale_brace![7], 21);
+    assert_eq!(scale_brace!{ 7 }, 21);
+    assert_eq!(id_any!(vec![1, 2]).len(), 2usize);
+    assert_eq!(id_any![scale_brace!{ 4 }], 12);
+
+    // 2. vec! empty, list, trailing comma, contextual numeric type, repeat, side-effect-once
+    let empty: Vec<i32> = vec![];
+    assert_eq!(empty.len(), 0usize);
+    assert_eq!(empty, vec![]);
+
+    let nums = vec![1, 2, 3,];
+    assert_eq!(nums.len(), 3usize);
+    assert_eq!(nums[0usize], 1);
+    assert_eq!(nums[2usize], 3);
+
+    let bytes: Vec<u8> = vec![1, 2, 3];
+    assert_eq!(bytes, vec![1, 2, 3]);
+    let rep_bytes: Vec<u8> = vec![9; 4];
+    assert_eq!(rep_bytes, vec![9, 9, 9, 9]);
+
+    let mut evals = 0;
+    let zero_rep = vec![make_text(&mut evals, "once"); 0];
+    assert_eq!(evals, 1);
+    assert_eq!(zero_rep.len(), 0usize);
+
+    let one_rep = vec![make_text(&mut evals, "single"); 1];
+    assert_eq!(evals, 2);
+    assert_eq!(one_rep.len(), 1usize);
+    assert_eq!(one_rep[0usize], "single");
+
+    let mut count_evals = 0;
+    let three_rep = vec![
+        make_text(&mut evals, "hi");
+        {
+            count_evals = count_evals + 1;
+            3usize
+        }
+    ];
+    assert_eq!(evals, 3);
+    assert_eq!(count_evals, 1);
+    assert_eq!(three_rep, vec![string::from("hi"), string::from("hi"), string::from("hi")]);
+
+    let pair_rep = vec![Pair { left: 5, right: string::from("ok") }; 2];
+    assert_eq!(pair_rep.len(), 2usize);
+    assert_eq!(pair_rep[0usize], pair_rep[1usize]);
+
+    let anchor = 99;
+    let ref_rep = vec![&anchor; 3];
+    assert_eq!(*ref_rep[0usize] + *ref_rep[2usize], 198);
+
+    let nested = vec![vec![1, 2], vec![3]];
+    assert_eq!(nested[0usize].len(), 2usize);
+    assert_eq!(nested[1usize][0usize], 3);
+
+    assert!(shadowed::check());
+
+    // 3. matches! with variants, or-patterns, @, .., guards, borrowed non-Copy values
+    let ev1 = Event::Value(42);
+    let ev2 = Event::Named {
+        tag: string::from("auth"),
+        code: 401,
+    };
+    assert!(matches!(&ev1, Event::Value(40 | 42)));
+    assert!(matches!(&ev1, | Event::Value(n) if *n > 40));
+    assert!(!matches!(&ev1, Event::Value(n) if *n < 10));
+    assert!(matches!(&ev2, Event::Named { tag, code } if tag.len() == 4usize && *code == 401,));
+    assert!(matches!(Event::Ping, Event::Ping));
+    assert!(!matches!(Some(3), Some(1 | 2)));
+    if matches!((1, 2, 3), (first @ 1, .., 3) if first == 1) {
+        assert_eq!(ev2, Event::Named { tag: string::from("auth"), code: 401 });
+    } else {
+        assert!(false, "expected matches! in if condition to succeed");
+    }
+
+    // 4. assert_eq! and assert_ne!: borrow without move, side effects once, lazy custom message, loop
+    let greeting = string::from("hello");
+    assert_eq!(greeting, "hello");
+    assert_eq!("hello", greeting);
+    assert_eq!(greeting.len(), 5usize);
+
+    let opt: Option<i32> = None;
+    assert_eq!(opt, None);
+    let small: u8 = 5;
+    assert_eq!(small, 5);
+
+    let mut side = 0;
+    assert_eq!(bump(&mut side, 10), 10, "should not run {}", bump(&mut side, 99));
+    assert_eq!(side, 1);
+
+    assert_ne!(bump(&mut side, 1), 2, "should not run {}", bump(&mut side, 99));
+    assert_eq!(side, 2);
+
+    assert_eq! { vec![string::from("x")][0usize], "x" }
+    assert_ne! { 1, 2 }
+
+    let nan = f64::NAN;
+    assert_ne!(nan, nan);
+    assert_eq!(Event::Ping, Event::Ping);
+
+    let mut total = 0;
+    for i in 0..4 {
+        let cur = vec![i, i + 1];
+        assert_eq!(cur, vec![i, i + 1]);
+        total = total + cur[0usize];
+    }
+    assert_eq!(total, 6);
+
+    true
+}
+
+run()

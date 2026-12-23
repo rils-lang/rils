@@ -19,11 +19,25 @@ pub(super) fn owned_symbol(
     let Some(actual) = arguments.first().and_then(Type::of_value) else {
         return Ok(None);
     };
-    let Some(member) = rils_frontend::standard_library::builtin_trait_member_for_type(
+    let member = rils_frontend::standard_library::builtin_trait_member_for_type(
         &actual,
         trait_name,
         &selector.method_name,
-    ) else {
+    )
+    .or_else(|| {
+        let trait_member = rils_builtins::builtin(trait_name)
+            .filter(|declaration| declaration.kind == rils_builtins::BuiltinKind::Trait)
+            .and_then(|declaration| declaration.member(&selector.method_name))?;
+        (!trait_member.required
+            && trait_member.native_bridge
+            && super::super::type_check::type_implements_trait(
+                &actual,
+                trait_name,
+                &selector.environment,
+            ))
+        .then_some(trait_member)
+    });
+    let Some(member) = member else {
         return Ok(None);
     };
     if member.receiver != Some(rils_builtins::ReceiverMode::Owned) {

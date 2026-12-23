@@ -16,8 +16,8 @@ fn measure(seed: u16, items: Vec<Sample>) -> u16 {
     let mut tail = 0u16;
     {
         let left = &mut tail;
-        let right = &mut tail;
         add_one(left);
+        let right = &mut *left;
         *right = *right + 2u16;
     }
     sum + tail + (visits as u16)

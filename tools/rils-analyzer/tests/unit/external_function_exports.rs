@@ -50,11 +50,7 @@ fn external_function_exports_share_editor_signatures_and_reference_identity() {
         let [line, character] = position(text, offset);
         json!({"textDocument": {"uri": uri}, "position": {"line": line, "character": character}})
     };
-    for (call, parameter) in [
-        ("exists(", "string"),
-        ("next(", "i32"),
-        ("saved(", "string"),
-    ] {
+    for (call, parameter) in [("exists(", "&str"), ("next(", "i32"), ("saved(", "&str")] {
         let start = text.find(call).unwrap();
         let help = server.signature_help(&at(start + call.len())).unwrap();
         assert!(

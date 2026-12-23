@@ -2,4 +2,4 @@
 name = "one"
 src = "src"
 [host]
-manifest = "selected.rilhm"
+manifest = "selected.rilshm"

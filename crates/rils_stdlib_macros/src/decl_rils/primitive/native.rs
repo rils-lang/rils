@@ -19,8 +19,10 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
     let rust_type = quote!(rils_stdlib::stdlib::#numeric_module::Number<#primitive>);
     let rust_path = quote!(rils_stdlib::stdlib::#numeric_module::Number::<#primitive>);
     let methods = definition.methods.iter()
-        .filter(|method| !method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
-        .map(|method| {
+        .filter(|entry| !entry.is_instance_specific()
+            && !entry.method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
+        .map(|entry| {
+            let method = &entry.method;
             let name = &method.sig.ident;
             let id_path = format!("{}::{name}", if float { "core::float" } else { "core::integer" });
             let receiver = method.sig.receiver();
@@ -37,7 +39,11 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                 let FnArg::Typed(parameter) = input else { return Err(Error::new_spanned(input, "unexpected receiver")); };
                 let ty = match parameter.ty.as_ref() {
                     Type::Path(path) if path.path.is_ident("Self") => rust_type.clone(),
+                    Type::Path(path) if path.path.is_ident("i32") => quote!(i32),
                     Type::Path(path) if path.path.is_ident("u32") => quote!(u32),
+                    Type::Path(path) if path.path.is_ident("u64") => quote!(u64),
+                    Type::Path(path) if path.path.is_ident("f32") => quote!(f32),
+                    Type::Path(path) if path.path.is_ident("f64") => quote!(f64),
                     Type::Path(path) if path.path.is_ident("Integer") => quote!(rils_stdlib::stdlib::integer::Integer),
                     _ => return Err(Error::new_spanned(&parameter.ty, "unsupported primitive argument")),
                 };
@@ -100,9 +106,11 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
             quote!()
         };
         let methods = definition.methods.iter()
-            .filter(|method| method.sig.receiver().is_some()
-                && !method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
-            .map(|method| {
+            .filter(|entry| !entry.is_instance_specific()
+                && entry.method.sig.receiver().is_some()
+                && !entry.method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
+            .map(|entry| {
+                let method = &entry.method;
                 let method_name = &method.sig.ident;
                 let symbol = format!("{}::{method_name}", if float { "core::float" } else { "core::integer" });
                 let mut inputs = Vec::new();
@@ -113,7 +121,11 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
                     };
                     let ty = match parameter.ty.as_ref() {
                         Type::Path(path) if path.path.is_ident("Self") => rust_type.clone(),
+                        Type::Path(path) if path.path.is_ident("i32") => quote!(i32),
                         Type::Path(path) if path.path.is_ident("u32") => quote!(u32),
+                        Type::Path(path) if path.path.is_ident("u64") => quote!(u64),
+                        Type::Path(path) if path.path.is_ident("f32") => quote!(f32),
+                        Type::Path(path) if path.path.is_ident("f64") => quote!(f64),
                         Type::Path(path) if path.path.is_ident("Integer") => quote!(rils_stdlib::stdlib::integer::Integer),
                         _ => return Err(Error::new_spanned(&parameter.ty, "unsupported primitive argument")),
                     };
@@ -177,9 +189,11 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
         quote!(Some(#receiver_type) => #call_name(symbol, arguments),)
     });
     let associated_dispatch = definition.methods.iter()
-        .filter(|method| method.sig.receiver().is_none()
-            && !method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
-        .map(|method| {
+        .filter(|entry| !entry.is_instance_specific()
+            && entry.method.sig.receiver().is_none()
+            && !entry.method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
+        .map(|entry| {
+            let method = &entry.method;
             let name = &method.sig.ident;
             let symbol = format!("core::integer::{name}");
             let target_dispatch = mappings.iter().map(|mapping| {
@@ -234,8 +248,12 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
 /// then select its concrete implementation from the live receiver.
 fn linked_methods(definition: &Definition) -> proc_macro2::TokenStream {
     let family = if definition.float { "float" } else { "integer" };
-    let methods = definition.methods.iter().filter(|method| !method.attrs.iter().any(|attr| attr.path().is_ident("constant"))).map(|method| {
-        let name = &method.sig.ident;
+    let methods = definition.methods.iter()
+        .filter(|entry| !entry.is_instance_specific()
+            && !entry.method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
+        .map(|entry| {
+            let method = &entry.method;
+            let name = &method.sig.ident;
         let symbol = format!("core::{family}::{name}");
         if method.sig.receiver().is_none() {
             let cases = definition.family.iter().map(|mapping| {

@@ -55,8 +55,8 @@ fn native_map_methods_preserve_values_and_borrows() {
     assert_both(
         r#"
         let mut map: HashMap<i32, string> = HashMap::new();
-        map.insert(2, "second"); map.insert(1, "first");
-        let old = map.insert(1, "new").unwrap();
+        map.insert(2, "second".to_string()); map.insert(1, "first".to_string());
+        let old = map.insert(1, "new".to_string()).unwrap();
         let key = 1;
         let current = map.get_cloned(&key).unwrap();
         let removed_key = 2;
@@ -87,7 +87,7 @@ fn native_map_symbols_cover_queries_and_mutation() {
     assert_both(
         r#"
         let mut map: HashMap<i32, string> = HashMap::new();
-        map.insert(7, "seven");
+        map.insert(7, "seven".to_string());
         let key = 7;
         let mut keys = map.keys_cloned();
         let mut values = map.values_cloned();
@@ -95,7 +95,7 @@ fn native_map_symbols_cover_queries_and_mutation() {
             && keys.next().unwrap() == 7 && keys.next().is_none()
             && values.next().unwrap() == "seven" && values.next().is_none();
         let removed = map.remove(&key).unwrap();
-        map.insert(8, "eight");
+        map.insert(8, "eight".to_string());
         map.clear();
         valid && removed == "seven" && map.is_empty()
         "#,
@@ -104,7 +104,7 @@ fn native_map_symbols_cover_queries_and_mutation() {
     assert_both(
         r#"
         let mut map: BTreeMap<i32, string> = BTreeMap::new();
-        map.insert(2, "two"); map.insert(1, "one");
+        map.insert(2, "two".to_string()); map.insert(1, "one".to_string());
         let key = 2;
         let valid = map.first_key_cloned().unwrap() == 1
             && map.last_key_cloned().unwrap() == 2
@@ -121,11 +121,11 @@ fn native_map_symbols_cover_queries_and_mutation() {
 fn owned_map_iterators_move_entries_in_both_backends() {
     for (source, expected) in [
         (
-            "let mut map: HashMap<i32, string> = HashMap::new(); map.insert(1, \"one\"); let mut entries: core::collections::HashMapIntoIter<i32, string> = map.into_iter(); let entry: (i32, string) = entries.next().unwrap(); entry.0 == 1 && entry.1 == \"one\" && entries.next().is_none()",
+            "let mut map: HashMap<i32, string> = HashMap::new(); map.insert(1, \"one\".to_string()); let mut entries: core::collections::HashMapIntoIter<i32, string> = map.into_iter(); let entry: (i32, string) = entries.next().unwrap(); entry.0 == 1 && entry.1 == \"one\" && entries.next().is_none()",
             true,
         ),
         (
-            "let mut map: BTreeMap<i32, string> = BTreeMap::new(); map.insert(2, \"two\"); map.insert(1, \"one\"); let mut entries: core::collections::BTreeMapIntoIter<i32, string> = map.into_iter(); let first = entries.next().unwrap(); let second = entries.next().unwrap(); first.0 == 1 && first.1 == \"one\" && second.0 == 2 && second.1 == \"two\" && entries.next().is_none()",
+            "let mut map: BTreeMap<i32, string> = BTreeMap::new(); map.insert(2, \"two\".to_string()); map.insert(1, \"one\".to_string()); let mut entries: core::collections::BTreeMapIntoIter<i32, string> = map.into_iter(); let first = entries.next().unwrap(); let second = entries.next().unwrap(); first.0 == 1 && first.1 == \"one\" && second.0 == 2 && second.1 == \"two\" && entries.next().is_none()",
             true,
         ),
     ] {

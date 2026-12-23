@@ -131,30 +131,49 @@ impl Parser<'_> {
 
     pub(super) fn binding_statement(&mut self, kind: BindingKind) -> Result<Stmt, ParseError> {
         let start = self.previous().span;
-        let mutable =
-            !matches!(kind, BindingKind::Const(_)) && self.take(&TokenKind::Mut).is_some();
-        let (name, name_span) = self.expect_identifier("expected binding name")?;
+        let pattern = if kind == BindingKind::Local {
+            self.pattern()?
+        } else {
+            let mutable =
+                !matches!(kind, BindingKind::Const(_)) && self.take(&TokenKind::Mut).is_some();
+            let (name, name_span) = self.expect_identifier("expected binding name")?;
+            Pattern::Binding {
+                name,
+                mutable,
+                span: name_span,
+            }
+        };
         let type_annotation = if self.take(&TokenKind::Colon).is_some() {
             let ty = self.type_annotation()?;
             Some(ty)
         } else if kind != BindingKind::Local {
             return Err(ParseError {
                 message: "a constant or static declaration needs an explicit type".into(),
-                span: name_span,
+                span: pattern.span(),
             });
         } else {
             None
         };
-        self.expect(&TokenKind::Equal, "expected `=` after variable name")?;
+        self.expect(&TokenKind::Equal, "expected `=` after variable pattern")?;
         let initializer = self.expression()?;
+        let else_branch = if let Some(else_token) = self.take(&TokenKind::Else) {
+            if kind != BindingKind::Local {
+                return Err(ParseError {
+                    message: "`else` is only allowed on `let` bindings".into(),
+                    span: else_token.span,
+                });
+            }
+            Some(self.editor_or_block("expected `{` after `else` in `let ... else`")?)
+        } else {
+            None
+        };
         let end = self.statement_end("expected `;` after variable declaration")?;
         Ok(Stmt::Let {
             kind,
-            name,
-            name_span,
-            mutable,
+            pattern,
             type_annotation,
             initializer,
+            else_branch,
             span: start.merge(end),
         })
     }
@@ -184,37 +203,34 @@ impl Parser<'_> {
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::LeftParen, "expected `(` after function name")?;
         let mut parameters = Vec::new();
-        if !self.check(&TokenKind::RightParen) {
-            loop {
-                let parameter =
-                    self.parameter("expected parameter name in function declaration")?;
-                if parameter.name == "self" {
-                    if !allow_receiver {
-                        return Err(ParseError {
-                            message: "`self` parameters are only allowed in impl methods".into(),
-                            span: parameter.span,
-                        });
-                    }
-                    if !parameters.is_empty() {
-                        return Err(ParseError {
-                            message: "`self` must be the first method parameter".into(),
-                            span: parameter.span,
-                        });
-                    }
-                }
-                if parameters
-                    .iter()
-                    .any(|existing: &Parameter| existing.name == parameter.name)
-                {
+        while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+            let parameter = self.parameter("expected parameter name in function declaration")?;
+            if parameter.name == "self" {
+                if !allow_receiver {
                     return Err(ParseError {
-                        message: format!("duplicate parameter `{}`", parameter.name),
+                        message: "`self` parameters are only allowed in impl methods".into(),
                         span: parameter.span,
                     });
                 }
-                parameters.push(parameter);
-                if self.take(&TokenKind::Comma).is_none() {
-                    break;
+                if !parameters.is_empty() {
+                    return Err(ParseError {
+                        message: "`self` must be the first method parameter".into(),
+                        span: parameter.span,
+                    });
                 }
+            }
+            if parameters
+                .iter()
+                .any(|existing: &Parameter| existing.name == parameter.name)
+            {
+                return Err(ParseError {
+                    message: format!("duplicate parameter `{}`", parameter.name),
+                    span: parameter.span,
+                });
+            }
+            parameters.push(parameter);
+            if self.take(&TokenKind::Comma).is_none() {
+                break;
             }
         }
         self.expect(&TokenKind::RightParen, "expected `)` after parameters")?;
@@ -232,6 +248,7 @@ impl Parser<'_> {
         let span = start.merge(body.span);
         Ok(ImplMethod {
             definition_module: None,
+            visibility: Visibility::Private,
             attributes: Vec::new(),
             name,
             name_span,
@@ -350,7 +367,7 @@ impl Parser<'_> {
         let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         // An impl names a type; it does not allocate an owned value of that type.
-        let first_type = self.type_annotation_inner(true)?;
+        let first_type = self.type_annotation_inner(type_annotation::UnsizedContext::ImplTarget)?;
         let (trait_name, trait_arguments, target) = if self.take(&TokenKind::For).is_some() {
             let Type::Named { name, arguments } = first_type else {
                 return Err(ParseError {
@@ -358,7 +375,11 @@ impl Parser<'_> {
                     span: start,
                 });
             };
-            (Some(name), arguments, self.type_annotation_inner(true)?)
+            (
+                Some(name),
+                arguments,
+                self.type_annotation_inner(type_annotation::UnsizedContext::ImplTarget)?,
+            )
         } else {
             (None, Vec::new(), first_type)
         };
@@ -380,6 +401,7 @@ impl Parser<'_> {
                 | Type::Array { .. }
                 | Type::ArrayParameter { .. }
                 | Type::Slice(_)
+                | Type::Str
         )) && !(self.capabilities.allow_builtin_attributes
             && matches!(target, Type::Variable(_) | Type::BoundVariable { .. }))
         {
@@ -393,6 +415,20 @@ impl Parser<'_> {
         let mut associated_types = Vec::new();
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
             let attributes = self.attributes()?;
+            let (visibility, visibility_span) = if let Some(pub_token) = self.take(&TokenKind::Pub)
+            {
+                (self.visibility_after_pub()?, Some(pub_token.span))
+            } else {
+                (Visibility::Private, None)
+            };
+            if let Some(span) = visibility_span
+                && trait_name.is_some()
+            {
+                return Err(ParseError {
+                    message: "visibility qualifiers are not permitted on trait impl items".into(),
+                    span,
+                });
+            }
             if let Some(keyword) = self.take(&TokenKind::Type) {
                 if !attributes.is_empty() {
                     return Err(ParseError {
@@ -424,6 +460,10 @@ impl Parser<'_> {
                 "only `fn` and `type` declarations are allowed in impl",
             )?;
             let mut method = self.function_declaration(function.span, true)?;
+            method.visibility = visibility;
+            if let Some(vis_span) = visibility_span {
+                method.span = vis_span.merge(method.span);
+            }
             method.attributes = attributes;
             if methods
                 .iter()
@@ -457,8 +497,8 @@ impl Parser<'_> {
         if self.take(&TokenKind::Colon).is_some() {
             loop {
                 let bound_span = self.peek().span;
-                let bound = self.type_annotation()?;
-                if !matches!(bound, Type::Named { .. }) {
+                let bound = self.trait_bound_annotation()?;
+                if !matches!(bound, Type::Named { .. } | Type::ConstrainedTrait { .. }) {
                     return Err(ParseError {
                         message: "expected a named supertrait".into(),
                         span: bound_span,
@@ -481,6 +521,12 @@ impl Parser<'_> {
         let mut associated_types = Vec::new();
         while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
             let attributes = self.attributes()?;
+            if let Some(pub_token) = self.take(&TokenKind::Pub) {
+                return Err(ParseError {
+                    message: "visibility qualifiers are not permitted on trait items".into(),
+                    span: pub_token.span,
+                });
+            }
             if let Some(keyword) = self.take(&TokenKind::Type) {
                 if !attributes.is_empty() {
                     return Err(ParseError {
@@ -559,7 +605,7 @@ impl Parser<'_> {
         let generic_parameters = self.generic_parameters(false)?;
         self.generic_scopes.push(generic_parameters.clone());
         let value = if self.take(&TokenKind::Equal).is_some() {
-            Some(self.type_annotation()?)
+            Some(self.type_annotation_inner(type_annotation::UnsizedContext::ImplTarget)?)
         } else if require_value {
             return Err(ParseError {
                 message: "associated type in impl requires `= Type`".into(),
@@ -588,28 +634,26 @@ impl Parser<'_> {
         self.generic_scopes.push(generic_parameters.clone());
         self.expect(&TokenKind::LeftParen, "expected `(` after method name")?;
         let mut parameters = Vec::new();
-        if !self.check(&TokenKind::RightParen) {
-            loop {
-                let parameter = self.parameter("expected trait method parameter")?;
-                if parameter.name == "self" && !parameters.is_empty() {
-                    return Err(ParseError {
-                        message: "`self` must be the first trait method parameter".into(),
-                        span: parameter.span,
-                    });
-                }
-                if parameters
-                    .iter()
-                    .any(|existing: &Parameter| existing.name == parameter.name)
-                {
-                    return Err(ParseError {
-                        message: format!("duplicate parameter `{}`", parameter.name),
-                        span: parameter.span,
-                    });
-                }
-                parameters.push(parameter);
-                if self.take(&TokenKind::Comma).is_none() {
-                    break;
-                }
+        while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+            let parameter = self.parameter("expected trait method parameter")?;
+            if parameter.name == "self" && !parameters.is_empty() {
+                return Err(ParseError {
+                    message: "`self` must be the first trait method parameter".into(),
+                    span: parameter.span,
+                });
+            }
+            if parameters
+                .iter()
+                .any(|existing: &Parameter| existing.name == parameter.name)
+            {
+                return Err(ParseError {
+                    message: format!("duplicate parameter `{}`", parameter.name),
+                    span: parameter.span,
+                });
+            }
+            parameters.push(parameter);
+            if self.take(&TokenKind::Comma).is_none() {
+                break;
             }
         }
         self.expect(&TokenKind::RightParen, "expected `)` after parameters")?;
@@ -733,9 +777,25 @@ impl Parser<'_> {
     }
 
     pub(super) fn while_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
-        let condition = self.expression()?;
+        if self.take(&TokenKind::Let).is_some() {
+            let pattern = self.pattern()?;
+            self.expect(&TokenKind::Equal, "expected `=` after `while let` pattern")?;
+            let value = self.with_record_literal_allowed(false, Self::expression)?;
+            self.loop_depth += 1;
+            let body = self.editor_or_block("expected `{` after `while let` expression");
+            self.loop_depth -= 1;
+            let body = body?;
+            let span = start.merge(body.span);
+            return Ok(Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                span,
+            });
+        }
+        let condition = self.with_record_literal_allowed(false, Self::expression)?;
         self.loop_depth += 1;
-        let body = self.block("expected `{` after `while` condition");
+        let body = self.editor_or_block("expected `{` after `while` condition");
         self.loop_depth -= 1;
         let body = body?;
         let span = start.merge(body.span);
@@ -748,7 +808,7 @@ impl Parser<'_> {
 
     pub(super) fn loop_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
         self.loop_depth += 1;
-        let body = self.block("expected `{` after `loop`");
+        let body = self.editor_or_block("expected `{` after `loop`");
         self.loop_depth -= 1;
         let body = body?;
         Ok(Stmt::Loop {
@@ -758,18 +818,16 @@ impl Parser<'_> {
     }
 
     pub(super) fn for_statement(&mut self, start: Span) -> Result<Stmt, ParseError> {
-        let (binding, binding_span) =
-            self.expect_identifier("expected loop binding after `for`")?;
-        self.expect(&TokenKind::In, "expected `in` after loop binding")?;
-        let iterable = self.expression()?;
+        let pattern = self.pattern()?;
+        self.expect(&TokenKind::In, "expected `in` after loop pattern")?;
+        let iterable = self.with_record_literal_allowed(false, Self::expression)?;
         self.loop_depth += 1;
-        let body = self.block("expected `{` after for-loop iterator");
+        let body = self.editor_or_block("expected `{` after for-loop iterator");
         self.loop_depth -= 1;
         let body = body?;
         let span = start.merge(body.span);
         Ok(Stmt::For {
-            binding,
-            binding_span,
+            pattern,
             iterable,
             body,
             span,
@@ -848,7 +906,7 @@ impl Parser<'_> {
         let at_boundary = self.check(&TokenKind::RightBrace) || self.is_at_end();
         let is_block_like = matches!(
             expression,
-            Expr::If { .. } | Expr::Match { .. } | Expr::Block(_)
+            Expr::If { .. } | Expr::IfLet { .. } | Expr::Match { .. } | Expr::Block(_)
         );
         if !terminated && !at_boundary && !is_block_like && self.editor_statement_end().is_none() {
             return Err(self.error_here("expected `;` after expression"));

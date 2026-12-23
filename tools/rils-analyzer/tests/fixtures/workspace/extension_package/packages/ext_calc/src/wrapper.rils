@@ -1,0 +1,3 @@
+pub fn add_ten(x: i32) -> i32 {
+    ext_calc_native::add_raw(x, 10)
+}

@@ -5,12 +5,14 @@ use crate::{
     value::{Declaration, EnumType, HostType, StructType},
 };
 use rils_frontend::semantic::DeclarationTypeResolver;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct TypeDeclarations {
     values: RefCell<HashMap<String, Declaration>>,
     resolver: Rc<RefCell<DeclarationTypeResolver>>,
+    resolver_snapshot: RefCell<Option<Arc<DeclarationTypeResolver>>>,
+    native_context_cache: RefCell<Option<crate::runtime_builtins::NativeOwnedContext>>,
     pub(super) source_methods:
         RefCell<HashMap<rils_frontend::semantic::SourceMethodId, Rc<crate::value::UserFunction>>>,
 }
@@ -95,11 +97,13 @@ impl TypeDeclarations {
                 self.resolver
                     .borrow_mut()
                     .extend_host_type(&value.name, value.copy);
+                *self.resolver_snapshot.borrow_mut() = None;
                 (&value.name, Declaration::HostType(value.clone()))
             }
             _ => return,
         };
         self.values.borrow_mut().insert(name.clone(), declaration);
+        *self.native_context_cache.borrow_mut() = None;
     }
 
     pub(super) fn get(&self, name: &str) -> Option<Declaration> {
@@ -129,6 +133,33 @@ impl TypeDeclarations {
             resolver.extend_host_type(&host.name, host.copy);
         }
         self.resolver.borrow_mut().extend(resolver);
+        *self.resolver_snapshot.borrow_mut() = None;
+        *self.native_context_cache.borrow_mut() = None;
+    }
+
+    pub(super) fn invalidate_layout_cache(&self) {
+        *self.native_context_cache.borrow_mut() = None;
+    }
+
+    pub(super) fn cached_native_context(&self) -> crate::runtime_builtins::NativeOwnedContext {
+        let mut slot = self.native_context_cache.borrow_mut();
+        slot.get_or_insert_with(|| {
+            let (structs, enums) = self.definitions();
+            let hosts = self.host_definitions();
+            let provider = crate::value::runtime_layouts::HostLayoutProvider::new(&hosts);
+            let resolver = crate::value::record_layout::RecordLayoutResolver::with_provider(
+                &structs,
+                &enums,
+                Some(&provider),
+            );
+            crate::runtime_builtins::NativeOwnedContext {
+                structs,
+                enums,
+                hosts,
+                layout_cache: Some(Rc::new(RefCell::new(resolver))),
+            }
+        })
+        .clone()
     }
 
     pub(super) fn host_definitions(&self) -> Vec<Rc<HostType>> {
@@ -146,8 +177,9 @@ impl TypeDeclarations {
         crate::value::copy_policy::CopyPolicy::Declared(self.resolver.clone())
     }
 
-    pub(super) fn resolver(&self) -> DeclarationTypeResolver {
-        self.resolver.borrow().clone()
+    pub(super) fn resolver(&self) -> Arc<DeclarationTypeResolver> {
+        let mut slot = self.resolver_snapshot.borrow_mut();
+        Arc::clone(slot.get_or_insert_with(|| Arc::new(self.resolver.borrow().clone())))
     }
 
     pub(super) fn variant_path(&self, name: &str, module: &[String]) -> Option<Vec<String>> {

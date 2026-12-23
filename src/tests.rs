@@ -491,7 +491,7 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         integer(
             r#"
                 fn answer(success: bool) -> Result<i32, string> {
-                    if success { Ok(42) } else { Err("failed") }
+                    if success { Ok(42) } else { Err("failed".to_string()) }
                 }
 
                 let success = answer(true);
@@ -513,7 +513,9 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         42
     );
     assert_eq!(
-        integer("let value: Result<i32, string> = Err(\"failed\"); value.unwrap_or(42)"),
+        integer(
+            "let value: Result<i32, string> = Err(\"failed\".to_string()); value.unwrap_or(42)"
+        ),
         42
     );
     assert_eq!(
@@ -527,7 +529,9 @@ fn builtin_result_constructs_matches_and_unwraps_values() {
         42
     );
     assert_eq!(
-        integer("let value: Result<i32, string> = Err(\"failed\"); value.unwrap_or(42)"),
+        integer(
+            "let value: Result<i32, string> = Err(\"failed\".to_string()); value.unwrap_or(42)"
+        ),
         42
     );
     assert_eq!(
@@ -541,9 +545,9 @@ fn result_supports_error_side_extraction() {
     assert_eq!(
         eval_value(
             r#"
-                let first: Result<i32, string> = Err("missing");
+                let first: Result<i32, string> = Err("missing".to_string());
                 assert!(first.unwrap_err() == "missing");
-                let second: Result<i32, string> = Err("invalid");
+                let second: Result<i32, string> = Err("invalid".to_string());
                 second.expect_err("expected failure")
             "#
         )
@@ -616,7 +620,7 @@ fn question_mark_unwraps_ok_and_propagates_err() {
         integer(
             r#"
                 fn source(success: bool) -> Result<i32, string> {
-                    if success { Ok(40) } else { Err("failed") }
+                    if success { Ok(40) } else { Err("failed".to_string()) }
                 }
 
                 fn add_two(success: bool) -> Result<i32, string> {
@@ -633,7 +637,7 @@ fn question_mark_unwraps_ok_and_propagates_err() {
     assert_eq!(
         integer(
             r#"
-                fn fail() -> Result<i32, string> { Err("failed") }
+                fn fail() -> Result<i32, string> { Err("failed".to_string()) }
                 fn propagate() -> Result<i32, string> {
                     let value = fail()?;
                     assert!(false);
@@ -659,11 +663,16 @@ fn question_mark_reports_invalid_context_and_return_type() {
     );
 
     let non_result = eval_value("fn bad() -> i32 { 1? } bad()").unwrap_err();
-    assert!(non_result.to_string().contains("requires Result"));
+    assert!(
+        non_result
+            .to_string()
+            .contains("can only be applied to `Result` or `Option`"),
+        "{non_result}"
+    );
 
     let incompatible_error = eval_value(
         r#"
-            fn source() -> Result<i32, string> { Err("failed") }
+            fn source() -> Result<i32, string> { Err("failed".to_string()) }
             fn bad() -> Result<i32, i32> {
                 let value = source()?;
                 Ok(value)
@@ -675,7 +684,7 @@ fn question_mark_reports_invalid_context_and_return_type() {
     assert!(
         incompatible_error
             .to_string()
-            .contains("type mismatch: expected i32, found string"),
+            .contains("cannot convert error type `string` into `i32`"),
         "{incompatible_error}"
     );
 }
@@ -840,12 +849,13 @@ fn field_places_enforce_mutability_types_and_active_references() {
             {
                 let field = &mut outer.inner.value;
                 outer.inner = Inner { value: 2 };
+                *field = 3;
             }
         "#,
     )
     .unwrap_err();
     assert!(
-        borrowed.to_string().contains("while it is referenced"),
+        borrowed.to_string().contains("borrowed") || borrowed.to_string().contains("referenced"),
         "{borrowed}"
     );
 }
@@ -1234,7 +1244,7 @@ fn trait_methods_keep_their_trait_identity_and_support_ufcs() {
 
                 let both = Both { inner: 20 };
                 let left_item: <Both as Left>::Item = 1;
-                let right_item: <Both as Right>::Item = "ok";
+                let right_item: <Both as Right>::Item = "ok".to_string();
                 assert!(left_item == 1);
                 assert!(right_item == "ok");
                 assert!(Left::value(&both) == 20);
@@ -1297,13 +1307,13 @@ fn builtin_clone_trait_provides_clone_method_for_owned_values() {
             #[derive(Clone)]
             struct Label { text: string }
 
-            let text = "Rils";
+            let text = "Rils".to_string();
             let text_copy = text.clone();
             let text_ufcs = Clone::clone(&text);
 
-            let label = Label { text: "Rils" };
+            let label = Label { text: "Rils".to_string() };
             let label_copy = label.clone();
-            text + text_copy + text_ufcs + label.text + label_copy.text
+            text + text_copy.as_str() + text_ufcs.as_str() + label.text.as_str() + label_copy.text.as_str()
         "#,
     )
     .unwrap();
@@ -1480,7 +1490,8 @@ fn immutable_bindings_reject_assignment() {
 
 #[test]
 fn owned_values_move_while_copy_values_remain_available() {
-    let moved = eval_value(r#"let text = "hello"; let owned = text; text"#).unwrap_err();
+    let moved =
+        eval_value(r#"let text = "hello".to_string(); let owned = text; text"#).unwrap_err();
     assert!(moved.to_string().contains("moved value `text`"));
 
     assert_eq!(
@@ -1495,9 +1506,9 @@ fn clone_explicitly_duplicates_owned_values() {
         r#"
             #[derive(Clone)]
             struct Message { text: string }
-            let original = Message { text: "hello" };
+            let original = Message { text: "hello".to_string() };
             let copied = Clone::clone(&original);
-            original.text + copied.text
+            original.text + copied.text.as_str()
         "#,
     )
     .unwrap();
@@ -1529,14 +1540,32 @@ fn copy_structs_duplicate_their_storage() {
 
 #[test]
 fn multiple_mutable_references_share_a_local_storage_slot() {
+    let error = eval_value(
+        r#"
+            let mut value = 1;
+            {
+                let first: &mut i32 = &mut value;
+                let second: &mut i32 = &mut value;
+                *first = 20;
+                *second = *second + 22;
+            }
+            value
+        "#,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("more than once at a time"),
+        "{error}"
+    );
+
     assert_eq!(
         integer(
             r#"
                 let mut value = 1;
                 {
                     let first: &mut i32 = &mut value;
-                    let second: &mut i32 = &mut value;
                     *first = 20;
+                    let second: &mut i32 = &mut *first;
                     *second = *second + 22;
                 }
                 value
@@ -1548,6 +1577,25 @@ fn multiple_mutable_references_share_a_local_storage_slot() {
 
 #[test]
 fn multiple_mutable_references_can_target_a_struct_field() {
+    let error = eval_value(
+        r#"
+            struct Counter { value: i32 }
+            let mut counter = Counter { value: 0 };
+            {
+                let first = &mut counter.value;
+                let second: &mut i32 = &mut counter.value;
+                *first = 20;
+                *second = *second + 22;
+            }
+            counter.value
+        "#,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("more than once at a time"),
+        "{error}"
+    );
+
     assert_eq!(
         integer(
             r#"
@@ -1555,8 +1603,8 @@ fn multiple_mutable_references_can_target_a_struct_field() {
                 let mut counter = Counter { value: 0 };
                 {
                     let first = &mut counter.value;
-                    let second: &mut i32 = &mut counter.value;
                     *first = 20;
+                    let second: &mut i32 = &mut counter.value;
                     *second = *second + 22;
                 }
                 counter.value
@@ -1575,11 +1623,15 @@ fn field_references_keep_the_owner_storage_stable() {
             {
                 let text = &message.text;
                 let moved = message;
+                let _ = text.len();
             }
         "#,
     )
     .unwrap_err();
-    assert!(moved.to_string().contains("while it is referenced"));
+    assert!(
+        moved.to_string().contains("borrowed") || moved.to_string().contains("referenced"),
+        "{moved}"
+    );
 
     let replaced = eval_value(
         r#"
@@ -1588,11 +1640,15 @@ fn field_references_keep_the_owner_storage_stable() {
             {
                 let value = &counter.value;
                 counter = Counter { value: 2 };
+                let _ = *value;
             }
         "#,
     )
     .unwrap_err();
-    assert!(replaced.to_string().contains("field") && replaced.to_string().contains("referenced"));
+    assert!(
+        replaced.to_string().contains("borrowed") || replaced.to_string().contains("referenced"),
+        "{replaced}"
+    );
 }
 
 #[test]
@@ -1706,12 +1762,27 @@ fn reference_parameters_can_mutate_their_owner() {
 
 #[test]
 fn references_prevent_moves_but_not_in_place_assignment() {
-    let borrowed =
-        eval_value(r#"let text = "hello"; { let reference = &text; text; }"#).unwrap_err();
-    assert!(borrowed.to_string().contains("while it is referenced"));
+    let borrowed = eval_value(
+        r#"let text = "hello".to_string(); { let reference = &text; let moved = text; let _ = reference.len(); }"#,
+    )
+    .unwrap_err();
+    assert!(
+        borrowed.to_string().contains("borrowed") || borrowed.to_string().contains("referenced"),
+        "{borrowed}"
+    );
+
+    let assign_while_borrowed =
+        eval_value("let mut value = 1; { let reference = &mut value; value = 42; *reference }")
+            .unwrap_err();
+    assert!(
+        assign_while_borrowed.to_string().contains("borrowed"),
+        "{assign_while_borrowed}"
+    );
 
     assert_eq!(
-        integer("let mut value = 1; { let reference = &mut value; value = 42; *reference }"),
+        integer(
+            "let mut value = 1; { let reference = &mut value; *reference = 2; value = 42; value }"
+        ),
         42
     );
 }
@@ -1729,7 +1800,7 @@ fn references_cannot_escape_or_enter_owned_types() {
         "let value = 1; let global = &value;",
         "struct Invalid { value: &i32 }",
         "let escaped = { let value = 1; &value };",
-        "fn outer() { let value = 1; let reference = &value; fn nested() {} } outer()",
+        "fn outer() { let value = 1; let reference = &value; fn nested() {} let _ = *reference; } outer()",
     ] {
         let error = eval_value(source).unwrap_err();
         assert!(
@@ -1840,11 +1911,11 @@ fn option_and_result_support_lazy_combinators() {
                 fn recover(value: string) -> Result<i32, usize> { Err(value.len()) }
                 let ok: Result<i32, string> = Ok(10);
                 assert!(ok.map(double).unwrap() == 20);
-                let failed: Result<i32, string> = Err("bad");
+                let failed: Result<i32, string> = Err("bad".to_string());
                 assert!(failed.map_err(error_len).unwrap_err() == 3usize);
                 let chained: Result<i32, string> = Ok(11);
                 assert!(chained.and_then(ok_double).unwrap() == 22);
-                let recovered: Result<i32, string> = Err("oops");
+                let recovered: Result<i32, string> = Err("oops".to_string());
                 assert!(recovered.or_else(recover).unwrap_err() == 4usize);
                 4
             "#,
@@ -2105,7 +2176,7 @@ fn enums_support_unit_tuple_and_record_variants() {
 
                 score(Message::Quit)
                     + score(Message::Move(20, 22))
-                    + score(Message::Write { text: "other" })
+                    + score(Message::Write { text: "other".to_string() })
                 "#
         ),
         43
@@ -2182,7 +2253,7 @@ fn generic_functions_infer_and_reuse_type_parameters() {
     .unwrap_err();
     let message = error.to_string();
     assert!(
-        message.contains("i32") && message.contains("string"),
+        message.contains("i32") && message.contains("&str"),
         "{message}"
     );
 }
@@ -2208,7 +2279,7 @@ fn generic_structs_and_impl_methods_preserve_arguments() {
 
                 let pair: Pair<i32, string> = Pair {
                     first: 42,
-                    second: "Rils",
+                    second: "Rils".to_string(),
                 };
                 pair.swap().second
                 "#
@@ -2257,7 +2328,7 @@ fn generic_enums_support_partial_inference_and_annotations() {
                     }
                 }
 
-                let failure: Outcome<i32, string> = Outcome::Err("failed");
+                let failure: Outcome<i32, string> = Outcome::Err("failed".to_string());
                 value_or(failure, 42)
                 "#
         ),
@@ -2279,7 +2350,7 @@ fn generic_record_fields_must_infer_consistently() {
     .unwrap_err();
     let message = error.to_string();
     assert!(
-        message.contains("field") && message.contains("i32") && message.contains("string"),
+        message.contains("field") && message.contains("i32") && message.contains("&str"),
         "{message}"
     );
 }
@@ -2311,7 +2382,7 @@ fn outer_annotations_fill_unresolved_generic_arguments() {
     .unwrap_err();
     let message = error.to_string();
     assert!(
-        message.contains("type mismatch") && message.contains("i32") && message.contains("string"),
+        message.contains("type mismatch") && message.contains("i32") && message.contains("&str"),
         "{message}"
     );
 }
@@ -2331,7 +2402,7 @@ fn traits_define_and_dispatch_required_methods() {
 
             impl Describe for Point {
                 fn describe(self) -> string {
-                    "point"
+                    "point".to_string()
                 }
             }
 
@@ -2353,7 +2424,7 @@ fn generic_trait_bounds_are_enforced() {
             struct Hidden { value: i32 }
 
             impl Describe for Point {
-                fn describe(self) -> string { "point" }
+                fn describe(self) -> string { "point".to_string() }
             }
 
             fn describe<T: Describe>(value: T) -> string {
@@ -2415,7 +2486,7 @@ fn generic_types_can_implement_traits_for_all_arguments() {
 
             impl<T> Describe for Wrapper<T> {
                 fn describe(self) -> string {
-                    "wrapper"
+                    "wrapper".to_string()
                 }
             }
 
@@ -2531,7 +2602,7 @@ fn builtin_copy_and_clone_traits_participate_in_bounds() {
     let error = eval_value(
         r#"
             fn require_copy<T: Copy>(value: T) -> T { value }
-            require_copy("not copy")
+            require_copy("not copy".to_string())
         "#,
     )
     .unwrap_err();
@@ -2554,9 +2625,9 @@ fn nominal_types_can_implement_builtin_clone_and_copy() {
                 }
             }
 
-            let label = Label { text: "Rils" };
+            let label = Label { text: "Rils".to_string() };
             let copied = label.clone();
-            label.text + copied.text
+            label.text + copied.text.as_str()
         "#,
     )
     .unwrap();
@@ -2809,7 +2880,7 @@ fn hash_map_supports_owned_lookup_replacement_and_removal() {
         integer(
             r#"
                 let mut scores: HashMap<string, i32> = HashMap::new();
-                let alice = "alice";
+                let alice = "alice".to_string();
                 assert!(scores.is_empty());
                 assert!(scores.insert(alice.clone(), 20).is_none());
                 assert!(scores.insert(alice.clone(), 40).unwrap() == 20);
@@ -2877,11 +2948,11 @@ fn collections_support_search_and_owned_vec_mutation() {
     assert!(error.to_string().contains("out of bounds"));
 
     let error = eval_value(
-        "fn mutate() { let mut values = Vec::from([1, 2]); let item = &values[0usize]; values.remove(0usize); } mutate();",
+        "fn mutate() { let mut values = Vec::from([1, 2]); let item = &values[0usize]; values.remove(0usize); let _ = *item; } mutate();",
     )
     .expect_err("reordering with an active element reference must fail");
     assert!(
-        error.to_string().contains("referenced"),
+        error.to_string().contains("borrowed") || error.to_string().contains("referenced"),
         "unexpected error: {error}"
     );
 }
@@ -2950,14 +3021,14 @@ fn strings_expose_unicode_and_owned_iterator_workflows() {
 #[test]
 fn equality_borrows_string_index_but_explicit_move_is_rejected() {
     let borrowed = r#"
-        let values = ["first", "second"];
+        let values = ["first".to_string(), "second".to_string()];
         assert!(values[0usize] == "first");
     "#;
     eval_value(borrowed).unwrap();
     compile(borrowed).unwrap().execute_value().unwrap();
     let error = match compile(
         r#"
-            let values = ["first", "second"];
+            let values = ["first".to_string(), "second".to_string()];
             let value = values[0usize];
         "#,
     ) {
@@ -3071,7 +3142,7 @@ fn iterator_predicates_short_circuit_and_filter_owned_values_by_reference() {
             assert!(calls == 2);
 
             fn non_empty(value: &string) -> bool { !value.is_empty() }
-            let mut values = ["first", "", "last"]
+            let mut values = ["first".to_string(), "".to_string(), "last".to_string()]
                 .into_iter()
                 .filter(non_empty)
                 .collect_vec();
@@ -3097,27 +3168,32 @@ fn collection_mutation_respects_active_element_references() {
         r#"
             {
                 let mut values = [1, 2];
-                let item = &mut values[0];
-                values[0] = 3;
-            }
-        "#,
-    )
-    .unwrap_err();
-    assert!(assign.to_string().contains("while it is referenced"));
-
-    let pop = eval_value(
-        r#"
-            {
-                let mut values = Vec::from([1]);
-                let item = &mut values[0];
-                values.pop();
+                let item = &mut values[0usize];
+                values[0usize] = 3;
+                *item = 4;
             }
         "#,
     )
     .unwrap_err();
     assert!(
-        pop.to_string()
-            .contains("cannot structurally mutate a sequence while an element is referenced")
+        assign.to_string().contains("borrowed") || assign.to_string().contains("referenced"),
+        "{assign}"
+    );
+
+    let pop = eval_value(
+        r#"
+            {
+                let mut values = Vec::from([1]);
+                let item = &mut values[0usize];
+                values.pop();
+                *item = 2;
+            }
+        "#,
+    )
+    .unwrap_err();
+    assert!(
+        pop.to_string().contains("borrow") || pop.to_string().contains("referenced"),
+        "{pop}"
     );
 }
 
@@ -3258,7 +3334,7 @@ fn typed_host_functions_validate_arguments_and_returns() {
     assert!(
         argument_error
             .to_string()
-            .contains("expected i32, found string"),
+            .contains("expected i32, found &str"),
         "{argument_error}"
     );
 
@@ -3328,11 +3404,17 @@ fn native_type_handles_create_payloads_and_dispatch_methods() {
 }
 
 fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
+    let ok_unit = eval_value("let r: Result<(), string> = Ok(()); r").unwrap();
     vec![
         (
             "base64/src/main.rils",
             Value::from(crate::value::native_string("-_8A-g")),
         ),
+        (
+            "cli/src/main.rils",
+            Value::from(crate::value::native_i32(42)),
+        ),
+        ("color/src/main.rils", ok_unit.clone()),
         (
             "collections_and_closures.rils",
             Value::from(crate::value::native_i32(42)),
@@ -3347,15 +3429,16 @@ fn bundled_example_expectations() -> Vec<(&'static str, Value)> {
         ),
         ("hello.rils", Value::from(crate::value::native_i32(720))),
         ("iterators.rils", Value::from(crate::value::native_i32(20))),
+        (
+            "json/src/main.rils",
+            Value::from(crate::value::native_i32(12)),
+        ),
         ("macros.rils", Value::from(crate::value::native_i32(42))),
+        ("minigrep/src/main.rils", ok_unit),
         ("references.rils", Value::from(crate::value::native_i32(7))),
         (
-            "task_board/src/main.rils",
-            Value::from(crate::value::native_i32(1222)),
-        ),
-        (
-            "telemetry_pipeline/src/main.rils",
-            Value::from(crate::value::native_i32(7703)),
+            "toml/src/main.rils",
+            Value::from(crate::value::native_i32(23)),
         ),
     ]
 }
@@ -3389,12 +3472,10 @@ fn bundled_example_catalog_covers_every_deterministic_entry() {
         }
         let project = Project::from_file(&manifest).unwrap();
         let main = project
-            .modules()
-            .find(|module| module.module_path == "main")
-            .unwrap_or_else(|| panic!("example project `{}` has no main module", path.display()));
+            .bin_root()
+            .unwrap_or_else(|| panic!("example project `{}` has no main.rils", path.display()));
         discovered.insert(
-            main.path
-                .strip_prefix(&examples)
+            main.strip_prefix(&examples)
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/"),
@@ -3432,6 +3513,7 @@ fn bundled_examples_match_interpreter_and_vm() {
             Ok(())
         };
         let mut engine = Engine::new();
+        engine.set_args([path.to_string_lossy().into_owned()]);
         engine.set_output_handler(print.clone());
         let interpreted = engine.eval_file_value(&path).unwrap_or_else(|error| {
             panic!(
@@ -3449,7 +3531,9 @@ fn bundled_examples_match_interpreter_and_vm() {
             "interpreter returned an unexpected value for example `{}`",
             path.display()
         );
-        let mut host = BytecodeHost::standard();
+        let mut host =
+            BytecodeHost::with_std_permissions(&crate::StdPermissions::default()).unwrap();
+        host.set_args([path.to_string_lossy().into_owned()]);
         host.set_output_handler(print).unwrap();
         let full = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
         let stripped = BytecodeModule::from_bytes(&module.to_stripped_bytes().unwrap()).unwrap();
@@ -3489,7 +3573,11 @@ fn project_files_are_modules_and_entry_main_uses_anchored_paths() {
     )
     .unwrap();
     std::fs::write(scripts.join("math.rils"), "pub fn answer() -> i32 { 41 }").unwrap();
-    std::fs::write(scripts.join("main.rils"), "").unwrap();
+    std::fs::write(
+        scripts.join("lib.rils"),
+        "pub mod feature;\npub mod math;\n",
+    )
+    .unwrap();
     let entry = scripts.join("feature/mod.rils");
     std::fs::write(
         &entry,
@@ -3680,7 +3768,11 @@ fn project_modules_can_use_standard_native_macros() {
     )
     .unwrap();
     let entry = scripts.join("main.rils");
-    std::fs::write(&entry, "fn main() { crate::checks::verify(); }").unwrap();
+    std::fs::write(
+        &entry,
+        "mod checks;\nfn main() { crate::checks::verify(); }",
+    )
+    .unwrap();
 
     compile_file(&entry).expect("standard native macros should compile in project modules");
 
@@ -3720,6 +3812,7 @@ fn project_entries_support_grouped_and_glob_imports() {
     std::fs::write(
         &entry,
         r#"
+            mod api;
             use crate::api::{alpha, beta as b, nested::{delta, epsilon}};
             fn main() -> i32 { alpha() + b() + delta() + epsilon() }
         "#,
@@ -3753,8 +3846,11 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
     .unwrap();
     let entry = scripts.join("entry.rils");
     let dependency = scripts.join("math.rils");
-    std::fs::write(scripts.join("main.rils"), "").unwrap();
-    std::fs::write(&entry, "fn main() -> i32 { crate::math::fail() }").unwrap();
+    std::fs::write(
+        &entry,
+        "mod math;\nfn main() -> i32 { crate::math::fail() }",
+    )
+    .unwrap();
     std::fs::write(&dependency, "pub fn fail() -> i32 { 1 / 0 }").unwrap();
 
     let module = compile_file(&entry).unwrap();
@@ -3764,7 +3860,7 @@ fn project_source_ids_survive_bytecode_round_trip_and_locate_runtime_errors() {
             .iter()
             .filter(|source| !source.id.is_generated())
             .count(),
-        3
+        2
     );
     assert!(
         module
@@ -3803,7 +3899,7 @@ fn project_compile_and_interpreter_errors_retain_dependency_source() {
     .unwrap();
     let entry = scripts.join("entry.rils");
     let dependency = scripts.join("broken.rils");
-    std::fs::write(&entry, "fn main() -> i32 { 42 }").unwrap();
+    std::fs::write(&entry, "mod broken;\nfn main() -> i32 { 42 }").unwrap();
     std::fs::write(&dependency, "pub fn broken() -> i32 { missing }").unwrap();
 
     let error = match compile_file(&entry) {

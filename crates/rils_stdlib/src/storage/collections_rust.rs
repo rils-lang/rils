@@ -6,7 +6,8 @@ use crate::stdlib::collections::{
 use crate::stdlib::iterator::Iter;
 use crate::stdlib::option::Option as RilsOption;
 use crate::storage::{
-    SequenceClear, SequenceClone, SequenceIntoIter, SequenceIter, SequenceNew, SequenceRead,
+    SequenceClear, SequenceClone, SequenceIntoIter, SequenceIter, SequenceIterMut, SequenceNew,
+    SequenceRead,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
@@ -64,6 +65,15 @@ impl<T: Eq + Hash> SetSearch<T> for HashSet<T> {
     type SearchOutput = bool;
     fn contains(&self, value: &T, _: KeyPolicy) -> bool {
         self.contains(value)
+    }
+}
+impl<T: Eq + Hash> SetGet<T> for HashSet<T> {
+    type GetOutput<'a>
+        = RilsOption<&'a T>
+    where
+        Self: 'a;
+    fn get(&self, value: &T, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(HashSet::get(self, value))
     }
 }
 impl<T: Eq + Hash> SetRelations for HashSet<T> {
@@ -151,6 +161,15 @@ impl<T: Ord> SetSearch<T> for BTreeSet<T> {
         self.contains(value)
     }
 }
+impl<T: Ord> SetGet<T> for BTreeSet<T> {
+    type GetOutput<'a>
+        = RilsOption<&'a T>
+    where
+        Self: 'a;
+    fn get(&self, value: &T, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(BTreeSet::get(self, value))
+    }
+}
 impl<T: Ord> SetRelations for BTreeSet<T> {
     type RelationOutput = bool;
     fn is_subset(&self, other: &Self, _: KeyPolicy) -> bool {
@@ -220,6 +239,15 @@ impl<K, V> SequenceIter for HashMap<K, V> {
         Iter::from(self.iter().collect::<Vec<_>>())
     }
 }
+impl<K, V> SequenceIterMut for HashMap<K, V> {
+    type IterMutOutput<'a>
+        = Iter<(&'a K, &'a mut V)>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_> {
+        Iter::from(self.iter_mut().collect::<Vec<_>>())
+    }
+}
 impl<K, V> SequenceIntoIter for HashMap<K, V> {
     type Item = (K, V);
     type IntoIter = HashMapIntoIter<K, V>;
@@ -244,6 +272,31 @@ impl<K: Eq + Hash, V> MapSearch<K> for HashMap<K, V> {
     type SearchOutput = bool;
     fn contains_key(&self, key: &K, _: KeyPolicy) -> bool {
         self.contains_key(key)
+    }
+}
+impl<K: Eq + Hash, V> MapGet<K> for HashMap<K, V> {
+    type GetOutput<'a>
+        = RilsOption<&'a V>
+    where
+        Self: 'a;
+    type GetKeyValueOutput<'a>
+        = RilsOption<(&'a K, &'a V)>
+    where
+        Self: 'a;
+    fn get(&self, key: &K, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(HashMap::get(self, key))
+    }
+    fn get_key_value(&self, key: &K, _: KeyPolicy) -> Self::GetKeyValueOutput<'_> {
+        option(HashMap::get_key_value(self, key))
+    }
+}
+impl<K: Eq + Hash, V> MapGetMut<K> for HashMap<K, V> {
+    type GetMutOutput<'a>
+        = RilsOption<&'a mut V>
+    where
+        Self: 'a;
+    fn get_mut(&mut self, key: &K, _: KeyPolicy) -> Self::GetMutOutput<'_> {
+        option(HashMap::get_mut(self, key))
     }
 }
 impl<K: Eq + Hash, V: Clone> MapClone<K> for HashMap<K, V> {
@@ -291,6 +344,15 @@ impl<K, V> SequenceIter for BTreeMap<K, V> {
         Iter::from(self.iter().collect::<Vec<_>>())
     }
 }
+impl<K, V> SequenceIterMut for BTreeMap<K, V> {
+    type IterMutOutput<'a>
+        = Iter<(&'a K, &'a mut V)>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_> {
+        Iter::from(self.iter_mut().collect::<Vec<_>>())
+    }
+}
 impl<K, V> SequenceIntoIter for BTreeMap<K, V> {
     type Item = (K, V);
     type IntoIter = BTreeMapIntoIter<K, V>;
@@ -317,6 +379,31 @@ impl<K: Ord, V> MapSearch<K> for BTreeMap<K, V> {
         self.contains_key(key)
     }
 }
+impl<K: Ord, V> MapGet<K> for BTreeMap<K, V> {
+    type GetOutput<'a>
+        = RilsOption<&'a V>
+    where
+        Self: 'a;
+    type GetKeyValueOutput<'a>
+        = RilsOption<(&'a K, &'a V)>
+    where
+        Self: 'a;
+    fn get(&self, key: &K, _: KeyPolicy) -> Self::GetOutput<'_> {
+        option(BTreeMap::get(self, key))
+    }
+    fn get_key_value(&self, key: &K, _: KeyPolicy) -> Self::GetKeyValueOutput<'_> {
+        option(BTreeMap::get_key_value(self, key))
+    }
+}
+impl<K: Ord, V> MapGetMut<K> for BTreeMap<K, V> {
+    type GetMutOutput<'a>
+        = RilsOption<&'a mut V>
+    where
+        Self: 'a;
+    fn get_mut(&mut self, key: &K, _: KeyPolicy) -> Self::GetMutOutput<'_> {
+        option(BTreeMap::get_mut(self, key))
+    }
+}
 impl<K: Ord, V: Clone> MapClone<K> for BTreeMap<K, V> {
     type CloneOutput = RilsOption<V>;
     fn get_cloned(&self, key: &K, _: KeyPolicy) -> Self::CloneOutput {
@@ -331,5 +418,60 @@ impl<K: Ord + Clone, V> MapBoundary for BTreeMap<K, V> {
     }
     fn last_key_cloned(&self) -> Self::BoundaryOutput {
         option(self.last_key_value().map(|(key, _)| key.clone()))
+    }
+}
+
+impl<K: Ord, V> SequencePopBoundary for BTreeMap<K, V> {
+    type PopBoundaryOutput = RilsOption<(K, V)>;
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_first())
+    }
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_last())
+    }
+}
+
+impl<T: Ord> SequencePopBoundary for BTreeSet<T> {
+    type PopBoundaryOutput = RilsOption<T>;
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_first())
+    }
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput {
+        option(self.pop_last())
+    }
+}
+
+impl<K, V, F: FnMut(&K, &mut V) -> bool> MapRetain<F> for HashMap<K, V> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        HashMap::retain(self, predicate);
+    }
+}
+
+impl<K: Ord, V, F: FnMut(&K, &mut V) -> bool> MapRetain<F> for BTreeMap<K, V> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        BTreeMap::retain(self, predicate);
+    }
+}
+
+impl<T, F: FnMut(&T) -> bool> SequenceRetain<F> for HashSet<T> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        HashSet::retain(self, predicate);
+    }
+}
+
+impl<T: Ord, F: FnMut(&T) -> bool> SequenceRetain<F> for BTreeSet<T> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        BTreeSet::retain(self, predicate);
+    }
+}
+
+impl<T: Ord, F: FnMut(&T) -> bool> SequenceRetain<F> for std::collections::BinaryHeap<T> {
+    type RetainOutput = ();
+    fn retain(&mut self, predicate: F) {
+        std::collections::BinaryHeap::retain(self, predicate);
     }
 }

@@ -16,7 +16,7 @@
 - 每完成一个可独立验收的小任务（包括修复、文档整理和测试收尾），都要检查当前分支的原定目标、已有改动、验证结果及真正阻塞项，判断是否已完成当前分支的使命，不能只判断本次改动是否完成。
 - feature 目标已完成且相关验证通过时，应在完成汇报中明确建议合回对应版本分支，并询问用户是否合并；先完成已授权的实现、文档和验证，让确认面向可审阅的具体结果。已有明确合并授权时不重复询问。未经授权不自动合并，也不得直接合到主分支。
 - 后续优化、相邻重构与新能力应记入 `TODO.md`，合入后从更新的版本分支另开短分支；除当前改动引入的回归或保证原目标正确所必需的工作外，不得用开放式清理持续延长 feature。具体流程见 `docs/release-process.md`。
-- 忽略规则应放在拥有生成物的最近目录中，例如 `tools/rils-capi/.gitignore` 管理该工具的 `dist/`、`bin/` 和 `obj/`；只有真正覆盖整个仓库的规则才修改根 `.gitignore`。
+- 忽略规则应放在拥有生成物的最近目录中，例如 `editors/vscode-rils/.gitignore` 管理插件的 `out/` 与 `dist/`；只有真正覆盖整个仓库的规则才修改根 `.gitignore`。
 - 不提交本地构建产物、生成的 Unity 导出目录、NuGet/target 缓存或编辑器临时文件；需要提交的生成源码必须能由仓库脚本重现并通过 `--check` 校验。
 - 不相关能力分成依赖顺序明确的提交。一个文件包含多个主题时使用 hunk 级暂存，不要为了方便把语言破坏性变更、字节码格式、C API 和 Unity 打包混在同一提交。
 - 提交信息使用现有 Conventional Commits 风格，例如 `feat(bytecode): ...`；破坏性更新使用 `!`，并在提交正文写明 `BREAKING CHANGE:` 和迁移方式。
@@ -25,9 +25,9 @@
 # 版本规范
 
 - 主 crate、主项目依赖的本地 crate、Analyzer 和编辑器插件以主项目版本为基线保持一致。
-- `rils-up` 是全局单例的工具链管理器，使用独立版本线，不跟随 Rils toolchain 版本自动递增；其版本
-  更新同样必须先获得同意。各版本 toolchain 只包含 `rils`、`rils-analyzer` 及对应资源，不重复
-  携带 `rils-up`。
+- `rils-up` 是独立仓库（`rils-lang/rils-up`）维护的全局单例工具链管理器，使用独立版本线，不跟随 Rils
+  toolchain 版本自动递增。主仓库各版本 toolchain 只包含 `rils`、`rils-analyzer` 及对应资源，不携带
+  `rils-up`。
 - 不要因为本地构建、重新打包或尚未发布的实现自动修改版本号。
 - 任何 crate 或插件的版本号更新都必须先获得同意。
 - 尚未正式发布的变化记录在根目录 `CHANGELOG.md` 的 `Unreleased` 中，不因写入 changelog 自动修改版本号。
@@ -40,7 +40,7 @@
 # 语言语义
 
 - Rils 使用显式所有权：非 Copy 值默认 move，不采用默认引用或隐式深拷贝；复制非 Copy 值必须显式 Clone。
-- `&T` 和 `&mut T` 是词法局部引用。允许同一 place 同时存在多个 `&mut T`，不要引入 Rust 式唯一可变借用检查。
+- `&T` 和 `&mut T` 是词法局部引用，采用 Rust 式独占可变借用（Aliasing XOR Mutability）：`&T` 为 `Copy + Clone`，`&mut T` 为 `!Copy + !Clone`；同一 place 在同一存活区间内可存在任意多个 `&T` 或至多一个 `&mut T`。配合 NLL 最后使用点释放（并同步提前释放运行时租约）、隐式/显式 reborrow 与结构体/元组不相交字段拆分借用；数组/容器索引借用按整体集合保守检查。
 - 当前不实现生命周期参数或引用生命周期提升。引用不能被闭包捕获或成为全局绑定；来自函数参数的引用可以返回，来自局部值的引用不能返回。
 - 引用可以在词法作用域内存入 tuple、数组、Option、Result、Vec、HashMap value 和泛型 struct/enum 实例，但容器不能跨越引用来源的作用域。
 - Struct/enum 字段默认持有 `T` 的所有权；禁止直接声明 `&T` / `&mut T` 字段，泛型字段实例可以携带受词法作用域约束的引用。
@@ -67,19 +67,14 @@
 - `compile` 不进行隐式文件访问；`compile_file` 与 `Engine::eval_file` 使用一致的 `name.rils` / `name/mod.rils` 递归模块加载和循环检测规则。
 - 直接调用保留快速路径；函数值、闭包和宿主调用使用通用调用路径时，不应无必要地降低现有直接调用性能。
 - 稳定磁盘格式不得直接序列化 Rust enum 或内存布局。格式版本、语言版本和宿主 ABI 版本分开维护，并在冻结前完成严格限长与索引验证。
-- `.rilbc` 的编译、内存导出、文件导出和加载必须复用同一编码器与 verifier；C API 不得维护另一套磁盘格式。
+- `.rilsbc` 的编译、内存导出、文件导出和加载必须复用同一编码器与 verifier；C API 不得维护另一套磁盘格式。
 
 # C API、C# 与 Unity
 
-- `rils_capi` 保持宿主无关，不直接依赖 Unity API。Unity 特化逻辑留在 C# 项目或 Unity 工程，原生层只提供稳定 C ABI。
-- C ABI 不跨边界暴露 Rust enum、`String`、`Vec`、trait object 或 Rust 分配器所有权。可变长度输出优先使用“查询长度 + 写入调用方 buffer”或调用方明确提供的文件路径。
-- 核心 C ABI 的能力面以 Rils 运行时和宿主扩展模型为准，不能因当前 C#、Unity 或单一业务暂时不用而只暴露示例所需子集；C# 与 Unity facade 可以有意选择较小的高层封装面。复杂值应使用带明确所有权和销毁规则的 opaque handle 或调用方 buffer，不能暴露内部布局。
+- `rils_capi` 与 `Rils.CSharp` 维护在独立仓库 `rils-lang/rils-capi`，Unity 集成维护在独立仓库
+  `rils-lang/RilsForUnity`。主仓库保持宿主无关，只维护 Host Contract/Manifest 共享模型与核心字节码/运行时接口。
 - Host Manifest、内建声明和 Analyzer 的类型/成员描述应复用兼容的共享模型；新增 host type、method、constant、enum 等扩展点时，不要为各入口设计互不兼容的元数据体系。
-- `tools/rils-capi/include/rils.h` 是 ABI 与绑定生成器的输入，不是 Unity 运行时产物；修改后运行 `python tools/generate-csharp-bindings.py`，并用 `--check` 验证生成代码同步。
-- `Rils.CSharp` 保持 `.NET Standard 2.1`、不依赖 Unity API。业务项目通过该 facade 使用 P/Invoke，不要重复声明原生入口。
-- Unity drop-in 包固定为 `Rils.CSharp/` 根目录放 C# 源码和 asmdef，原生库放 `Internal/<architecture>/`；当前只支持 `Internal/x86_64/rils_capi.dll`。
-- Unity Editor 可执行 `Compile/CompileFile -> GetBytecode/WriteBytecodeFile` 并把 `.bytes` 交给 Addressables；Player 默认只用 `LoadBytecode(byte[])`，不要求发布源码或还原模块目录。
-- Unity 导出使用 `python tools/export-unity-package.py`，输出目录属于生成物，不进入 git；增加架构时同步构建脚本、目录布局、插件导入说明和真实运行测试。
+- C ABI 与托管层不跨边界暴露 Rust enum、`String`、`Vec`、trait object 或 Rust 分配器所有权；核心运行时 API 发生破坏性变更时，须在 `CHANGELOG.md` 写明迁移说明，供下游绑定仓库按稳定版本跟进。
 
 # 静态分析与编辑器同步
 
@@ -92,7 +87,7 @@
 # 测试与文档
 
 - 语言语义、编译后端或 Analyzer 改动完成后，至少运行 `cargo fmt --check`、`cargo test --workspace` 和 `cargo clippy --workspace --all-targets -- -D warnings`。
-- VS Code 插件改动后运行其 `npm run check`；需要生成安装包时，从仓库根目录运行 `python tools/release-vscode.py`。
+- VS Code 插件改动后运行其 `npm run check`；需要生成安装包时，从仓库根目录运行 `rils run tools/rils-scripts -- release-vscode`。
 - 用户可见语法或语义同步更新 `docs/language/` 中对应章节；其他能力、接口和实现细节更新 `docs/` 下对应专题或所属 crate/工具文档，新增专题同步更新 `docs/README.md`。未来优化和新需求统一记录在根目录 `TODO.md`；字节码边界和格式设计同步更新 `docs/bytecode.md`。
 - 根 `README.md` 保持简洁，只承担基础介绍、最小使用方式与主要文档入口；只有这些内容变化才更新，不因每次新增能力或修复而追加细节。不要堆积 API 清单、迁移进展、测试结果和性能数据；详细内容通过链接引到专题文档。内容分工见 `docs/documentation.md`。
 - 纯文案、链接和导航整理检查路径、链接、示例及当前状态即可，复用已有有效的代码验证，不重新构建整个工作区；涉及未验证的示例或行为变化时，再运行相应检查。

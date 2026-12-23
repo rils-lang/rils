@@ -1,0 +1,179 @@
+use core::ops::Deref;
+
+struct Label {
+    text: string,
+}
+
+impl Deref for Label {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.text.as_str()
+    }
+}
+
+fn word_count<T: Deref<Target = str>>(value: &T) -> usize {
+    value.split_whitespace().count()
+}
+
+fn not_dash(ch: char) -> bool {
+    ch != '-'
+}
+
+fn test_retain_capturing() -> bool {
+    let target = 'a';
+    fn is_not_target(ch: char) -> bool {
+        ch != target
+    }
+    let mut s = string::from("abracadabra");
+    s.retain(is_not_target);
+    s.as_str() == "brcdbr"
+}
+
+fn run() -> bool {
+// Capacity management (short & long strings)
+let mut cap_s = string::with_capacity(64usize);
+assert!(cap_s.is_empty());
+assert!(cap_s.capacity() >= 64usize);
+cap_s.push_str("hello world");
+assert!(cap_s.capacity() >= cap_s.len());
+cap_s.reserve(128usize);
+assert!(cap_s.capacity() >= cap_s.len() + 128usize);
+cap_s.shrink_to_fit();
+assert_eq!(cap_s.as_str(), "hello world");
+assert!(cap_s.capacity() >= cap_s.len());
+
+let mut small_s = string::with_capacity(8usize);
+assert!(small_s.capacity() >= 8usize);
+small_s.push_str("hi");
+small_s.reserve(4usize);
+assert_eq!(small_s.as_str(), "hi");
+
+// pop (UTF-8 multi-byte + ASCII, inline & heap)
+let mut p = string::from("aé中🦀");
+assert_eq!(p.pop(), Some('🦀'));
+assert_eq!(p.pop(), Some('中'));
+assert_eq!(p.pop(), Some('é'));
+assert_eq!(p.pop(), Some('a'));
+assert_eq!(p.pop(), None);
+
+let mut p_heap = string::from("012345678901234567890123é");
+assert_eq!(p_heap.pop(), Some('é'));
+assert_eq!(p_heap.len(), 24usize);
+
+// truncate (valid char boundary, >= len no-op, 0, inline & heap)
+let mut t = string::from("aé中");
+t.truncate(100usize);
+assert_eq!(t.as_str(), "aé中");
+t.truncate(3usize);
+assert_eq!(t.as_str(), "aé");
+t.truncate(1usize);
+assert_eq!(t.as_str(), "a");
+t.truncate(0usize);
+assert!(t.is_empty());
+
+let mut t_heap = string::from("012345678901234567890123456789");
+t_heap.truncate(10usize);
+assert_eq!(t_heap.as_str(), "0123456789");
+t_heap.shrink_to_fit();
+assert_eq!(t_heap.as_str(), "0123456789");
+
+// insert & insert_str (inline, crossing SSO -> heap, UTF-8)
+let mut ins = string::from("ac");
+ins.insert(1usize, 'b');
+ins.insert(0usize, '0');
+let ins_end = ins.len();
+ins.insert(ins_end, '9');
+assert_eq!(ins.as_str(), "0abc9");
+ins.insert_str(2usize, "é中");
+assert_eq!(ins.as_str(), "0aé中bc9");
+ins.insert_str(0usize, "");
+assert_eq!(ins.as_str(), "0aé中bc9");
+let ins_end2 = ins.len();
+ins.insert_str(ins_end2, "_012345678901234567890123456789");
+assert!(ins.len() > 30usize);
+ins.insert(0usize, '[');
+let ins_end3 = ins.len();
+ins.insert_str(ins_end3, "]");
+assert!(ins.starts_with("[0aé中bc9_"));
+assert!(ins.ends_with("]"));
+
+// remove (start, middle, end, UTF-8, inline & heap)
+let mut rem = string::from("aé中b");
+assert_eq!(rem.remove(1usize), 'é');
+assert_eq!(rem.as_str(), "a中b");
+assert_eq!(rem.remove(1usize), '中');
+assert_eq!(rem.as_str(), "ab");
+assert_eq!(rem.remove(1usize), 'b');
+assert_eq!(rem.remove(0usize), 'a');
+assert!(rem.is_empty());
+
+let mut rem_heap = string::from("01234567890123456789012345中");
+assert_eq!(rem_heap.remove(26usize), '中');
+assert_eq!(rem_heap.len(), 26usize);
+
+// split_off (0, middle UTF-8, len, inline & heap)
+let mut sp = string::from("aé中b");
+let sp_tail = sp.split_off(3usize);
+assert_eq!(sp.as_str(), "aé");
+assert_eq!(sp_tail.as_str(), "中b");
+let sp_end = sp.len();
+let sp_empty = sp.split_off(sp_end);
+assert!(sp_empty.is_empty());
+let sp_all = sp.split_off(0usize);
+assert!(sp.is_empty());
+assert_eq!(sp_all.as_str(), "aé");
+
+let mut sp_heap = string::from("012345678901234567890123456789");
+let sp_heap_tail = sp_heap.split_off(25usize);
+assert_eq!(sp_heap.len(), 25usize);
+assert_eq!(sp_heap_tail.as_str(), "56789");
+
+// retain (ASCII, UTF-8, capturing predicate, long heap string)
+let mut ret = string::from("a-é-中-b");
+ret.retain(not_dash);
+assert_eq!(ret.as_str(), "aé中b");
+assert!(test_retain_capturing());
+let mut ret_long = string::from("----0123456789-0123456789-0123456789----");
+ret_long.retain(not_dash);
+assert_eq!(ret_long.as_str(), "012345678901234567890123456789");
+
+// Deref<Target = str> consolidation
+let owned = string::from("  one two three  ");
+assert_eq!(owned.len(), 17usize);
+assert_eq!(owned.trim(), "one two three");
+let deref_ref: &str = &*owned;
+assert_eq!(deref_ref, "  one two three  ");
+let explicit_deref: &str = Deref::deref(&owned);
+assert_eq!(explicit_deref, "  one two three  ");
+assert_eq!(word_count(&owned), 3usize);
+
+// Receiver-only borrow through Deref<Target = str>
+let stripped = {
+    let pat = string::from("  one ");
+    owned.strip_prefix(&pat)
+};
+assert_eq!(stripped, Some("two three  "));
+
+// Double auto-deref: Box<string> -> string -> str
+let boxed = Box::new(string::from("  42  "));
+assert_eq!(boxed.trim(), "42");
+assert_eq!(boxed.trim().parse::<i32>(), Ok(42));
+assert_eq!(boxed.as_bytes().len(), 6usize);
+
+// User-defined Deref<Target = str>
+let label = Label {
+    text: string::from(" 100 "),
+};
+let label_slice: &str = &*label;
+assert_eq!(label_slice, " 100 ");
+assert_eq!(label.len(), 5usize);
+assert_eq!(label.trim().parse::<i32>(), Ok(100));
+assert_eq!(word_count(&label), 1usize);
+let expected_bytes: &[u8] = &[32u8, 49u8, 48u8, 48u8, 32u8];
+assert_eq!(label.as_bytes(), expected_bytes);
+
+true
+}
+
+run()

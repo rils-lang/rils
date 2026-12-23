@@ -1,5 +1,8 @@
 pub mod hir;
+pub mod incremental;
 pub mod mir;
+
+pub use incremental::{Fingerprint128, FunctionUnitCache, IncrementalLoweringStats};
 
 pub use rils_frontend::{
     analyze_program_with_host_and_source_id_and_external_exports, analyze_with_host,
@@ -162,7 +165,7 @@ fn compile_program_with_host_and_sources_and_entry(
 ) -> Result<mir::MirProgram, CompileError> {
     check_loaded_modules(&program.statements)?;
     let mut program = program.clone();
-    rils_frontend::append_bytecode_builtin_impls(&mut program, SourceId::UNKNOWN);
+    rils_frontend::append_reachable_bytecode_builtin_impls(&mut program, &[], SourceId::UNKNOWN);
     let mut analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
         &program,
         SourceId::UNKNOWN,
@@ -179,7 +182,11 @@ fn compile_program_with_host_and_sources_and_entry(
         ));
     }
     if analysis.typeck_results.has_trait_default_calls() {
-        rils_frontend::append_bytecode_trait_defaults(&mut program, SourceId::UNKNOWN);
+        rils_frontend::append_reachable_bytecode_trait_defaults(
+            &mut program,
+            &[],
+            SourceId::UNKNOWN,
+        );
         analysis = rils_frontend::analyze_program_with_host_and_source_id_and_external_exports(
             &program,
             SourceId::UNKNOWN,
@@ -273,11 +280,13 @@ pub fn compile_program_with_host_and_session(
             }
         }
         for (module, unit) in syntax.modules_mut() {
-            let source = semantics
-                .module_graph()
-                .module(module)
-                .and_then(|module| module.source)
-                .unwrap_or(SourceId::UNKNOWN);
+            let Some(data) = semantics.module_graph().module(module) else {
+                continue;
+            };
+            if data.path.is_empty() {
+                continue;
+            }
+            let source = data.source.unwrap_or(SourceId::UNKNOWN);
             if original_analysis.typeck_results.has_trait_default_calls() {
                 rils_frontend::append_bytecode_trait_defaults(unit, source);
             }
@@ -312,6 +321,158 @@ pub fn compile_program_with_host_and_session(
         sources,
         entry,
     )?)
+}
+
+/// Incremental project compilation entrypoint that skips redundant second frontend analysis
+/// when bytecode builtin impls are already installed and no trait defaults are called, and
+/// reuses cached per-function MIR units across builds.
+pub fn compile_program_with_host_and_session_incremental(
+    host: &HostContract,
+    session: &mut rils_frontend::CompilationSession,
+    project: rils_frontend::ProjectId,
+    unit_cache: Option<&mut FunctionUnitCache>,
+) -> Result<(mir::MirProgram, IncrementalLoweringStats), CompileError> {
+    let original_analysis = session
+        .project_analysis(project, host)
+        .ok_or_else(|| {
+            CompileError::new(
+                "compilation session has no current project analysis for this host contract",
+                Span::default(),
+            )
+        })?
+        .clone();
+    if let Some(error) = original_analysis.host_type_resolutions.errors().first() {
+        return Err(CompileError::new(error.message.clone(), error.span));
+    }
+    if let Some(diagnostic) = original_analysis.first_error() {
+        return Err(CompileError::new(
+            diagnostic.message.clone(),
+            diagnostic.span,
+        ));
+    }
+
+    let needs_trait_defaults = original_analysis.typeck_results.has_trait_default_calls();
+    let mut syntax = session
+        .project_syntax(project)
+        .ok_or_else(|| {
+            CompileError::new(
+                "compilation project has no registered syntax state",
+                Span::default(),
+            )
+        })?
+        .clone();
+    let mut syntax_mutated = false;
+    if syntax.roots().len() == 0 {
+        syntax.push_root(Program {
+            statements: Vec::new(),
+            language_declaration_spans: Vec::new(),
+            type_references: Vec::new(),
+            macros: Vec::new(),
+            generated_sources: Vec::new(),
+        });
+    }
+    if let Some(root) = syntax.roots_mut().next() {
+        let before = root.statements.len();
+        rils_frontend::append_bytecode_builtin_impls(root, SourceId::UNKNOWN);
+        if root.statements.len() != before {
+            syntax_mutated = true;
+        }
+        if needs_trait_defaults {
+            let before_td = root.statements.len();
+            rils_frontend::append_bytecode_trait_defaults(root, SourceId::UNKNOWN);
+            if root.statements.len() != before_td {
+                syntax_mutated = true;
+            }
+        }
+    }
+    if needs_trait_defaults {
+        let module_sources: Vec<(rils_frontend::ModuleId, SourceId, bool)> = session
+            .project(project)
+            .ok_or_else(|| {
+                CompileError::new(
+                    "compilation project is not registered in this session",
+                    Span::default(),
+                )
+            })?
+            .module_graph()
+            .modules()
+            .map(|module| {
+                (
+                    module.id,
+                    module.source.unwrap_or(SourceId::UNKNOWN),
+                    module.path.is_empty(),
+                )
+            })
+            .collect();
+        let source_by_module: std::collections::HashMap<_, _> = module_sources
+            .into_iter()
+            .map(|(id, source, is_root)| (id, (source, is_root)))
+            .collect();
+        for (module, unit) in syntax.modules_mut() {
+            let (source, is_root) = source_by_module
+                .get(&module)
+                .copied()
+                .unwrap_or((SourceId::UNKNOWN, false));
+            if is_root {
+                continue;
+            }
+            let before_td = unit.statements.len();
+            rils_frontend::append_bytecode_trait_defaults(unit, source);
+            if unit.statements.len() != before_td {
+                syntax_mutated = true;
+            }
+        }
+    }
+
+    let analysis = if !syntax_mutated {
+        // Fast path: builtin impls were already present during the initial cached analysis and
+        // no trait default expansion was required — completely eliminate the second analysis!
+        original_analysis
+    } else {
+        let analysis = session
+            .analyze_bytecode_syntax_cached(project, &syntax, host)
+            .ok_or_else(|| {
+                CompileError::new(
+                    "compilation project is not registered in this session",
+                    Span::default(),
+                )
+            })?;
+        if let Some(error) = analysis.host_type_resolutions.errors().first() {
+            return Err(CompileError::new(error.message.clone(), error.span));
+        }
+        if let Some(diagnostic) = analysis.first_error() {
+            return Err(CompileError::new(
+                diagnostic.message.clone(),
+                diagnostic.span,
+            ));
+        }
+        analysis
+    };
+
+    let semantics = session.project(project).ok_or_else(|| {
+        CompileError::new(
+            "compilation project is not registered in this session",
+            Span::default(),
+        )
+    })?;
+    let entry = rils_frontend::source_file::project_entry(semantics, &syntax, &analysis)
+        .map_err(|e| CompileError::new(e.message, e.span))?;
+    let mut sources = session.sources().source_files();
+    sources.extend(syntax.root_program().generated_sources);
+    sources.extend(
+        syntax
+            .modules()
+            .flat_map(|(_, program)| program.generated_sources.iter().cloned()),
+    );
+    hir::lower_project_to_mir_with_cache(
+        &syntax,
+        semantics.module_graph(),
+        host,
+        &analysis,
+        sources,
+        entry,
+        unit_cache,
+    )
 }
 
 #[cfg(test)]

@@ -203,6 +203,7 @@ pub(super) fn literal_end(input: &[TokenTree], position: usize) -> Option<usize>
     if matches!(
         token.kind,
         TokenKind::Integer(_)
+            | TokenKind::SignedMinMagnitude(_)
             | TokenKind::Float(_)
             | TokenKind::I8(_)
             | TokenKind::I16(_)

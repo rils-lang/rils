@@ -1,4 +1,4 @@
 struct Item { value: i32 }
-let mut value: Result<string, Item> = Ok("ready");
+let mut value: Result<string, Item> = Ok("ready".to_string());
 value = Err(Item { value: 37 });
 value

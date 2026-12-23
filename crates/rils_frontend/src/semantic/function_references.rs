@@ -18,9 +18,7 @@ pub(crate) fn callee_span(callee: &Expr) -> Option<Span> {
     Some(match callee {
         Expr::Variable { span, .. } => *span,
         Expr::Path { segments, span } => super::member_span(*span, segments.last()?),
-        Expr::GenericPath { segments, span, .. } => {
-            function_reference_span(&segments.join("::"), *span)
-        }
+        Expr::GenericPath { member_span, .. } => *member_span,
         Expr::QualifiedPath { member, span, .. }
         | Expr::Member {
             name: member, span, ..

@@ -1,7 +1,7 @@
 enum Choice { Empty, Full(string, i32) }
 struct Holder { item: Option<Choice>, items: Vec<Choice> }
 let mut items: Vec<Choice> = Vec::new();
-items.push(Choice::Full("owned", 37));
+items.push(Choice::Full("owned".to_string(), 37));
 let holder = Holder { item: Some(Choice::Empty), items: items };
 let empty = match holder.item { Some(Choice::Empty) => true, _ => false };
 let mut iterator = holder.items.into_iter();

@@ -64,10 +64,29 @@ pub(super) fn receiver_at_dot<'a>(
     dot: usize,
 ) -> Option<&'a Type> {
     let end = text.get(..dot)?.trim_end().len();
-    analysis
+    let direct = analysis
         .typeck_results
         .expression_type_ending_at(source, end)
         .map(|(_, ty)| ty)
+        .or_else(|| {
+            let mut inner_end = end;
+            while inner_end > 0 && text.as_bytes()[inner_end - 1] == b')' {
+                let open = matching_open_paren(text, inner_end - 1)?;
+                let trimmed = &text[open + 1..inner_end - 1];
+                let leading = trimmed.len() - trimmed.trim_start().len();
+                let start = open + 1 + leading;
+                let stop = open + 1 + trimmed.trim_end().len();
+                if let Some((_, ty)) = analysis
+                    .typeck_results
+                    .expression_type_for_span(Span::in_source(source, start, stop))
+                {
+                    return Some(ty);
+                }
+                inner_end = stop;
+            }
+            None
+        });
+    direct
         .or_else(|| {
             let name = identifier_before(text, end)?;
             let span = Span::in_source(source, end - name.len(), end);
@@ -79,6 +98,27 @@ pub(super) fn receiver_at_dot<'a>(
                 .as_ref()
         })
         .filter(|ty| **ty != Type::Unknown)
+}
+
+fn matching_open_paren(text: &str, close: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if bytes.get(close) != Some(&b')') {
+        return None;
+    }
+    let mut depth = 0usize;
+    for index in (0..=close).rev() {
+        match bytes[index] {
+            b')' => depth += 1,
+            b'(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 pub(super) fn method_completion_target(text: &str, byte_offset: usize) -> Option<(usize, String)> {
@@ -199,79 +239,135 @@ pub(super) fn use_tree_completion_target(
     (!base.is_empty()).then(|| (base.join("::"), prefix))
 }
 
-pub(super) fn qualified_path_at(text: &str, byte_offset: usize) -> Option<String> {
-    let offset = floor_char_boundary(text, byte_offset.min(text.len()));
-    let allowed =
-        |character: char| character == ':' || character == '_' || character.is_alphanumeric();
-    let mut start = offset;
-    for (index, character) in text[..offset].char_indices().rev() {
-        if !allowed(character) {
-            break;
-        }
-        start = index;
-    }
-    let mut end = offset;
-    for (relative, character) in text[offset..].char_indices() {
-        if !allowed(character) {
-            break;
-        }
-        end = offset + relative + character.len_utf8();
-    }
-    let path = text[start..end].trim_matches(':');
-    path.contains("::").then(|| path.to_owned())
-}
-
-pub(super) fn resolve_path_alias(text: &str, qualifier: &str) -> String {
+pub(super) fn resolve_path_alias_at(text: &str, qualifier: &str, offset: usize) -> String {
     let (root, suffix) = qualifier
         .split_once("::")
         .map_or((qualifier, None), |(root, suffix)| (root, Some(suffix)));
-    if let Ok(tokens) = lex(text)
-        && let Ok(program) = parse(tokens)
+    let imports = visible_use_imports_at(text, offset);
+    if let Some(import) = imports
+        .iter()
+        .find(|import| import.binding_name() == Some(root))
     {
-        for statement in &program.statements {
-            let Stmt::Use { imports, .. } = statement else {
-                continue;
-            };
-            if let Some(import) = imports
-                .iter()
-                .find(|import| import.binding_name() == Some(root))
-            {
-                let path = import.path.join("::");
-                return suffix.map_or(path.clone(), |suffix| format!("{path}::{suffix}"));
-            }
-        }
+        let path = import.path.join("::");
+        return suffix.map_or(path.clone(), |suffix| format!("{path}::{suffix}"));
     }
     qualifier.to_owned()
 }
 
-pub(super) fn resolve_project_path(current: &str, qualifier: &str) -> Option<String> {
-    let mut segments = qualifier.split("::").filter(|segment| !segment.is_empty());
-    let first = segments.next()?;
-    let mut resolved = match first {
-        "crate" => Vec::new(),
-        "self" => module_segments(current),
-        "super" => {
-            let mut path = module_segments(current);
-            path.pop()?;
-            path
-        }
-        name => vec![name.to_owned()],
-    };
-    for segment in segments {
-        if segment == "super" {
-            resolved.pop()?;
-        } else if segment != "self" && segment != "crate" {
-            resolved.push(segment.to_owned());
+/// Extract `use` imports visible at `offset` directly from tokens so incomplete
+/// edits elsewhere in the file (for example typing `fs::`) still resolve aliases.
+fn visible_use_imports_at(text: &str, offset: usize) -> Vec<rils_frontend::ast::UseImport> {
+    use rils_frontend::token::{Token, TokenKind as K};
+    let tokens = lex(text)
+        .or_else(|_| lex(&text[..floor_char_boundary(text, offset.min(text.len()))]))
+        .unwrap_or_default();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut scopes = vec![(0usize, usize::MAX)];
+    let mut scope_stack = vec![0usize];
+    let mut raw_uses: Vec<(usize, Vec<Token>)> = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        match tokens[i].kind {
+            K::Use => {
+                let current_scope = *scope_stack.last().expect("root scope");
+                let mut use_tokens = Vec::new();
+                let mut use_brace_depth = 0usize;
+                while i < tokens.len() {
+                    let kind = &tokens[i].kind;
+                    if use_brace_depth == 0
+                        && !use_tokens.is_empty()
+                        && matches!(
+                            kind,
+                            K::Fn
+                                | K::Struct
+                                | K::Enum
+                                | K::Trait
+                                | K::Impl
+                                | K::Let
+                                | K::Const
+                                | K::Static
+                                | K::Mod
+                                | K::Return
+                                | K::If
+                                | K::While
+                                | K::For
+                                | K::Loop
+                                | K::Match
+                                | K::Pub
+                                | K::Use
+                        )
+                    {
+                        break;
+                    }
+                    if *kind == K::RightBrace && use_brace_depth == 0 {
+                        break;
+                    }
+                    use_tokens.push(tokens[i].clone());
+                    match kind {
+                        K::LeftBrace => use_brace_depth += 1,
+                        K::RightBrace => use_brace_depth -= 1,
+                        K::Semicolon if use_brace_depth == 0 => {
+                            i += 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if !use_tokens.is_empty() {
+                    raw_uses.push((current_scope, use_tokens));
+                }
+            }
+            K::LeftBrace => {
+                let id = scopes.len();
+                scopes.push((tokens[i].span.start, usize::MAX));
+                scope_stack.push(id);
+                i += 1;
+            }
+            K::RightBrace => {
+                if scope_stack.len() > 1 {
+                    let id = scope_stack.pop().unwrap();
+                    scopes[id].1 = tokens[i].span.end;
+                }
+                i += 1;
+            }
+            _ => i += 1,
         }
     }
-    Some(resolved.join("::"))
-}
-
-pub(super) fn module_segments(path: &str) -> Vec<String> {
-    path.split("::")
-        .filter(|segment| !segment.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let clamped = offset.min(text.len());
+    let mut visible: Vec<(usize, Vec<Token>)> = raw_uses
+        .into_iter()
+        .filter(|(scope_id, _)| {
+            let (start, end) = scopes[*scope_id];
+            start <= clamped && clamped <= end
+        })
+        .collect();
+    // Prefer innermost lexical scopes first when resolving shadowed imports.
+    visible.sort_by_key(|(scope_id, _)| std::cmp::Reverse(scopes[*scope_id].0));
+    let mut imports = Vec::new();
+    for (_, mut use_tokens) in visible {
+        let Some(last) = use_tokens.last() else {
+            continue;
+        };
+        let end = Span::in_source(last.span.source, last.span.end, last.span.end);
+        if last.kind != K::Semicolon {
+            use_tokens.push(Token::new(K::Semicolon, end));
+        }
+        if let Ok(program) = parse(use_tokens) {
+            for statement in program.statements {
+                if let Stmt::Use {
+                    imports: stmt_imports,
+                    ..
+                } = statement
+                {
+                    imports.extend(stmt_imports);
+                }
+            }
+        }
+    }
+    imports
 }
 
 pub(super) fn declaration_name_span(statement: &Stmt, expected: &str) -> Option<Span> {
@@ -335,22 +431,27 @@ pub(super) fn diagnostics<T: std::borrow::Borrow<DocumentAnalysis>>(
     result: &Result<T, FrontendError>,
 ) -> Vec<Value> {
     match result {
-        Ok(analysis) => analysis
-            .borrow()
-            .diagnostics
-            .iter()
-            .map(|diagnostic| {
-                json!({
-                    "range": range(text, diagnostic.span),
-                    "severity": match diagnostic.severity {
-                        DiagnosticSeverity::Error => 1,
-                        DiagnosticSeverity::Warning => 2,
-                    },
-                    "source": "rils",
-                    "message": diagnostic.message
+        Ok(analysis) => {
+            let diagnostics = &analysis.borrow().diagnostics;
+            if diagnostics.is_empty() {
+                return Vec::new();
+            }
+            let lines = LineIndex::new(text);
+            diagnostics
+                .iter()
+                .map(|diagnostic| {
+                    json!({
+                        "range": lines.range(text, diagnostic.span),
+                        "severity": match diagnostic.severity {
+                            DiagnosticSeverity::Error => 1,
+                            DiagnosticSeverity::Warning => 2,
+                        },
+                        "source": "rils",
+                        "message": diagnostic.message
+                    })
                 })
-            })
-            .collect(),
+                .collect()
+        }
         Err(error) => vec![json!({
             "range": range(text, error.span()),
             "severity": 1,
@@ -390,15 +491,78 @@ pub(super) fn invalid_data(message: impl Into<String>) -> AnyError {
     Box::new(io::Error::new(io::ErrorKind::InvalidData, message.into()))
 }
 
+pub(super) struct LineIndex {
+    line_starts: Vec<usize>,
+}
+
+impl LineIndex {
+    pub(super) fn new(text: &str) -> Self {
+        let mut line_starts = vec![0];
+        for (index, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                line_starts.push(index + 1);
+            }
+        }
+        Self { line_starts }
+    }
+
+    pub(super) fn position(&self, text: &str, byte_offset: usize) -> [u32; 2] {
+        let safe_offset = floor_char_boundary(text, byte_offset.min(text.len()));
+        let line_index = self
+            .line_starts
+            .partition_point(|&start| start <= safe_offset)
+            .saturating_sub(1);
+        let line_start = self.line_starts[line_index];
+        let character = text[line_start..safe_offset].encode_utf16().count() as u32;
+        [line_index as u32, character]
+    }
+
+    pub(super) fn range(&self, text: &str, span: Span) -> Value {
+        let start = self.position(text, span.start);
+        let end = self.position(text, span.end);
+        json!({
+            "start": {
+                "line": start[0],
+                "character": start[1]
+            },
+            "end": {
+                "line": end[0],
+                "character": end[1]
+            }
+        })
+    }
+
+    pub(super) fn offset(&self, text: &str, target_line: u32, target_character: u32) -> usize {
+        let Some(&line_start) = self.line_starts.get(target_line as usize) else {
+            return text.len();
+        };
+        let line_end = self
+            .line_starts
+            .get(target_line as usize + 1)
+            .copied()
+            .unwrap_or(text.len());
+        let mut character = 0_u32;
+        for (relative, value) in text[line_start..line_end].char_indices() {
+            if character >= target_character || value == '\n' {
+                return line_start + relative;
+            }
+            character += value.len_utf16() as u32;
+        }
+        line_end
+    }
+}
+
 pub(super) fn range(text: &str, span: Span) -> Value {
+    let start = position(text, span.start);
+    let end = position(text, span.end);
     json!({
         "start": {
-            "line": position(text, span.start)[0],
-            "character": position(text, span.start)[1]
+            "line": start[0],
+            "character": start[1]
         },
         "end": {
-            "line": position(text, span.end)[0],
-            "character": position(text, span.end)[1]
+            "line": end[0],
+            "character": end[1]
         }
     })
 }

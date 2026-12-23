@@ -2,6 +2,34 @@ use super::*;
 
 impl Analyzer {
     pub(super) fn define(&mut self, name: &str, span: Span, kind: SymbolKind) -> SymbolId {
+        self.define_inner(name, span, kind, false)
+    }
+
+    pub(super) fn define_local_binding(&mut self, name: &str, span: Span) -> SymbolId {
+        let shadows_local = self
+            .scopes
+            .last()
+            .and_then(|scope| scope.get(name))
+            .is_some_and(|existing| {
+                existing.kind == SymbolKind::Parameter
+                    || (existing.kind == SymbolKind::Variable
+                        && existing.canonical_path.is_none()
+                        && existing.external_function.is_none()
+                        && !self
+                            .declaration_types
+                            .data_path(name, &self.module_path)
+                            .is_some_and(|(_, item)| Some(item.span) == existing.span))
+            });
+        self.define_inner(name, span, SymbolKind::Variable, shadows_local)
+    }
+
+    fn define_inner(
+        &mut self,
+        name: &str,
+        span: Span,
+        kind: SymbolKind,
+        allow_shadow: bool,
+    ) -> SymbolId {
         let merges_host_module = kind == SymbolKind::Module
             && self
                 .scopes
@@ -12,7 +40,9 @@ impl Analyzer {
                 });
         // Prelude bindings live in the enclosing fallback scope. Only actual
         // declarations in this scope participate in duplicate checks.
-        if !merges_host_module
+        if !allow_shadow
+            && !merges_host_module
+            && !name.starts_with("#rils_")
             && self
                 .scopes
                 .last()
@@ -24,7 +54,7 @@ impl Analyzer {
             ));
         }
         let id = self.definition_only(name, span, kind);
-        let is_synthetic = span.start == span.end;
+        let is_synthetic = span.start == span.end || name.starts_with("#rils_");
         self.scopes.last_mut().expect("scope exists").insert(
             name.into(),
             Definition {
@@ -63,20 +93,22 @@ impl Analyzer {
                 *next_symbol = next_symbol.checked_add(1).expect("symbol id overflow");
                 id
             });
-        self.result.symbols.push(SymbolOccurrence {
-            is_derive_generated: self.inside_derive,
-            external_function: None,
-            name: name.into(),
-            span,
-            definition_span: Some(span),
-            symbol_id: Some(id),
-            definition_id: Some(id),
-            kind,
-            is_definition: true,
-            inferred_type: None,
-            detail: None,
-            container: None,
-        });
+        if !name.starts_with("#rils_") {
+            self.result.symbols.push(SymbolOccurrence {
+                is_derive_generated: self.inside_derive,
+                external_function: None,
+                name: name.into(),
+                span,
+                definition_span: Some(span),
+                symbol_id: Some(id),
+                definition_id: Some(id),
+                kind,
+                is_definition: true,
+                inferred_type: None,
+                detail: None,
+                container: None,
+            });
+        }
         id
     }
 
@@ -96,6 +128,9 @@ impl Analyzer {
     }
 
     pub(super) fn reference(&mut self, name: &str, span: Span) {
+        if name.starts_with("#rils_") {
+            return;
+        }
         let binding = self
             .scopes
             .iter()
@@ -129,11 +164,9 @@ impl Analyzer {
         if let Some((_, definition)) = binding {
             let definition = definition.clone();
             let native_trait = definition.native_trait_type();
-            let export = self.module_exports.values().flatten().find(|export| {
-                (definition.span.is_some() && export.span == definition.span)
-                    || (definition.external_function.is_some()
-                        && export.external_function == definition.external_function)
-            });
+            let export = self
+                .export_lookup
+                .get_for_definition(definition.span, definition.external_function.as_ref());
             self.result.symbols.push(SymbolOccurrence {
                 is_derive_generated: self.inside_derive,
                 external_function: definition.external_function,

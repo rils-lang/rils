@@ -31,7 +31,7 @@ fn native_cell_definition_runs_in_interpreter_and_vm() {
 #[test]
 fn cell_get_rejects_non_copy_values_in_both_backends() {
     let source = r#"
-        let cell: Cell<string> = Cell::new("first");
+        let cell: Cell<string> = Cell::new("first".to_string());
         cell.get()
     "#;
     let interpreted =
@@ -47,7 +47,7 @@ fn cell_get_rejects_non_copy_values_in_both_backends() {
 fn cells_with_concrete_items_use_native_storage_and_move_values() {
     for source in [
         "let cell: Cell<i32> = Cell::new(4); cell",
-        "let cell: Cell<string> = Cell::new(\"first\"); cell",
+        "let cell: Cell<string> = Cell::new(\"first\".to_string()); cell",
         "struct Item { value: i32 } let cell: Cell<Item> = Cell::new(Item { value: 4 }); cell",
     ] {
         assert!(
@@ -62,7 +62,7 @@ fn cells_with_concrete_items_use_native_storage_and_move_values() {
             "{source}"
         );
     }
-    let source = "let cell: Cell<string> = Cell::new(\"first\"); let old = cell.replace(\"second\"); cell.set(\"third\"); old";
+    let source = "let cell: Cell<string> = Cell::new(\"first\".to_string()); let old = cell.replace(\"second\".to_string()); cell.set(\"third\".to_string()); old";
     assert_eq!(eval_value(source).unwrap().to_string(), "first");
     assert_eq!(
         compile(source)
@@ -78,7 +78,7 @@ fn cells_with_concrete_items_use_native_storage_and_move_values() {
 fn ref_cells_use_native_storage_and_keep_borrowed_items_live() {
     for source in [
         "let cell: RefCell<i32> = RefCell::new(4); cell",
-        "let cell: RefCell<string> = RefCell::new(\"text\"); cell",
+        "let cell: RefCell<string> = RefCell::new(\"text\".to_string()); cell",
         "struct Item { value: i32 } let cell: RefCell<Item> = RefCell::new(Item { value: 4 }); cell",
     ] {
         assert!(

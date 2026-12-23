@@ -71,7 +71,7 @@ fn native_references_reject_parent_replacement_and_implicit_non_copy_moves() {
     for (source, messages) in [
         (
             include_str!("fixtures/native_references/parent_replacement.rils"),
-            &["referenced", "BorrowedTarget"][..],
+            &["referenced", "BorrowedTarget", "borrowed"][..],
         ),
         (
             include_str!("fixtures/native_references/non_copy.rils"),
@@ -87,11 +87,10 @@ fn native_references_reject_parent_replacement_and_implicit_non_copy_moves() {
             messages.iter().any(|message| error.contains(message)),
             "interpreter: {error}"
         );
-        let error = compile(source)
-            .unwrap()
-            .execute_value()
-            .unwrap_err()
-            .to_string();
+        let error = match compile(source) {
+            Err(error) => error.to_string(),
+            Ok(module) => module.execute_value().unwrap_err().to_string(),
+        };
         assert!(
             messages.iter().any(|message| error.contains(message)),
             "VM: {error}"

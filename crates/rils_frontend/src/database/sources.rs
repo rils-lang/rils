@@ -133,7 +133,7 @@ impl SourceDatabase {
     }
 
     /// Changes for every parsed input, including initial text and parser capabilities.
-    pub(super) fn generation(&self, id: SourceId) -> Option<u64> {
+    pub fn generation(&self, id: SourceId) -> Option<u64> {
         self.sources.get(&id).map(|entry| entry.generation)
     }
 
@@ -180,8 +180,10 @@ impl SourceDatabase {
             .collect()
     }
 
-    pub(crate) fn syntax_tokens(&self) -> impl Iterator<Item = &crate::token::Token> {
-        self.sources.values().flat_map(|entry| &entry.syntax_tokens)
+    pub(crate) fn source_syntax_tokens(&self, source: SourceId) -> &[crate::token::Token] {
+        self.sources
+            .get(&source)
+            .map_or(&[], |entry| entry.syntax_tokens.as_slice())
     }
 
     fn allocate_id(&mut self) -> SourceId {

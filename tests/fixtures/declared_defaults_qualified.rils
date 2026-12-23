@@ -9,7 +9,7 @@ mod nested {
 }
 
 let mut words = Vec::from(["first", "second", "third"]).into_iter();
-assert!(<Iter<string> as Sequence>::nth(&mut words, 1usize).unwrap() == "second");
+assert!(<Iter<&str> as Sequence>::nth(&mut words, 1usize).unwrap() == "second");
 assert!(Sequence::count(words) == 1usize);
 
 let mut range = 4i16..8i16;

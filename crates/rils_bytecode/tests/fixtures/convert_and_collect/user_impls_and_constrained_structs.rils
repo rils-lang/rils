@@ -1,0 +1,166 @@
+// User-defined From, TryFrom, FromIterator, Extend, Iterator, UFCS, and constrained generic structs.
+
+#[derive(Debug, PartialEq)]
+struct Meter {
+    value: i64,
+}
+
+impl From<i32> for Meter {
+    fn from(value: i32) -> Meter {
+        Meter {
+            value: i64::from(value),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum ParseError {
+    Negative,
+    TooLarge,
+}
+
+#[derive(Debug, PartialEq)]
+struct Percent {
+    value: u8,
+}
+
+impl TryFrom<i32> for Percent {
+    type Error = ParseError;
+
+    fn try_from(value: i32) -> Result<Percent, ParseError> {
+        if value < 0 {
+            Err(ParseError::Negative)
+        } else if value > 100 {
+            Err(ParseError::TooLarge)
+        } else {
+            Ok(Percent {
+                value: u8::try_from(value).unwrap(),
+            })
+        }
+    }
+}
+
+fn add_percents(a: i32, b: i32) -> Result<u8, ParseError> {
+    let pa: Percent = a.try_into()?;
+    let pb: Percent = b.try_into()?;
+    Ok(pa.value + pb.value)
+}
+
+struct CountUp {
+    current: i32,
+    end: i32,
+}
+
+impl Iterator for CountUp {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.current < self.end {
+            let value = self.current;
+            self.current = self.current + 1;
+            Some(value)
+        } else {
+            None
+        }
+    }
+}
+
+struct SumBag {
+    total: i32,
+    count: usize,
+}
+
+impl FromIterator<i32> for SumBag {
+    fn from_iter<I: IntoIterator<Item = i32>>(iter: I) -> SumBag {
+        let mut total = 0;
+        let mut count = 0usize;
+        for item in iter {
+            total = total + item;
+            count = count + 1usize;
+        }
+        SumBag { total: total, count: count }
+    }
+}
+
+impl Extend<i32> for SumBag {
+    fn extend<I: IntoIterator<Item = i32>>(&mut self, iter: I) {
+        for item in iter {
+            self.total = self.total + item;
+            self.count = self.count + 1usize;
+        }
+    }
+}
+
+struct CustomList<T> {
+    items: Vec<T>,
+}
+
+impl<T> FromIterator<T> for CustomList<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> CustomList<T> {
+        CustomList {
+            items: Vec::from_iter(iter),
+        }
+    }
+}
+
+struct Pipe<I: Iterator<Item = i32>> {
+    iter: I,
+}
+
+impl<I: Iterator<Item = i32>> Pipe<I> {
+    fn drain(self) -> Vec<i32> {
+        self.iter.collect::<Vec<i32>>()
+    }
+}
+
+fn run() -> bool {
+    // User From + blanket Into + UFCS + reflexive From
+    let m1 = Meter::from(10i32);
+    let m2: Meter = 25i32.into();
+    let m3: Meter = From::from(5i32);
+    let m4 = <Meter as From<i32>>::from(2i32);
+    let m5 = Meter::from(Meter { value: 7i64 });
+    assert_eq!(m1.value + m2.value + m3.value + m4.value + m5.value, 49i64);
+
+    // User TryFrom + blanket TryInto + `?` + UFCS
+    assert_eq!(Percent::try_from(50).unwrap(), Percent { value: 50u8 });
+    assert_eq!(Percent::try_from(-1), Err(ParseError::Negative));
+    assert_eq!(Percent::try_from(101), Err(ParseError::TooLarge));
+    assert_eq!(add_percents(30, 45).unwrap(), 75u8);
+    assert_eq!(add_percents(-5, 10), Err(ParseError::Negative));
+    let ufcs_pct = <Percent as TryFrom<i32>>::try_from(80).unwrap();
+    assert_eq!(ufcs_pct.value, 80u8);
+
+    // User Iterator -> built-in Vec, adapter -> user FromIterator, user Extend
+    let from_user_iter = CountUp { current: 1, end: 5 }.collect::<Vec<i32>>();
+    assert_eq!(from_user_iter, Vec::from([1, 2, 3, 4]));
+
+    fn double(x: i32) -> i32 { x * 2 }
+    let mut bag = CountUp { current: 1, end: 5 }
+        .map(double)
+        .collect::<SumBag>();
+    assert_eq!(bag.total, 20);
+    assert_eq!(bag.count, 4usize);
+    bag.extend([10, 20]);
+    assert_eq!(bag.total, 50);
+    assert_eq!(bag.count, 6usize);
+
+    // Generic user FromIterator via both annotation and turbofish
+    let list_a: CustomList<i32> = (1i32..4i32).collect();
+    let list_b = [4, 5].into_iter().collect::<CustomList<i32>>();
+    assert_eq!(list_a.items, Vec::from([1, 2, 3]));
+    assert_eq!(list_b.items, Vec::from([4, 5]));
+
+    // Generic struct with ConstrainedTrait bound (verifies .rilsbc round-trip too!)
+    let pipe = Pipe {
+        iter: CountUp {
+            current: 10,
+            end: 13,
+        },
+    };
+    assert_eq!(pipe.drain(), Vec::from([10, 11, 12]));
+
+    true
+}
+
+run()

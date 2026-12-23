@@ -1,0 +1,300 @@
+use std::collections::HashMap;
+
+use crate::dom::{JsonDoc, JsonNode};
+
+struct Parser {
+    bytes: Vec<u8>,
+    pos: usize,
+    nodes: Vec<JsonNode>,
+}
+
+impl Parser {
+    fn new(input: &str) -> Parser {
+        let mut bytes: Vec<u8> = Vec::new();
+        for b in input.bytes() {
+            bytes.push(b);
+        }
+        Parser {
+            bytes: bytes,
+            pos: 0usize,
+            nodes: Vec::new(),
+        }
+    }
+
+    fn push_node(&mut self, node: JsonNode) -> usize {
+        let id = self.nodes.len();
+        self.nodes.push(node);
+        id
+    }
+
+    fn peek(&self) -> Option<u8> {
+        if self.pos < self.bytes.len() {
+            Some(self.bytes[self.pos])
+        } else {
+            None
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == 0x20u8 || b == 0x09u8 || b == 0x0Au8 || b == 0x0Du8 {
+                self.pos = self.pos + 1usize;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn expect_bytes(&mut self, expected: &[u8]) -> Result<(), string> {
+        let mut idx = 0usize;
+        while idx < expected.len() {
+            if self.pos >= self.bytes.len() || self.bytes[self.pos] != expected[idx] {
+                return Err(format!("unexpected JSON token at byte {}", self.pos));
+            }
+            self.pos = self.pos + 1usize;
+            idx = idx + 1usize;
+        }
+        Ok(())
+    }
+
+    fn parse_value(&mut self) -> Result<usize, string> {
+        self.skip_ws();
+        let Some(b) = self.peek() else {
+            return Err("unexpected end of JSON input".to_string());
+        };
+        if b == 0x7Bu8 {
+            self.parse_object()
+        } else if b == 0x5Bu8 {
+            self.parse_array()
+        } else if b == 0x22u8 {
+            let text = self.parse_string()?;
+            Ok(self.push_node(JsonNode::Str(text)))
+        } else if b == 0x74u8 {
+            self.expect_bytes("true".as_bytes())?;
+            Ok(self.push_node(JsonNode::Bool(true)))
+        } else if b == 0x66u8 {
+            self.expect_bytes("false".as_bytes())?;
+            Ok(self.push_node(JsonNode::Bool(false)))
+        } else if b == 0x6Eu8 {
+            self.expect_bytes("null".as_bytes())?;
+            Ok(self.push_node(JsonNode::Null))
+        } else if b == 0x2Du8 || (b >= 0x30u8 && b <= 0x39u8) {
+            self.parse_number()
+        } else {
+            Err(format!(
+                "unexpected byte {} while parsing JSON at offset {}",
+                b, self.pos
+            ))
+        }
+    }
+
+    fn parse_object(&mut self) -> Result<usize, string> {
+        self.pos = self.pos + 1usize; // '{'
+        let mut map: HashMap<string, usize> = HashMap::new();
+        self.skip_ws();
+        if self.peek() == Some(0x7Du8) {
+            self.pos = self.pos + 1usize;
+            return Ok(self.push_node(JsonNode::Object(map)));
+        }
+        loop {
+            self.skip_ws();
+            if self.peek() != Some(0x22u8) {
+                return Err(format!("expected JSON object key at byte {}", self.pos));
+            }
+            let key = self.parse_string()?;
+            self.skip_ws();
+            if self.peek() != Some(0x3Au8) {
+                return Err(format!("expected `:` after JSON key at byte {}", self.pos));
+            }
+            self.pos = self.pos + 1usize;
+            let value = self.parse_value()?;
+            map.insert(key, value);
+            self.skip_ws();
+            let Some(next) = self.peek() else {
+                return Err("unterminated JSON object".to_string());
+            };
+            if next == 0x2Cu8 {
+                self.pos = self.pos + 1usize;
+            } else if next == 0x7Du8 {
+                self.pos = self.pos + 1usize;
+                break;
+            } else {
+                return Err(format!("expected `,` or `}}` at byte {}", self.pos));
+            }
+        }
+        Ok(self.push_node(JsonNode::Object(map)))
+    }
+
+    fn parse_array(&mut self) -> Result<usize, string> {
+        self.pos = self.pos + 1usize; // '['
+        let mut items: Vec<usize> = Vec::new();
+        self.skip_ws();
+        if self.peek() == Some(0x5Du8) {
+            self.pos = self.pos + 1usize;
+            return Ok(self.push_node(JsonNode::Array(items)));
+        }
+        loop {
+            let item = self.parse_value()?;
+            items.push(item);
+            self.skip_ws();
+            let Some(next) = self.peek() else {
+                return Err("unterminated JSON array".to_string());
+            };
+            if next == 0x2Cu8 {
+                self.pos = self.pos + 1usize;
+            } else if next == 0x5Du8 {
+                self.pos = self.pos + 1usize;
+                break;
+            } else {
+                return Err(format!("expected `,` or `]` at byte {}", self.pos));
+            }
+        }
+        Ok(self.push_node(JsonNode::Array(items)))
+    }
+
+    fn parse_hex4(&mut self) -> Result<u32, string> {
+        let mut value = 0u32;
+        let mut count = 0usize;
+        while count < 4usize {
+            if self.pos >= self.bytes.len() {
+                return Err("unterminated \\uXXXX escape in JSON string".to_string());
+            }
+            let b = self.bytes[self.pos];
+            self.pos = self.pos + 1usize;
+            let digit = if b >= 0x30u8 && b <= 0x39u8 {
+                (b - 0x30u8) as u32
+            } else if b >= 0x61u8 && b <= 0x66u8 {
+                (b - 0x61u8 + 10u8) as u32
+            } else if b >= 0x41u8 && b <= 0x46u8 {
+                (b - 0x41u8 + 10u8) as u32
+            } else {
+                return Err(format!("invalid hex digit in \\u escape at byte {}", self.pos));
+            };
+            value = value * 16u32 + digit;
+            count = count + 1usize;
+        }
+        Ok(value)
+    }
+
+    fn parse_string(&mut self) -> Result<string, string> {
+        self.pos = self.pos + 1usize; // '"'
+        let mut out: Vec<u8> = Vec::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos = self.pos + 1usize;
+            if b == 0x22u8 {
+                return match string::from_utf8(out) {
+                    Ok(text) => Ok(text),
+                    Err(err) => Err(format!("invalid UTF-8 in JSON string: {}", err.message)),
+                };
+            }
+            if b == 0x5Cu8 {
+                if self.pos >= self.bytes.len() {
+                    return Err("unterminated escape sequence in JSON string".to_string());
+                }
+                let esc = self.bytes[self.pos];
+                self.pos = self.pos + 1usize;
+                if esc == 0x22u8 || esc == 0x5Cu8 || esc == 0x2Fu8 {
+                    out.push(esc);
+                } else if esc == 0x62u8 {
+                    out.push(0x08u8);
+                } else if esc == 0x66u8 {
+                    out.push(0x0Cu8);
+                } else if esc == 0x6Eu8 {
+                    out.push(0x0Au8);
+                } else if esc == 0x72u8 {
+                    out.push(0x0Du8);
+                } else if esc == 0x74u8 {
+                    out.push(0x09u8);
+                } else if esc == 0x75u8 {
+                    let code = self.parse_hex4()?;
+                    let scalar = if code >= 0xD800u32 && code <= 0xDBFFu32 {
+                        // UTF-16 surrogate pair
+                        if self.pos + 1usize < self.bytes.len()
+                            && self.bytes[self.pos] == 0x5Cu8
+                            && self.bytes[self.pos + 1usize] == 0x75u8
+                        {
+                            self.pos = self.pos + 2usize;
+                            let low = self.parse_hex4()?;
+                            if low >= 0xDC00u32 && low <= 0xDFFFu32 {
+                                0x10000u32
+                                    + ((code - 0xD800u32) * 1024u32)
+                                    + (low - 0xDC00u32)
+                            } else {
+                                0xFFFDu32
+                            }
+                        } else {
+                            0xFFFDu32
+                        }
+                    } else {
+                        code
+                    };
+                    push_utf8_scalar(&mut out, scalar);
+                } else {
+                    return Err(format!("unknown JSON escape byte {} at {}", esc, self.pos));
+                }
+            } else {
+                out.push(b);
+            }
+        }
+        Err("unterminated JSON string".to_string())
+    }
+
+    fn parse_number(&mut self) -> Result<usize, string> {
+        let start = self.pos;
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            let is_num = (b >= 0x30u8 && b <= 0x39u8)
+                || b == 0x2Du8
+                || b == 0x2Bu8
+                || b == 0x2Eu8
+                || b == 0x65u8
+                || b == 0x45u8;
+            if is_num {
+                self.pos = self.pos + 1usize;
+            } else {
+                break;
+            }
+        }
+        let mut raw: Vec<u8> = Vec::new();
+        let mut i = start;
+        while i < self.pos {
+            raw.push(self.bytes[i]);
+            i = i + 1usize;
+        }
+        let text = string::from_utf8_lossy(&raw);
+        Ok(self.push_node(JsonNode::Number(text)))
+    }
+}
+
+fn push_utf8_scalar(out: &mut Vec<u8>, cp: u32) {
+    if cp <= 0x7Fu32 {
+        out.push(u8::try_from(cp).unwrap());
+    } else if cp <= 0x7FFu32 {
+        out.push(u8::try_from(0xC0u32 + (cp / 64u32)).unwrap());
+        out.push(u8::try_from(0x80u32 + (cp % 64u32)).unwrap());
+    } else if cp <= 0xFFFFu32 {
+        out.push(u8::try_from(0xE0u32 + (cp / 4096u32)).unwrap());
+        out.push(u8::try_from(0x80u32 + ((cp / 64u32) % 64u32)).unwrap());
+        out.push(u8::try_from(0x80u32 + (cp % 64u32)).unwrap());
+    } else {
+        out.push(u8::try_from(0xF0u32 + (cp / 262144u32)).unwrap());
+        out.push(u8::try_from(0x80u32 + ((cp / 4096u32) % 64u32)).unwrap());
+        out.push(u8::try_from(0x80u32 + ((cp / 64u32) % 64u32)).unwrap());
+        out.push(u8::try_from(0x80u32 + (cp % 64u32)).unwrap());
+    }
+}
+
+/// Parse a JSON document string into an arena-backed [`JsonDoc`].
+///
+/// Returns `Err(message)` with the byte offset on syntax errors or trailing tokens.
+pub fn parse(input: &str) -> Result<JsonDoc, string> {
+    let mut parser = Parser::new(input);
+    let root = parser.parse_value()?;
+    parser.skip_ws();
+    if parser.pos != parser.bytes.len() {
+        return Err(format!("trailing characters in JSON at byte {}", parser.pos));
+    }
+    Ok(JsonDoc::new(parser.nodes, root))
+}

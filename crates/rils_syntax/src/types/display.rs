@@ -55,6 +55,7 @@ impl Type {
             Self::FloatVariable(_) | Self::FloatInference(_) => f.write_str("{f64}"),
             Self::Char => f.name("char", Builtin),
             Self::String => f.name("string", Builtin),
+            Self::Str => f.name("str", Builtin),
             Self::Tuple(elements) => {
                 f.write_char('(')?;
                 list(f, elements)?;
@@ -114,6 +115,24 @@ impl Type {
             } => {
                 f.name(name, Nominal)?;
                 arguments(f, args)
+            }
+            Self::ConstrainedTrait {
+                name,
+                arguments: args,
+                bindings,
+            } => {
+                f.name(name, Trait)?;
+                f.write_char('<')?;
+                list(f, args)?;
+                for (index, (assoc, ty)) in bindings.iter().enumerate() {
+                    if !args.is_empty() || index > 0 {
+                        f.write_str(", ")?;
+                    }
+                    f.write_str(assoc)?;
+                    f.write_str(" = ")?;
+                    ty.write_type(f)?;
+                }
+                f.write_char('>')
             }
             Self::Associated {
                 base,

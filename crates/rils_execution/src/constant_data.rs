@@ -46,6 +46,6 @@ pub fn scalar_value(literal: &Scalar) -> Value {
         Scalar::F32(value) => Value::from(crate::value::native_f32(*value)),
         Scalar::F64(value) => Value::from(crate::value::native_f64(*value)),
         Scalar::Char(value) => Value::from(crate::value::native_char(*value)),
-        Scalar::String(value) => Value::from(crate::value::native_string(value.clone())),
+        Scalar::String(value) => Value::from_static_str(value.as_str()),
     }
 }

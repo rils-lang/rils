@@ -1,0 +1,392 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::time::{self, Duration};
+
+use cli::{App, Matches};
+
+use crate::common::{
+    assert_clean_worktree, find_command, find_python, is_windows, repository_root, run_command,
+};
+
+struct PackageInfo {
+    version: string,
+    local_deps: Vec<string>,
+}
+
+pub fn command() -> App {
+    App::new("release-rils")
+        .about("Build Rils release artifacts and optionally publish its crates.")
+        .flag("allow-dirty", "", "allow uncommitted files for a local trial run")
+        .flag("publish", "", "publish all workspace packages with publish metadata to crates.io")
+        .flag("plan", "", "print version, publish order, and artifact directory without building")
+        .flag("self-test", "", "run internal release-rils self-tests")
+}
+
+fn parse_workspace_metadata(
+    stdout: &str,
+) -> Result<(PathBuf, HashMap<string, PackageInfo>), string> {
+    let doc = json::parse(stdout)?;
+    let root_id = doc.root();
+
+    let Some(target_str) = doc.get_str(root_id, "target_directory") else {
+        return Err("cargo metadata did not return `target_directory`".to_string());
+    };
+    let target_dir = PathBuf::from(target_str);
+
+    let Some(packages_id) = doc.get_field(root_id, "packages") else {
+        return Err("cargo metadata did not return a package list".to_string());
+    };
+    let Some(package_ids) = doc.as_array(packages_id) else {
+        return Err("cargo metadata `packages` is not an array".to_string());
+    };
+
+    let mut publishable: HashMap<string, PackageInfo> = HashMap::new();
+    for pkg_id in package_ids {
+        let is_publishable = match doc.get_field(*pkg_id, "publish") {
+            Some(pub_id) => match doc.as_array(pub_id) {
+                Some(registries) => !registries.is_empty(),
+                None => false,
+            },
+            None => false,
+        };
+        if !is_publishable {
+            continue;
+        }
+        let Some(name_str) = doc.get_str(*pkg_id, "name") else {
+            return Err("workspace package is missing `name`".to_string());
+        };
+        let Some(ver_str) = doc.get_str(*pkg_id, "version") else {
+            return Err(format!("workspace package `{}` is missing `version`", name_str));
+        };
+
+        let mut local_deps: Vec<string> = Vec::new();
+        if let Some(deps_id) = doc.get_field(*pkg_id, "dependencies") {
+            if let Some(dep_ids) = doc.as_array(deps_id) {
+                for dep_id in dep_ids {
+                    if doc.get_str(*dep_id, "kind") == Some("dev") {
+                        continue;
+                    }
+                    let has_path = match doc.get_field(*dep_id, "path") {
+                        Some(path_id) => !doc.is_null(path_id),
+                        None => false,
+                    };
+                    if has_path {
+                        if let Some(dep_name) = doc.get_str(*dep_id, "name") {
+                            local_deps.push(dep_name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        publishable.insert(
+            name_str.to_string(),
+            PackageInfo {
+                version: ver_str.to_string(),
+                local_deps,
+            },
+        );
+    }
+
+    if publishable.is_empty() {
+        return Err("workspace has no publishable packages".to_string());
+    }
+    Ok((target_dir, publishable))
+}
+
+fn load_workspace_metadata(
+    root: &PathBuf,
+    cargo: &str,
+) -> Result<(PathBuf, HashMap<string, PackageInfo>), string> {
+    let stdout = run_command(root, cargo, &["metadata", "--format-version", "1", "--no-deps"], true)?;
+    parse_workspace_metadata(&stdout)
+}
+
+fn workspace_version(packages: &HashMap<string, PackageInfo>) -> Result<string, string> {
+    let mut versions: HashSet<string> = HashSet::new();
+    for (_, pkg) in packages {
+        versions.insert(pkg.version.clone());
+    }
+    if versions.len() != 1 {
+        let mut pairs: Vec<string> = Vec::new();
+        for (name, pkg) in packages {
+            pairs.push(format!("{}={}", name, pkg.version));
+        }
+        return Err(format!(
+            "Workspace package versions do not match: {}",
+            pairs.join(", ")
+        ));
+    }
+    for (_, pkg) in packages {
+        return Ok(pkg.version.clone());
+    }
+    Err("workspace has no publishable packages".to_string())
+}
+
+fn publish_order(packages: &HashMap<string, PackageInfo>) -> Result<Vec<string>, string> {
+    let mut dependents: HashMap<string, BTreeSet<string>> = HashMap::new();
+    let mut indegree: HashMap<string, usize> = HashMap::new();
+
+    for (name, _) in packages {
+        dependents.insert(name.clone(), BTreeSet::new());
+        indegree.insert(name.clone(), 0);
+    }
+
+    for (name, pkg) in packages {
+        for dep_name in &pkg.local_deps {
+            if !packages.contains_key(dep_name.as_str()) {
+                continue;
+            }
+            if let Some(children) = dependents.get_mut(dep_name.as_str()) {
+                if children.insert(name.clone()) {
+                    let prev = indegree.get_cloned(name.as_str()).unwrap_or(0);
+                    indegree.insert(name.clone(), prev + 1);
+                }
+            }
+        }
+    }
+
+    let mut ready: BTreeSet<string> = BTreeSet::new();
+    for (name, deg) in &indegree {
+        if *deg == 0 {
+            ready.insert(name.clone());
+        }
+    }
+
+    let mut order: Vec<string> = Vec::new();
+    while let Some(name) = ready.pop_first() {
+        order.push(name.clone());
+        if let Some(children) = dependents.get(&name) {
+            for dep in children {
+                let next_deg = indegree.get_cloned(dep.as_str()).unwrap_or(1) - 1;
+                indegree.insert(dep.clone(), next_deg);
+                if next_deg == 0 {
+                    ready.insert(dep.clone());
+                }
+            }
+        }
+    }
+
+    if order.len() != packages.len() {
+        let mut cyclic: BTreeSet<string> = BTreeSet::new();
+        for (name, deg) in &indegree {
+            if *deg > 0 {
+                cyclic.insert(name.clone());
+            }
+        }
+        let mut cyclic_vec: Vec<string> = Vec::new();
+        for name in cyclic {
+            cyclic_vec.push(name);
+        }
+        return Err(format!(
+            "publishable workspace packages contain a dependency cycle: {}",
+            cyclic_vec.join(", ")
+        ));
+    }
+
+    Ok(order)
+}
+
+fn crate_is_available(curl: &str, package: &str, version: &str) -> Result<bool, string> {
+    let url = format!("https://crates.io/api/v1/crates/{}/{}", package, version);
+    let null_sink = if is_windows() { "NUL" } else { "/dev/null" };
+    let mut cmd = Command::new(curl);
+    cmd.args(&[
+        "-sS",
+        "-o",
+        null_sink,
+        "-w",
+        "%{http_code}",
+        "-A",
+        "rils-release-script/0.1 (https://github.com/rils-lang/rils)",
+        "--max-time",
+        "15",
+        &url,
+    ])
+    .stdin(Stdio::Null);
+
+    let output = cmd.output()?;
+    if !output.status.success() {
+        let stderr = string::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Could not check {} v{} on crates.io: {}",
+            package,
+            version,
+            stderr.trim()
+        ));
+    }
+    let status_text = string::from_utf8_lossy(&output.stdout);
+    match status_text.trim() {
+        "200" => Ok(true),
+        "404" => Ok(false),
+        code => Err(format!(
+            "crates.io returned HTTP {} while checking {} v{}",
+            code, package, version
+        )),
+    }
+}
+
+fn wait_for_crate(curl: &str, package: &str, version: &str) -> Result<(), string> {
+    let maximum_attempts = 30;
+    let mut attempt = 1;
+    while attempt <= maximum_attempts {
+        if crate_is_available(curl, package, version)? {
+            return Ok(());
+        }
+        if attempt < maximum_attempts {
+            println!(
+                "Waiting for {} v{} to become available on crates.io ({}/{})...",
+                package, version, attempt, maximum_attempts
+            );
+            time::sleep(Duration::from_secs(10u64));
+        }
+        attempt = attempt + 1;
+    }
+    Err(format!(
+        "{} v{} did not become available on crates.io within five minutes.",
+        package, version
+    ))
+}
+
+fn run_self_tests() -> Result<(), string> {
+    // 1. publish_order ignores dev-dependency cycles.
+    let dev_cycle_json = r#"{
+        "target_directory": "/tmp/target",
+        "packages": [
+            {
+                "name": "core_lib",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "app_lib", "path": "../app_lib", "kind": "dev"}]
+            },
+            {
+                "name": "app_lib",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "core_lib", "path": "../core_lib", "kind": null}]
+            }
+        ]
+    }"#;
+    let (_, dev_pkgs) = parse_workspace_metadata(dev_cycle_json)?;
+    let order = publish_order(&dev_pkgs)?;
+    assert!(order.len() == 2 && order[0] == "core_lib" && order[1] == "app_lib");
+
+    // 2. publish_order rejects normal dependency cycles.
+    let normal_cycle_json = r#"{
+        "target_directory": "/tmp/target",
+        "packages": [
+            {
+                "name": "a",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "b", "path": "../b", "kind": null}]
+            },
+            {
+                "name": "b",
+                "version": "0.5.0",
+                "publish": ["crates-io"],
+                "dependencies": [{"name": "a", "path": "../a", "kind": null}]
+            }
+        ]
+    }"#;
+    let (_, cycle_pkgs) = parse_workspace_metadata(normal_cycle_json)?;
+    let err = match publish_order(&cycle_pkgs) {
+        Ok(_) => return Err("expected dependency cycle error".to_string()),
+        Err(msg) => msg,
+    };
+    assert!(err.contains("dependency cycle"));
+
+    println!("release_rils_tests ok");
+    Ok(())
+}
+
+pub fn execute(matches: &Matches) -> Result<(), string> {
+    if matches.flag("self-test") {
+        return run_self_tests();
+    }
+    let allow_dirty = matches.flag("allow-dirty");
+    let publish = matches.flag("publish");
+    let plan_only = matches.flag("plan");
+
+    if allow_dirty && publish {
+        return Err("--allow-dirty cannot be combined with --publish".to_string());
+    }
+
+    let root = repository_root()?;
+    let cargo = find_command("cargo")?;
+    let git = find_command("git")?;
+    let python = find_python()?;
+
+    if !allow_dirty {
+        assert_clean_worktree(&root, &git)?;
+    }
+
+    let (target_dir, packages) = load_workspace_metadata(&root, &cargo)?;
+    let order = publish_order(&packages)?;
+    let version = workspace_version(&packages)?;
+    let artifact_dir = target_dir
+        .join("release-artifacts")
+        .join(&format!("v{}", version));
+
+    println!("Preparing Rils v{}", version);
+    println!("Publish order: {}", order.join(" -> "));
+    println!("Artifacts: {}", artifact_dir);
+
+    if plan_only {
+        return Ok(());
+    }
+
+    if fs::is_dir(&artifact_dir) {
+        fs::remove_dir_all(&artifact_dir)?;
+    }
+    fs::create_dir_all(&artifact_dir)?;
+
+    let package_script = root.join("tools").join("package-rils.py");
+
+    run_command(&root, &cargo, &["fmt", "--check"], false)?;
+    crate::generate_test_suites::sync_test_suites(true)?;
+    run_command(&root, &cargo, &["test", "--workspace"], false)?;
+    run_command(
+        &root,
+        &cargo,
+        &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+        false,
+    )?;
+    run_command(&root, &python, &["-m", "unittest", "discover", "-s", "tools/tests"], false)?;
+    run_command(
+        &root,
+        &python,
+        &[&package_script, "--expected-version", &version, "--output-dir", &artifact_dir],
+        false,
+    )?;
+
+    if publish {
+        let curl = find_command("curl")?;
+        let mut idx = 0;
+        while idx < order.len() {
+            let package = &order[idx];
+            if crate_is_available(&curl, package, &version)? {
+                println!("Skipping already published {} v{}", package, version);
+            } else {
+                run_command(&root, &cargo, &["publish", "-p", package], false)?;
+            }
+            if idx + 1 < order.len() {
+                wait_for_crate(&curl, package, &version)?;
+            }
+            idx = idx + 1;
+        }
+    }
+
+    println!("Rils release completed successfully:");
+    for entry in fs::read_dir(&artifact_dir)? {
+        let p = PathBuf::from(entry);
+        if fs::is_file(&p) {
+            if let Some(name) = p.file_name() {
+                println!("  {}", name);
+            }
+        }
+    }
+    Ok(())
+}

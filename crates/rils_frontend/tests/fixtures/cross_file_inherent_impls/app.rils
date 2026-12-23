@@ -1,0 +1,10 @@
+use crate::models::{Boxed, Counter};
+
+pub fn run() -> i32 {
+    let mut c = Counter::new(4);
+    c.bump(2);
+    let a = c.score();
+    let b = crate::models::Counter::new(5);
+    let d = Boxed::new(a + b.score());
+    *d.get()
+}

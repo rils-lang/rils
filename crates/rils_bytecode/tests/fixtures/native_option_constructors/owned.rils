@@ -1,2 +1,2 @@
 struct Item { text: string, value: i32 }
-Some(Item { text: "owned", value: 42 })
+Some(Item { text: "owned".to_string(), value: 42 })

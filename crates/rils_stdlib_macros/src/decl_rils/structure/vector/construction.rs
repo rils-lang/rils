@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) enum Input {
     Empty,
+    Capacity,
     Array,
 }
 
@@ -28,6 +29,12 @@ pub(super) fn input(method: &ImplItemFn, parameters: &[syn::Ident]) -> Option<In
     let Some(FnArg::Typed(argument)) = method.sig.inputs.first() else {
         return None;
     };
+    if method.sig.inputs.len() == 1
+        && method.sig.generics.params.is_empty()
+        && matches!(argument.ty.as_ref(), Type::Path(path) if path.path.is_ident("usize"))
+    {
+        return Some(Input::Capacity);
+    }
     let Type::Array(array) = argument.ty.as_ref() else {
         return None;
     };
@@ -72,6 +79,11 @@ pub(super) fn call(
         Input::Empty => quote! {
             super::super::sequence_access::construct_empty(arguments, &SCHEMA, context, expected, || {
                 #receiver::<#(#generics,)* rils_stdlib::storage::OwnedSequence>::#name().into_storage()
+            })
+        },
+        Input::Capacity => quote! {
+            super::super::sequence_access::construct_with_capacity(arguments, &SCHEMA, context, expected, |capacity| {
+                #receiver::<#(#generics,)* rils_stdlib::storage::OwnedSequence>::#name(capacity).into_storage()
             })
         },
         Input::Array => quote! {

@@ -33,20 +33,48 @@ impl Inferencer<'_> {
         name: &str,
         bound: bool,
     ) -> Option<Type> {
-        let (id, _) = self
+        let (id, receiver) = self
             .declaration_types
             .builtin_impl_method(target, required, name)?;
-        let method = crate::specialize_builtin_impl(id, target, name)?;
+        let method = crate::specialize_builtin_impl(id, target, required, name)?;
+        let skip = usize::from(bound && receiver.is_some());
+        let method_bounds = method
+            .generic_parameters
+            .iter()
+            .filter(|parameter| !parameter.bounds.is_empty())
+            .map(|parameter| {
+                let bounds = parameter
+                    .bounds
+                    .iter()
+                    .map(|bound| self.syntax_type(bound))
+                    .collect();
+                (
+                    parameter.name.clone(),
+                    Type::BoundVariable {
+                        name: parameter.name.clone(),
+                        bounds,
+                    },
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let bind_parameter = |ty: &Type| {
+            let ty = self.syntax_type(ty);
+            if method_bounds.is_empty() {
+                ty
+            } else {
+                ty.substitute(&method_bounds)
+            }
+        };
         Some(Type::function(
             method
                 .parameters
                 .iter()
-                .skip(usize::from(bound))
+                .skip(skip)
                 .map(|parameter| {
-                    self.syntax_type(parameter.type_annotation.as_ref().unwrap_or(&Type::Unknown))
+                    bind_parameter(parameter.type_annotation.as_ref().unwrap_or(&Type::Unknown))
                 })
                 .collect(),
-            self.syntax_type(method.return_type.as_ref().unwrap_or(&Type::Unit)),
+            bind_parameter(method.return_type.as_ref().unwrap_or(&Type::Unit)),
         ))
     }
 
@@ -86,7 +114,8 @@ impl Inferencer<'_> {
                 *actual = Self::callback_argument_type(expected, actual);
             }
         }
-        function_call_result(&function, &arguments)
+        let result = function_call_result(&function, &arguments);
+        self.declaration_types.resolve_canonical(&result)
     }
 
     /// Instantiate a callback's own generic parameters in a separate scope
@@ -121,17 +150,76 @@ impl Inferencer<'_> {
     }
 
     pub(super) fn trait_call_type(&self, callee: &Expr, arguments: &[Type]) -> Option<Type> {
-        let Expr::Path { segments, .. } = callee else {
-            return None;
+        let (segments, owner_arguments) = match callee {
+            Expr::Path { segments, .. } => (segments, &[][..]),
+            Expr::GenericPath {
+                segments,
+                owner_arguments,
+                ..
+            } => (segments, owner_arguments.as_slice()),
+            _ => return None,
         };
         let (method, owner) = segments.split_last()?;
         let owner = owner.join("::");
-        let required = self
-            .declaration_types
-            .resolve(&Type::named(&owner), &self.module_path);
+        let required = self.declaration_types.resolve(
+            &Type::Named {
+                name: owner.clone(),
+                arguments: owner_arguments
+                    .iter()
+                    .map(|ty| self.syntax_type(ty))
+                    .collect(),
+            },
+            &self.module_path,
+        );
         let Type::Named { name, .. } = &required else {
             return None;
         };
+        if self
+            .declaration_types
+            .trait_receiver_mode(&required, method)
+            .is_none()
+        {
+            self.declaration_types.trait_parameters(name)?;
+            let signature = self
+                .declaration_types
+                .trait_member_type(&required, &Type::Unknown, method)
+                .or_else(|| {
+                    crate::standard_library::builtin_trait_name(name).and_then(|trait_name| {
+                        crate::standard_library::builtin_trait_member_type(
+                            trait_name,
+                            &Type::Unknown,
+                            method,
+                        )
+                    })
+                })?;
+            let Type::Function {
+                parameters: Some(parameters),
+                return_type,
+            } = signature
+            else {
+                return None;
+            };
+            if parameters.len() != arguments.len() {
+                return None;
+            }
+            let mut subs = HashMap::new();
+            for (expected, actual) in parameters.iter().zip(arguments) {
+                infer_type_variables(expected, actual, &mut subs);
+            }
+            let params = parameters
+                .into_iter()
+                .map(|ty| {
+                    map_type(&ty.substitute(&subs), &mut |ty| {
+                        matches!(ty, Type::Variable(_) | Type::Associated { .. })
+                            .then_some(Type::Unknown)
+                    })
+                })
+                .collect();
+            let ret = map_type(&return_type.substitute(&subs), &mut |ty| {
+                matches!(ty, Type::Variable(_) | Type::Associated { .. }).then_some(Type::Unknown)
+            });
+            return Some(Type::function(params, ret));
+        }
         let target =
             self.declaration_types
                 .trait_call_self(&required, method, arguments.first()?)?;
@@ -155,10 +243,21 @@ impl Inferencer<'_> {
         let declaration =
             rils_builtins::builtin(crate::standard_library::builtin_trait_name(name)?)?;
         let receiver_mode = declaration.member(method)?.receiver?;
+        let mut member_signature =
+            crate::standard_library::builtin_trait_member_type(declaration.path, target, method)?;
+        if declaration.path == "Iterator"
+            && let Some(inner) = crate::standard_library::iterator_copied_or_cloned_item(
+                &self.declaration_types,
+                target,
+                method,
+            )
+        {
+            member_signature = member_signature.substitute(&HashMap::from([("T".into(), inner)]));
+        }
         let Type::Function {
             parameters: Some(mut parameters),
             return_type,
-        } = crate::standard_library::builtin_trait_member_type(declaration.path, target, method)?
+        } = member_signature
         else {
             return None;
         };
@@ -217,6 +316,103 @@ impl Inferencer<'_> {
         }))
     }
 
+    pub(super) fn associated_trait_call_type(
+        &mut self,
+        callee: &Expr,
+        arguments: &[Type],
+    ) -> Option<Type> {
+        self.associated_trait_call_type_with_result(callee, arguments, None)
+    }
+
+    pub(super) fn associated_trait_call_type_with_result(
+        &mut self,
+        callee: &Expr,
+        arguments: &[Type],
+        expected: Option<&Type>,
+    ) -> Option<Type> {
+        let (segments, owner_arguments, method_arguments) = match callee {
+            Expr::Path { segments, .. } => (segments, &[][..], &[][..]),
+            Expr::GenericPath {
+                segments,
+                owner_arguments,
+                arguments,
+                ..
+            } => (segments, owner_arguments.as_slice(), arguments.as_slice()),
+            _ => return None,
+        };
+        let segments = self
+            .host_types
+            .resolved_expression_path(callee)
+            .unwrap_or(segments);
+        let member = segments.last()?;
+        let mut owner =
+            self.with_parameter_bounds(&self.associated_owner(segments, owner_arguments)?);
+        if let Type::Named { name, arguments } = &mut owner {
+            if self.declaration_types.trait_parameters(name).is_some() {
+                return None;
+            }
+            if arguments.is_empty() {
+                if let Some(parameters) = self.declaration_types.type_parameter_names(name) {
+                    arguments.extend(
+                        parameters
+                            .into_iter()
+                            .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                    );
+                } else if let Some(definition) = self.types.get(name) {
+                    arguments.extend(
+                        definition
+                            .generic_parameters
+                            .iter()
+                            .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                    );
+                } else if let Some(builtin) =
+                    crate::standard_library::builtin_named_declaration(name)
+                {
+                    arguments.extend(
+                        builtin
+                            .type_parameters
+                            .iter()
+                            .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                    );
+                }
+            }
+        }
+        let mut candidates = self
+            .declaration_types
+            .associated_trait_call_candidates(&owner, member, arguments, expected);
+        if candidates.is_empty() || candidates.len() > 1 {
+            let fixed_arguments = arguments
+                .iter()
+                .map(|ty| self.resolve_type(ty))
+                .collect::<Vec<_>>();
+            if fixed_arguments != arguments {
+                candidates = self.declaration_types.associated_trait_call_candidates(
+                    &owner,
+                    member,
+                    &fixed_arguments,
+                    expected,
+                );
+            }
+        }
+        let [(_, required, signature)] = candidates.as_slice() else {
+            return None;
+        };
+        let mut signature = signature.clone();
+        if !method_arguments.is_empty()
+            && let Some(params) = self
+                .declaration_types
+                .trait_method_parameters(required, member)
+        {
+            let subs = params
+                .iter()
+                .map(|p| p.name.clone())
+                .zip(method_arguments.iter().map(|ty| self.syntax_type(ty)))
+                .collect();
+            signature = signature.substitute(&subs);
+        }
+        Some(signature)
+    }
+
     pub(super) fn constrained_member_call_type(
         &mut self,
         callee: &Expr,
@@ -237,7 +433,7 @@ impl Inferencer<'_> {
         let mut candidates = self
             .declaration_types
             .member_call_candidates(&target, name, arguments);
-        if candidates.is_empty() {
+        if candidates.is_empty() || candidates.len() > 1 {
             let fixed_target = self.resolve_type(&target);
             let fixed_arguments = arguments
                 .iter()
@@ -254,7 +450,7 @@ impl Inferencer<'_> {
                 }
             }
         }
-        let [
+        if let [
             (
                 _,
                 Type::Function {
@@ -263,13 +459,34 @@ impl Inferencer<'_> {
                 },
             ),
         ] = candidates.as_slice()
-        else {
-            return None;
-        };
-        Some(Type::function(
-            parameters.get(1..)?.to_vec(),
-            (**return_type).clone(),
-        ))
+        {
+            return Some(Type::function(
+                parameters.get(1..)?.to_vec(),
+                (**return_type).clone(),
+            ));
+        }
+        if arguments.is_empty()
+            && matches!(name.as_str(), "into" | "try_into")
+            && !self.declaration_types.has_field(&target, name)
+            && !self.declaration_types.has_inherent_method(&target, name)
+        {
+            let has_other_satisfied = self
+                .declaration_types
+                .member_candidates(&target, name)
+                .is_some_and(|list| {
+                    list.iter()
+                        .any(|(_, status)| *status == crate::semantic::TraitObligation::Satisfied)
+                });
+            if !has_other_satisfied {
+                let ret = if name == "try_into" {
+                    Type::Result(Box::new(Type::Unknown), Box::new(Type::Unknown))
+                } else {
+                    Type::Unknown
+                };
+                return Some(Type::function(Vec::new(), ret));
+            }
+        }
+        None
     }
 
     pub(super) fn partial_member_call_type(
@@ -346,6 +563,18 @@ pub(super) fn map_type(ty: &Type, replace: &mut impl FnMut(&Type) -> Option<Type
         Type::Named { name, arguments } => Type::Named {
             name: name.clone(),
             arguments: arguments.iter().map(|ty| map_type(ty, replace)).collect(),
+        },
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => Type::ConstrainedTrait {
+            name: name.clone(),
+            arguments: arguments.iter().map(|ty| map_type(ty, replace)).collect(),
+            bindings: bindings
+                .iter()
+                .map(|(item, ty)| (item.clone(), map_type(ty, replace)))
+                .collect(),
         },
         Type::Associated {
             base,

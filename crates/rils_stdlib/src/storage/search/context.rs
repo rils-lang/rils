@@ -18,6 +18,7 @@ impl<C: NativeCallContext> SequenceSearch<C::Value> for SearchAccess<'_, C> {
     type SearchOutput = Result<bool, C::Error>;
 
     fn contains(&self, value: &C::Value) -> Self::SearchOutput {
+        let window = self.context.borrow().slice_window(self.owner)?;
         let (length, array) = self.context.borrow().read(self.owner, |read| {
             let NativeRead::View(view) = read else {
                 return Err("sequence search requires indexed native storage".into());
@@ -29,7 +30,8 @@ impl<C: NativeCallContext> SequenceSearch<C::Value> for SearchAccess<'_, C> {
                 matches!(layout.rils_type(), Type::Array { .. }),
             ))
         })?;
-        for index in 0..length {
+        let (start, end) = window.unwrap_or((0, length));
+        for index in start..end {
             let mut context = self.context.borrow_mut();
             let step = if array {
                 DynamicPathStep::Field(index)

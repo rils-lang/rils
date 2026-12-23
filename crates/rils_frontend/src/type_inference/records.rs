@@ -38,9 +38,17 @@ impl Inferencer<'_> {
             Expr::Path { segments, .. } => self.variant_owner(segments, &[]),
             Expr::GenericPath {
                 segments,
+                owner_arguments,
                 arguments,
                 ..
-            } => self.variant_owner(segments, arguments),
+            } => self.variant_owner(
+                segments,
+                if segments.len() == 1 {
+                    arguments
+                } else {
+                    owner_arguments
+                },
+            ),
             _ => None,
         }
     }
@@ -92,6 +100,18 @@ impl Inferencer<'_> {
             .collect::<HashMap<_, _>>();
         for (field, actual) in fields.iter().zip(actual) {
             infer_type_variables(field, actual, &mut substitutions);
+        }
+        if let Some((parameters, decl_module)) =
+            self.declaration_types.declared_type_parameters(&name)
+        {
+            let _ = crate::semantic::infer_callable_generics(
+                parameters,
+                &mut substitutions,
+                |bound, known| {
+                    self.declaration_types
+                        .resolve(&bound.substitute(known), decl_module)
+                },
+            );
         }
         for (field, argument) in fields.iter().zip(arguments) {
             self.apply_expected_type(argument, &field.substitute(&substitutions));
@@ -179,6 +199,18 @@ impl Inferencer<'_> {
             if let Some(expected) = declared_fields.get(field) {
                 infer_type_variables(expected, &actual, &mut substitutions);
             }
+        }
+        if let Some((parameters, decl_module)) =
+            self.declaration_types.declared_type_parameters(&name)
+        {
+            let _ = crate::semantic::infer_callable_generics(
+                parameters,
+                &mut substitutions,
+                |bound, known| {
+                    self.declaration_types
+                        .resolve(&bound.substitute(known), decl_module)
+                },
+            );
         }
         for field in fields {
             if let Some(expected) = declared_fields.get(&field.name) {

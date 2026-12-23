@@ -8,14 +8,47 @@ impl Checker<'_> {
             self.declaration_types
                 .field_access(owner, name, &self.module_path, span.source)
         {
-            let reason = match &visibility {
-                crate::ast::Visibility::Private => "private".to_string(),
-                crate::ast::Visibility::Restricted(crate::ast::VisibilityScope::Crate) => {
-                    "restricted to its declaring package".into()
-                }
-                _ => format!("restricted by `{visibility}`"),
-            };
+            let reason = visibility_reason(&visibility);
             self.visibility_error(format!("field `{name}` of `{owner}` is {reason}"), span);
+        }
+    }
+
+    pub(super) fn check_inherent_method_access(&mut self, owner: &Type, name: &str, span: Span) {
+        if let Some((visibility, false)) = self.declaration_types.inherent_method_access(
+            owner,
+            name,
+            &self.module_path,
+            span.source,
+        ) {
+            let reason = visibility_reason(&visibility);
+            self.visibility_error(format!("method `{name}` of `{owner}` is {reason}"), span);
+        }
+    }
+
+    pub(super) fn check_inherent_associated_method_access(
+        &mut self,
+        segments: &[String],
+        owner_arguments: &[Type],
+        span: Span,
+    ) {
+        let Some((member, owner_segments)) = segments.split_last() else {
+            return;
+        };
+        if owner_segments.is_empty() {
+            return;
+        }
+        let owner = self.syntax_type(&Type::Named {
+            name: owner_segments.join("::"),
+            arguments: owner_arguments.to_vec(),
+        });
+        if let Some((visibility, false)) = self.declaration_types.inherent_associated_method_access(
+            &owner,
+            member,
+            &self.module_path,
+            span.source,
+        ) {
+            let reason = visibility_reason(&visibility);
+            self.visibility_error(format!("method `{member}` of `{owner}` is {reason}"), span);
         }
     }
 
@@ -35,6 +68,17 @@ impl Checker<'_> {
                 );
                 for ((name, child), span) in fields.iter().zip(field_spans) {
                     self.check_field_access(&owner, name, *span);
+                    self.check_pattern_fields(child);
+                }
+            }
+            Pattern::At { pattern, .. } => self.check_pattern_fields(pattern),
+            Pattern::Or { patterns, .. } => {
+                for child in patterns {
+                    self.check_pattern_fields(child);
+                }
+            }
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for child in elements {
                     self.check_pattern_fields(child);
                 }
             }
@@ -64,6 +108,20 @@ impl Checker<'_> {
     }
 
     pub(super) fn check_type_path_visibility(&mut self, name: &str, span: Span) {
+        let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+        if let Some(dep) = self
+            .declaration_types
+            .packages
+            .external_package_via_crate(&self.module_path, &segments)
+        {
+            self.visibility_error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                span,
+            );
+            return;
+        }
         if let Some(path) = self
             .declaration_types
             .inaccessible_type_path(name, &self.module_path)
@@ -72,7 +130,16 @@ impl Checker<'_> {
         }
     }
 
-    fn check_type_visibility(&mut self, ty: &Type, span: Span) {
+    pub(super) fn check_type_visibility(&mut self, ty: &Type, span: Span) {
+        if let Some(dep) = self.external_package_type_via_crate(ty) {
+            self.visibility_error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                span,
+            );
+            return;
+        }
         self.check_type_application(ty, span);
         if let Some(message) = self
             .declaration_types
@@ -87,6 +154,98 @@ impl Checker<'_> {
             .inaccessible_type(ty, &self.module_path)
         {
             self.visibility_error(format!("type path `{path}` is private"), span);
+        }
+    }
+
+    fn external_package_type_via_crate(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Named { name, arguments } => {
+                let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+                if let Some(dep) = self
+                    .declaration_types
+                    .packages
+                    .external_package_via_crate(&self.module_path, &segments)
+                {
+                    return Some(dep.to_owned());
+                }
+                arguments
+                    .iter()
+                    .find_map(|arg| self.external_package_type_via_crate(arg))
+            }
+            Type::Option(inner)
+            | Type::Slice(inner)
+            | Type::Array { element: inner, .. }
+            | Type::ArrayParameter { element: inner, .. }
+            | Type::Reference { inner, .. } => self.external_package_type_via_crate(inner),
+            Type::Result(ok, err) => self
+                .external_package_type_via_crate(ok)
+                .or_else(|| self.external_package_type_via_crate(err)),
+            Type::Tuple(items) => items
+                .iter()
+                .find_map(|item| self.external_package_type_via_crate(item)),
+            Type::Function {
+                parameters,
+                return_type,
+            } => parameters
+                .iter()
+                .flatten()
+                .find_map(|param| self.external_package_type_via_crate(param))
+                .or_else(|| self.external_package_type_via_crate(return_type)),
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => {
+                let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
+                if let Some(dep) = self
+                    .declaration_types
+                    .packages
+                    .external_package_via_crate(&self.module_path, &segments)
+                {
+                    return Some(dep.to_owned());
+                }
+                arguments
+                    .iter()
+                    .find_map(|arg| self.external_package_type_via_crate(arg))
+                    .or_else(|| {
+                        bindings
+                            .iter()
+                            .find_map(|(_, ty)| self.external_package_type_via_crate(ty))
+                    })
+            }
+            Type::Associated {
+                base,
+                trait_name,
+                trait_arguments,
+                arguments,
+                ..
+            } => {
+                if let Some(trait_name) = trait_name {
+                    let segments = trait_name
+                        .split("::")
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
+                    if let Some(dep) = self
+                        .declaration_types
+                        .packages
+                        .external_package_via_crate(&self.module_path, &segments)
+                    {
+                        return Some(dep.to_owned());
+                    }
+                }
+                self.external_package_type_via_crate(base)
+                    .or_else(|| {
+                        trait_arguments
+                            .iter()
+                            .find_map(|arg| self.external_package_type_via_crate(arg))
+                    })
+                    .or_else(|| {
+                        arguments
+                            .iter()
+                            .find_map(|arg| self.external_package_type_via_crate(arg))
+                    })
+            }
+            _ => None,
         }
     }
 
@@ -108,6 +267,16 @@ impl Checker<'_> {
         if let Stmt::Struct { fields, .. } = statement {
             for field in fields {
                 check_scope(&field.visibility, field.span);
+            }
+        }
+        if let Stmt::Impl {
+            trait_name: None,
+            methods,
+            ..
+        } = statement
+        {
+            for method in methods {
+                check_scope(&method.visibility, method.span);
             }
         }
         let mut types = Vec::new();
@@ -230,5 +399,15 @@ impl Checker<'_> {
         for (ty, span) in types {
             self.check_type_visibility(ty, span);
         }
+    }
+}
+
+fn visibility_reason(visibility: &crate::ast::Visibility) -> String {
+    match visibility {
+        crate::ast::Visibility::Private => "private".to_string(),
+        crate::ast::Visibility::Restricted(crate::ast::VisibilityScope::Crate) => {
+            "restricted to its declaring package".into()
+        }
+        _ => format!("restricted by `{visibility}`"),
     }
 }

@@ -8,6 +8,7 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        self.check_std_capability(&function.name, span)?;
         check_arity(
             &function.name,
             function.min_arity,
@@ -21,8 +22,8 @@ impl Interpreter {
             arguments,
             |value, spec| self.format_value(value, spec, span),
         )?;
-        let value =
-            (function.function)(arguments).map_err(|message| RuntimeError::new(message, span))?;
+        let value = (function.function)(arguments)
+            .map_err(|message| self.native_error(&function.name, message, span))?;
         validate_native_return(function.signature.as_ref(), value, span, &function.name)
     }
 }

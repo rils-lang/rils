@@ -7,9 +7,12 @@ use std::collections::HashMap;
 pub(super) enum Form {
     Unit,
     Tuple,
+    TupleLiteral,
+    Array,
     Record,
 }
 
+#[derive(Clone)]
 pub(super) struct Constructor {
     pub name: String,
     pub form: Form,
@@ -29,6 +32,14 @@ impl Constructor {
         match self.form {
             Form::Unit => self.name.clone(),
             Form::Tuple => format!("{}({})", self.name, arguments.join(", ")),
+            Form::TupleLiteral => {
+                if arguments.len() == 1 {
+                    format!("({},)", arguments[0])
+                } else {
+                    format!("({})", arguments.join(", "))
+                }
+            }
+            Form::Array => format!("[{}]", arguments.join(", ")),
             Form::Record => {
                 let fields = self
                     .fields
@@ -42,6 +53,7 @@ impl Constructor {
     }
 }
 
+#[derive(Clone)]
 pub(super) enum Cover {
     Any,
     Case(Constructor, Vec<Cover>),
@@ -87,6 +99,18 @@ pub(super) struct MatchCoverage {
 }
 
 impl MatchCoverage {
+    pub(super) fn is_reachable(&self, checker: &Checker<'_>, pattern: &Cover, ty: &Type) -> bool {
+        if self.catch_all {
+            return false;
+        }
+        match pattern {
+            Cover::Case(ctor, fields) => self.uncovered_fields(checker, ctor, fields).is_some(),
+            Cover::Any => !self
+                .missing(checker, ty)
+                .is_some_and(|missing| missing.is_empty()),
+        }
+    }
+
     pub(super) fn insert(&mut self, checker: &Checker<'_>, pattern: Cover, ty: &Type) -> bool {
         if self.catch_all {
             return false;

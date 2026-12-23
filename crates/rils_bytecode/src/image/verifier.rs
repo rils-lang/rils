@@ -3,7 +3,21 @@ use super::*;
 mod construction;
 mod copy;
 mod module_bindings;
-mod patterns;
+
+impl RuntimeType {
+    /// Only a verified standard declaration may use a native payload projection.
+    pub(in crate::image) fn native_pattern_branch(
+        types: &[Self],
+        owner: usize,
+        index: usize,
+    ) -> Option<rils_builtins::SumBranch> {
+        let Self::Enum(decl) = types.get(owner)? else {
+            return None;
+        };
+        rils_frontend::standard_library::BuiltinEnumDeclaration::named(&decl.name)?
+            .native_branch(index)
+    }
+}
 
 impl BytecodeModule {
     pub(super) fn verify(&self) -> Result<(), BytecodeError> {
@@ -73,15 +87,16 @@ impl BytecodeModule {
             let valid_callback = expected
                 .as_ref()
                 .is_some_and(|erased| import.valid_callback_specialization(erased));
+            let matches_erased = expected
+                .as_ref()
+                .is_some_and(|erased| import.matches_erased(erased));
             if self.native_imports[..index]
                 .iter()
                 .any(|previous| previous == import)
                 || !self.valid_signature(&import.signature)
                 || (declared_self_factory && !specialized_self_factory)
                 || (rils_builtins::requires_native_callback(&import.symbol) && !valid_callback)
-                || (expected.as_ref() != Some(&import.signature)
-                    && !specialized_self_factory
-                    && !valid_callback)
+                || (!matches_erased && !specialized_self_factory && !valid_callback)
             {
                 return Err(BytecodeError::new(
                     format!("invalid native import `{}`", import.symbol),
@@ -161,11 +176,10 @@ impl BytecodeModule {
                             || self.functions[*function]
                                 .parameter_types
                                 .iter()
-                                .any(|ty| !ty.as_ref().is_some_and(Type::is_concrete_type))
+                                .any(|ty| !ty.is_concrete_type())
                             || self.functions[*function]
                                 .parameter_types
                                 .first()
-                                .and_then(Option::as_ref)
                                 .is_none_or(|receiver| {
                                     let owner = match receiver {
                                         Type::Reference { inner, .. } => inner.as_ref(),
@@ -213,6 +227,8 @@ impl BytecodeModule {
             ));
         }
         if function.instructions.is_empty()
+            || function.register_types.len() != function.register_count
+            || function.local_types.len() != function.local_count
             || function.parameter_types.len() != function.parameter_count
             || function.parameter_capabilities.len() != function.parameter_count
             || function.parameter_count + function.capture_count > function.local_count
@@ -220,6 +236,23 @@ impl BytecodeModule {
         {
             return Err(BytecodeError::new(
                 format!("function `{}` has an invalid frame layout", function.name),
+                function.span,
+            ));
+        }
+        if !function
+            .captured_locals
+            .iter()
+            .all(|&local| local < function.local_count)
+            || function
+                .captured_locals
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+        {
+            return Err(BytecodeError::new(
+                format!(
+                    "function `{}` has an invalid captured local set",
+                    function.name
+                ),
                 function.span,
             ));
         }
@@ -231,15 +264,13 @@ impl BytecodeModule {
             .zip(&function.parameter_types)
             .any(|(kind, ty)| {
                 kind.is_some()
-                    && !ty.as_ref().is_some_and(|ty| {
-                        matches!(
-                            ty,
-                            Type::Function {
-                                parameters: Some(_),
-                                ..
-                            }
-                        ) && ty.is_concrete_type()
-                    })
+                    && !(matches!(
+                        ty,
+                        Type::Function {
+                            parameters: Some(_),
+                            ..
+                        }
+                    ) && ty.is_concrete_type())
             })
         {
             return Err(BytecodeError::new(
@@ -250,15 +281,22 @@ impl BytecodeModule {
         if !function
             .parameter_types
             .iter()
-            .flatten()
-            .all(|ty| self.valid_type(ty))
-            || !function
-                .return_type
-                .as_ref()
-                .is_none_or(|ty| self.valid_type(ty))
+            .chain(&function.local_types)
+            .chain(&function.register_types)
+            .chain(std::iter::once(&function.return_type))
+            .all(|ty| self.valid_type(ty) && ty.is_concrete_type())
         {
             return Err(BytecodeError::new(
                 "invalid function signature type",
+                function.span,
+            ));
+        }
+        if function.parameter_types
+            != function.local_types
+                [function.capture_count..function.capture_count + function.parameter_count]
+        {
+            return Err(BytecodeError::new(
+                "function parameter types do not match local frame types",
                 function.span,
             ));
         }
@@ -273,7 +311,9 @@ impl BytecodeModule {
                             BytecodeProjection::RecordField { type_id, index } => {
                                 !matches!(self.types.get(*type_id), Some(RuntimeType::Struct(definition)) if *index < definition.fields.len())
                             }
-                            BytecodeProjection::Field(_) => false,
+                            BytecodeProjection::TupleField(_)
+                            | BytecodeProjection::Field(_)
+                            | BytecodeProjection::Deref => false,
                         }
                     })
             };
@@ -340,6 +380,67 @@ impl BytecodeModule {
                         ));
                     }
                 }
+                Instruction::CoerceStr {
+                    destination,
+                    source,
+                } => {
+                    if invalid_register(*destination)
+                        || invalid_register(*source)
+                        || function.register_types[*destination] != Type::str_ref()
+                        || !matches!(
+                            &function.register_types[*source],
+                            Type::Reference { inner, .. }
+                                if crate::types::is_str_coercible_owner(inner)
+                        )
+                    {
+                        return Err(BytecodeError::new(
+                            "invalid string slice coercion operands",
+                            instruction.span,
+                        ));
+                    }
+                }
+                Instruction::CoerceSlice {
+                    destination,
+                    source,
+                    mutable,
+                } => {
+                    let valid = !invalid_register(*destination)
+                        && !invalid_register(*source)
+                        && match (
+                            &function.register_types[*destination],
+                            &function.register_types[*source],
+                        ) {
+                            (
+                                Type::Reference {
+                                    mutable: dst_mut,
+                                    inner: dst_inner,
+                                },
+                                Type::Reference {
+                                    mutable: src_mut,
+                                    inner: src_inner,
+                                },
+                            ) if *dst_mut == *mutable && (!*mutable || *src_mut) => {
+                                match (dst_inner.as_ref(), src_inner.as_ref()) {
+                                    (Type::Slice(dst_elem), Type::Array { element, .. }) => {
+                                        dst_elem == element
+                                    }
+                                    (Type::Slice(dst_elem), Type::Named { name, arguments })
+                                        if name == "Vec" && arguments.len() == 1 =>
+                                    {
+                                        dst_elem.as_ref() == &arguments[0]
+                                    }
+                                    _ => false,
+                                }
+                            }
+                            _ => false,
+                        };
+                    if !valid {
+                        return Err(BytecodeError::new(
+                            "invalid slice coercion operands",
+                            instruction.span,
+                        ));
+                    }
+                }
                 Instruction::CreateClosure {
                     destination,
                     function: callee,
@@ -391,16 +492,12 @@ impl BytecodeModule {
                 Instruction::InitLocal {
                     local,
                     source,
-                    type_annotation,
                     module_slot,
                 } => {
                     if *local >= function.local_count
                         || (module_slot.is_some() && !is_entry)
                         || (module_slot.is_none() && reserved.contains(local))
                         || invalid_register(*source)
-                        || type_annotation
-                            .as_ref()
-                            .is_some_and(|ty| !self.valid_type(ty))
                     {
                         return Err(BytecodeError::new(
                             "invalid local initialization operands",
@@ -408,24 +505,17 @@ impl BytecodeModule {
                         ));
                     }
                 }
-                Instruction::ApplyStorage {
-                    destination,
-                    source,
-                    expected,
-                } => {
-                    if invalid_register(*destination)
-                        || invalid_register(*source)
-                        || !self.valid_type(expected)
-                    {
-                        return Err(BytecodeError::new(
-                            "invalid storage conversion operands",
-                            instruction.span,
-                        ));
-                    }
-                }
                 Instruction::DropLocal { local } => {
                     if *local >= function.local_count || reserved.contains(local) {
                         return Err(BytecodeError::new("invalid local drop", instruction.span));
+                    }
+                }
+                Instruction::DropRegister { register } => {
+                    if invalid_register(*register) {
+                        return Err(BytecodeError::new(
+                            "invalid register drop",
+                            instruction.span,
+                        ));
                     }
                 }
                 Instruction::BorrowLocal {
@@ -478,17 +568,6 @@ impl BytecodeModule {
                         ));
                     }
                 }
-                Instruction::Move {
-                    destination,
-                    source,
-                } => {
-                    if invalid_register(*destination) || invalid_register(*source) {
-                        return Err(BytecodeError::new(
-                            "invalid register move operands",
-                            instruction.span,
-                        ));
-                    }
-                }
                 Instruction::Unary {
                     destination,
                     operand,
@@ -497,6 +576,37 @@ impl BytecodeModule {
                     if invalid_register(*destination) || invalid_register(*operand) {
                         return Err(BytecodeError::new(
                             "invalid unary operands",
+                            instruction.span,
+                        ));
+                    }
+                }
+                Instruction::NumericUnary {
+                    destination,
+                    operator,
+                    operand,
+                    kind,
+                } => {
+                    let valid_combo = matches!(
+                        (operator, kind),
+                        (
+                            UnaryOp::Negate,
+                            MirNumericUnaryKind::Integer(
+                                IntegerType::I8
+                                    | IntegerType::I16
+                                    | IntegerType::I32
+                                    | IntegerType::I64
+                                    | IntegerType::I128
+                                    | IntegerType::Isize,
+                            ) | MirNumericUnaryKind::Float(_),
+                        ) | (
+                            UnaryOp::Not,
+                            MirNumericUnaryKind::Bool | MirNumericUnaryKind::Integer(_),
+                        )
+                    );
+                    if invalid_register(*destination) || invalid_register(*operand) || !valid_combo
+                    {
+                        return Err(BytecodeError::new(
+                            "invalid numeric unary operands",
                             instruction.span,
                         ));
                     }
@@ -541,6 +651,36 @@ impl BytecodeModule {
                     {
                         return Err(BytecodeError::new(
                             "invalid integer binary operands",
+                            instruction.span,
+                        ));
+                    }
+                }
+                Instruction::FloatBinary {
+                    destination,
+                    left,
+                    operator,
+                    right,
+                    ..
+                } => {
+                    if invalid_register(*destination)
+                        || invalid_register(*left)
+                        || invalid_register(*right)
+                    {
+                        return Err(BytecodeError::new(
+                            "invalid float binary operands",
+                            instruction.span,
+                        ));
+                    }
+                    if matches!(
+                        operator,
+                        BinaryOp::BitAnd
+                            | BinaryOp::BitOr
+                            | BinaryOp::BitXor
+                            | BinaryOp::ShiftLeft
+                            | BinaryOp::ShiftRight
+                    ) {
+                        return Err(BytecodeError::new(
+                            "invalid float binary operator",
                             instruction.span,
                         ));
                     }
@@ -697,7 +837,7 @@ impl BytecodeModule {
                             instruction.span,
                         ));
                     }
-                    if !item_type.is_type_witness() {
+                    if !self.valid_type(item_type) || !item_type.is_concrete_type() {
                         return Err(BytecodeError::new(
                             "invalid None item type",
                             instruction.span,
@@ -715,7 +855,7 @@ impl BytecodeModule {
                             instruction.span,
                         ));
                     }
-                    if !item_type.is_type_witness() {
+                    if !self.valid_type(item_type) || !item_type.is_concrete_type() {
                         return Err(BytecodeError::new(
                             "invalid Some item type",
                             instruction.span,
@@ -738,7 +878,9 @@ impl BytecodeModule {
                             instruction.span,
                         ));
                     }
-                    if !matches!(result_type, Type::Result(_, _)) || !result_type.is_type_witness()
+                    if !matches!(result_type, Type::Result(_, _))
+                        || !self.valid_type(result_type)
+                        || !result_type.is_concrete_type()
                     {
                         return Err(BytecodeError::new(
                             "invalid Result construction type",
@@ -757,32 +899,94 @@ impl BytecodeModule {
                         ));
                     }
                 }
-                Instruction::MatchPattern {
-                    bind,
+                Instruction::ReadTag {
                     destination,
                     source,
-                    pattern,
+                    type_id,
                 } => {
                     if invalid_register(*destination)
                         || invalid_register(*source)
-                        || !self.pattern_valid(pattern, &|local| {
-                            local < function.local_count && (!*bind || !reserved.contains(&local))
-                        })
+                        || !matches!(self.types.get(*type_id), Some(RuntimeType::Enum(_)))
                     {
                         return Err(BytecodeError::new(
-                            "invalid pattern match operands",
+                            "invalid read tag operands",
                             instruction.span,
                         ));
                     }
                 }
-                Instruction::BindPattern { source, pattern } => {
-                    if invalid_register(*source)
-                        || !self.pattern_valid(pattern, &|local| {
-                            local < function.local_count && !reserved.contains(&local)
-                        })
+                Instruction::ProjectField {
+                    destination,
+                    source,
+                    type_id,
+                    variant,
+                    field,
+                    ..
+                } => {
+                    if invalid_register(*destination)
+                        || invalid_register(*source)
+                        || !self.valid_projected_field(*type_id, *variant, *field)
                     {
                         return Err(BytecodeError::new(
-                            "invalid pattern binding operands",
+                            "invalid field projection operands",
+                            instruction.span,
+                        ));
+                    }
+                }
+                Instruction::ProjectElement {
+                    destination,
+                    source,
+                    index,
+                    access,
+                } => {
+                    fn element_type(aggregate: &Type, index: usize) -> Option<&Type> {
+                        match aggregate {
+                            Type::Tuple(elements) => elements.get(index),
+                            Type::Array { element, length } if index < *length => {
+                                Some(element.as_ref())
+                            }
+                            _ => None,
+                        }
+                    }
+                    let valid = !invalid_register(*destination) && !invalid_register(*source) && {
+                        let dst_ty = &function.register_types[*destination];
+                        match (&function.register_types[*source], *access) {
+                            (Type::Reference { inner, .. }, MirFieldAccess::BorrowShared) => {
+                                element_type(inner, *index).is_some_and(|elem| {
+                                    matches!(
+                                        dst_ty,
+                                        Type::Reference {
+                                            mutable: false,
+                                            inner: dst_inner
+                                        } if dst_inner.as_ref() == elem
+                                    )
+                                })
+                            }
+                            (
+                                Type::Reference {
+                                    mutable: true,
+                                    inner,
+                                },
+                                MirFieldAccess::BorrowMut,
+                            ) => element_type(inner, *index).is_some_and(|elem| {
+                                matches!(
+                                    dst_ty,
+                                    Type::Reference {
+                                        mutable: true,
+                                        inner: dst_inner
+                                    } if dst_inner.as_ref() == elem
+                                )
+                            }),
+                            (src_ty, MirFieldAccess::Move)
+                                if !matches!(src_ty, Type::Reference { .. }) =>
+                            {
+                                element_type(src_ty, *index).is_some_and(|elem| dst_ty == elem)
+                            }
+                            _ => false,
+                        }
+                    };
+                    if !valid {
+                        return Err(BytecodeError::new(
+                            "invalid element projection operands",
                             instruction.span,
                         ));
                     }
@@ -806,6 +1010,23 @@ impl BytecodeModule {
                     {
                         return Err(BytecodeError::new(
                             "invalid branch operands",
+                            instruction.span,
+                        ));
+                    }
+                }
+                Instruction::SwitchTag {
+                    tag,
+                    targets,
+                    default,
+                } => {
+                    if invalid_register(*tag)
+                        || *default >= function.instructions.len()
+                        || targets
+                            .iter()
+                            .any(|&(_, target)| target >= function.instructions.len())
+                    {
+                        return Err(BytecodeError::new(
+                            "invalid switch tag operands",
                             instruction.span,
                         ));
                     }
@@ -892,10 +1113,14 @@ impl BytecodeModule {
         match ty {
             Type::IntegerVariable(span) | Type::FloatVariable(span) => self.valid_span(*span),
             Type::Tuple(elements) => elements.iter().all(|element| self.valid_type(element)),
+            Type::Str => false,
+            Type::Reference { mutable, inner } => match inner.as_ref() {
+                Type::Str => !*mutable,
+                other => self.valid_type(other),
+            },
             Type::Array { element, .. }
             | Type::ArrayParameter { element, .. }
             | Type::Slice(element)
-            | Type::Reference { inner: element, .. }
             | Type::Option(element) => self.valid_type(element),
             Type::Function {
                 parameters,

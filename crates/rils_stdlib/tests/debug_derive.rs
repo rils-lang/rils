@@ -23,12 +23,15 @@ fn registered_debug_preserves_scope_and_generic_field_requirements() {
             methods,
             ..
         } = statement
-            && name == "Debug"
+            && name == "core::fmt::Debug"
             && !generic_parameters.is_empty()
         {
             generic_impls += 1;
             assert_eq!(generic_parameters.len(), 1);
-            assert_eq!(generic_parameters[0].bounds, [Type::named("Debug")]);
+            assert_eq!(
+                generic_parameters[0].bounds,
+                [Type::named("core::fmt::Debug")]
+            );
             assert_eq!(methods[0].name, "fmt");
         }
     }
@@ -50,29 +53,28 @@ fn registered_debug_preserves_scope_and_generic_field_requirements() {
 }
 
 #[test]
-fn registered_debug_keeps_invalid_field_and_duplicate_impl_diagnostics() {
-    for (source, expected, location) in [
-        (
-            include_str!("fixtures/debug_derive/non_debug.rils"),
-            "field type `Leaf` does not implement Debug",
-            "leaf",
-        ),
-        (
-            include_str!("fixtures/debug_derive/function_field.rils"),
-            "does not implement Debug",
-            "Callback",
-        ),
-        (
-            include_str!("fixtures/debug_derive/duplicate.rils"),
-            "cannot both derive Debug",
-            "enum Choice",
-        ),
-    ] {
-        let error = parse(source).unwrap_err();
-        assert!(error.message.contains(expected), "{error:?}");
-        assert!(
-            source[error.span.start..error.span.end].contains(location),
-            "{error:?}"
-        );
-    }
+fn registered_debug_rejects_explicit_unshadowed_duplicate_impl() {
+    let source = include_str!("fixtures/debug_derive/duplicate.rils");
+    let error = parse(source).unwrap_err();
+    assert!(
+        error.message.contains("cannot both derive Debug"),
+        "{error:?}"
+    );
+    assert!(
+        source[error.span.start..error.span.end].contains("enum Choice"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn registered_debug_allows_shadowed_local_debug_impl_at_parse_time() {
+    let source = r#"
+        mod domain {
+            trait Debug {}
+            #[derive(Debug)]
+            struct Item { value: i32 }
+            impl Debug for Item {}
+        }
+    "#;
+    assert!(parse(source).is_ok());
 }

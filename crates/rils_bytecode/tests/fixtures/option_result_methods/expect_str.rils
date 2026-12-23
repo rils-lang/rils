@@ -1,0 +1,29 @@
+fn run() -> bool {
+    let literal_opt = Some(42).expect("must exist");
+    assert_eq!(literal_opt, 42);
+
+    let slice_msg: &str = "slice message";
+    let owned_msg = "owned message".to_string();
+    assert_eq!(Some("hello".to_string()).expect(slice_msg), "hello");
+    assert_eq!(Some("world".to_string()).expect(&owned_msg), "world");
+
+    let mut items: Vec<string> = Vec::new();
+    items.push("vec_item".to_string());
+    let mut recovered = Some(items).expect(&owned_msg);
+    assert_eq!(recovered.pop().unwrap(), "vec_item");
+
+    let ok_res: Result<string, string> = Ok("value".to_string());
+    assert_eq!(ok_res.expect("expected ok"), "value");
+    let ok_res2: Result<i32, string> = Ok(9);
+    assert_eq!(ok_res2.expect(&owned_msg), 9);
+
+    let err_res: Result<string, string> = Err("boom".to_string());
+    assert_eq!(err_res.expect_err("expected err"), "boom");
+    let err_res2: Result<i32, string> = Err("oops".to_string());
+    assert_eq!(err_res2.expect_err(&owned_msg), "oops");
+
+    // Owned message remains intact after being borrowed as &str.
+    assert_eq!(owned_msg, "owned message");
+    true
+}
+run()

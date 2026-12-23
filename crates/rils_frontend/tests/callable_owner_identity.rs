@@ -12,9 +12,14 @@ fn native_owners_do_not_resolve_to_user_methods_with_the_same_short_name() {
     );
     for statement in &program.statements {
         let Stmt::Let {
-            name, initializer, ..
+            pattern,
+            initializer,
+            ..
         } = statement
         else {
+            continue;
+        };
+        let Some((name, ..)) = pattern.simple_binding() else {
             continue;
         };
         let ids = analysis
@@ -22,7 +27,7 @@ fn native_owners_do_not_resolve_to_user_methods_with_the_same_short_name() {
             .expression_ids_at(initializer.span());
         assert!(!ids.is_empty());
         for id in ids {
-            match name.as_str() {
+            match name {
                 "declared" => assert!(analysis.typeck_results.resolved_value(*id).is_some()),
                 "native" => assert!(analysis.typeck_results.resolved_value(*id).is_none()),
                 "direct" | "qualified" => assert!(

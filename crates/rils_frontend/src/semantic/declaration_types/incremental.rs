@@ -53,6 +53,7 @@ impl DeclarationTypeResolver {
         if !next.packages.sources.is_empty() {
             self.packages = next.packages;
         }
+        self.invalidate_caches();
         self.host_types.extend(next.host_types);
         self.host_flags.extend(next.host_flags);
         self.symbols.extend(next.symbols);

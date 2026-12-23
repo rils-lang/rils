@@ -94,7 +94,7 @@ impl Scalar {
             Self::F32(_) => Type::Float(crate::FloatType::F32),
             Self::F64(_) => Type::F64,
             Self::Char(_) => Type::Char,
-            Self::String(_) => Type::String,
+            Self::String(_) => Type::str_ref(),
         }
     }
 }
@@ -142,9 +142,11 @@ impl ConstantData {
 
 pub fn supports_type(ty: &Type) -> bool {
     match ty {
-        Type::Unit | Type::Bool | Type::Char | Type::String | Type::Integer(_) | Type::Float(_) => {
-            true
-        }
+        Type::Unit | Type::Bool | Type::Char | Type::Integer(_) | Type::Float(_) => true,
+        Type::Reference {
+            mutable: false,
+            inner,
+        } if matches!(inner.as_ref(), Type::Str) => true,
         Type::Tuple(fields) => fields.iter().all(supports_type),
         Type::Array { element, .. } => supports_type(element),
         _ => false,

@@ -28,10 +28,29 @@ impl Interpreter {
                 &mut substitutions,
             );
             infer_named_fields(&definition.fields, &values, &mut substitutions, span, name)?;
-            validate_generic_bounds(
+            rils_frontend::semantic::infer_callable_generics(
+                &definition.generic_parameters,
+                &mut substitutions,
+                |bound, known| {
+                    environment
+                        .borrow()
+                        .resolve_declaration_type(&bound.substitute(known))
+                },
+            )
+            .map_err(|message| RuntimeError::new(message, span))?;
+            let field_templates = definition
+                .fields
+                .iter()
+                .filter_map(|field| {
+                    values
+                        .get(&field.name)
+                        .map(|value| (&field.type_annotation, value))
+                })
+                .collect::<Vec<_>>();
+            validate_generic_bounds_with_templates(
                 &definition.generic_parameters,
                 &substitutions,
-                None,
+                &field_templates,
                 environment,
                 span,
             )?;
@@ -83,10 +102,28 @@ impl Interpreter {
                 &mut substitutions,
             );
             infer_named_fields(fields, &values, &mut substitutions, span, variant_name)?;
-            validate_generic_bounds(
+            rils_frontend::semantic::infer_callable_generics(
+                &definition.generic_parameters,
+                &mut substitutions,
+                |bound, known| {
+                    environment
+                        .borrow()
+                        .resolve_declaration_type(&bound.substitute(known))
+                },
+            )
+            .map_err(|message| RuntimeError::new(message, span))?;
+            let field_templates = fields
+                .iter()
+                .filter_map(|field| {
+                    values
+                        .get(&field.name)
+                        .map(|value| (&field.type_annotation, value))
+                })
+                .collect::<Vec<_>>();
+            validate_generic_bounds_with_templates(
                 &definition.generic_parameters,
                 &substitutions,
-                None,
+                &field_templates,
                 environment,
                 span,
             )?;

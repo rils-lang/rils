@@ -1,0 +1,77 @@
+fn receiver_only_provenance(input: &str) -> bool {
+    let stripped = {
+        let pat = "pre:".to_string();
+        input.strip_prefix(&pat)
+    };
+    let head = {
+        let delim = "=".to_string();
+        let pair = stripped.unwrap().split_once(&delim).unwrap();
+        pair.0
+    };
+    head == "key"
+}
+
+fn check_methods() -> bool {
+    let owned = "  héllo,world,rils  ".to_string();
+    let trimmed = owned.trim();
+    assert!(trimmed == "héllo,world,rils");
+    assert!("  abc".trim_start() == "abc");
+    assert!("abc  ".trim_end() == "abc");
+    assert!(trimmed.len() == 17usize);
+    assert!(!trimmed.is_empty());
+    assert!("".is_empty());
+    assert!(trimmed.contains("world"));
+    assert!(trimmed.starts_with("héllo"));
+    assert!(trimmed.ends_with("rils"));
+    assert!(trimmed.find("world") == Some(7usize));
+    assert!("ababa".rfind("ba") == Some(3usize));
+    assert!(trimmed.strip_prefix("héllo,") == Some("world,rils"));
+    assert!(trimmed.strip_suffix(",rils") == Some("héllo,world"));
+    assert!(trimmed.strip_prefix("nope").is_none());
+
+    let pair = trimmed.split_once(",").unwrap();
+    assert!(pair.0 == "héllo" && pair.1 == "world,rils");
+    assert!("no-comma".split_once(",").is_none());
+
+    // UTF-8 byte range slicing: 'é' is 2 bytes at [1..3]
+    assert!("héllo".get(0usize..3usize) == Some("hé"));
+    assert!("héllo".get(0usize..2usize).is_none());
+    assert!("héllo".get(0usize..99usize).is_none());
+
+    // Allocating methods
+    assert!("ab".repeat(3usize) == "ababab");
+    assert!("foo-bar-foo".replace("foo", "baz") == "baz-bar-baz");
+    assert!("Héllo".to_lowercase() == "héllo");
+    assert!("héllo".to_uppercase() == "HÉLLO");
+    assert!("abc".to_string() == "abc");
+
+    // Zero-copy cursors: split, lines, chars, bytes
+    let mut parts_len = 0usize;
+    for part in trimmed.split(",") {
+        parts_len = parts_len + part.len();
+    }
+    assert!(parts_len == 15usize);
+
+    let mut line_count = 0usize;
+    for line in "a\nb\r\nc".lines() {
+        assert!(line.len() == 1usize);
+        line_count = line_count + 1usize;
+    }
+    assert!(line_count == 3usize);
+
+    let mut char_count = 0usize;
+    for _ch in "héllo".chars() {
+        char_count = char_count + 1usize;
+    }
+    assert!(char_count == 5usize);
+
+    let mut byte_count = 0usize;
+    for _b in "héllo".bytes() {
+        byte_count = byte_count + 1usize;
+    }
+    assert!(byte_count == 6usize);
+
+    receiver_only_provenance("pre:key=value")
+}
+
+check_methods()

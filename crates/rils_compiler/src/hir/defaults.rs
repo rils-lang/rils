@@ -5,20 +5,16 @@ use super::*;
 impl FunctionLowerer<'_> {
     fn default_trait_call(&self, ty: &Type, span: Span) -> Result<HirExpression, CompileError> {
         if let Some(callable) = self.source_trait_callable(ty, &Type::named("Default"), "default") {
-            return Ok(HirExpression::ApplyStorage {
-                value: Box::new(HirExpression::Call {
-                    function: self.instantiate_with_owner(
-                        callable.function,
-                        &[],
-                        Some(ty),
-                        &[],
-                        Some(ty),
-                        span,
-                    )?,
-                    arguments: Vec::new(),
+            return Ok(HirExpression::Call {
+                function: self.instantiate_with_owner(
+                    callable.function,
+                    &[],
+                    Some(ty),
+                    &[],
+                    Some(ty),
                     span,
-                }),
-                expected: ty.clone(),
+                )?,
+                arguments: Vec::new(),
                 span,
             });
         }
@@ -30,7 +26,7 @@ impl FunctionLowerer<'_> {
         {
             return Ok(HirExpression::CallNative {
                 symbol: symbol.into(),
-                return_type: Some(ty.clone()),
+                return_type: ty.clone(),
                 arguments: Vec::new(),
                 span,
             });

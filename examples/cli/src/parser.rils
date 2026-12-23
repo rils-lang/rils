@@ -1,0 +1,387 @@
+use std::collections::{HashMap, HashSet};
+
+use crate::spec::{App, ArgKind, OptionSpec};
+
+/// Parsed flag, option, positional, and nested subcommand values returned by [`App::parse`].
+pub struct Matches {
+    flags: HashSet<string>,
+    single_values: HashMap<string, string>,
+    multi_values: HashMap<string, Vec<string>>,
+    named_positionals: HashMap<string, string>,
+    all_positionals: Vec<string>,
+    subcommand_name: Option<string>,
+    subcommand_matches: Option<Box<Matches>>,
+}
+
+/// Result of parsing command-line arguments with [`App::parse`].
+pub enum ParseOutcome {
+    /// `-h` or `--help` was requested; contains the formatted help text.
+    Help(string),
+    /// Arguments parsed successfully into [`Matches`].
+    Matched(Matches),
+}
+
+impl Matches {
+    /// Return `true` if boolean flag `name` was set.
+    pub fn flag(&self, name: &str) -> bool {
+        self.flags.contains(name)
+    }
+
+    /// Return the value of single option `name` (or its default), if present.
+    pub fn value(&self, name: &str) -> Option<&str> {
+        match self.single_values.get(name) {
+            Some(val) => Some(val.as_str()),
+            None => None,
+        }
+    }
+
+    /// Return all values collected for multi-option `name`.
+    pub fn values(&self, name: &str) -> Vec<string> {
+        match self.multi_values.get(name) {
+            Some(list) => list.clone(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Return the two-element pair `(first, second)` for pair-option `name`, if present.
+    pub fn pair(&self, name: &str) -> Option<(&str, &str)> {
+        match self.multi_values.get(name) {
+            Some(list) => {
+                if list.len() == 2 {
+                    Some((list[0].as_str(), list[1].as_str()))
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// Return the value of named positional argument `name`, if present.
+    pub fn positional(&self, name: &str) -> Option<&str> {
+        match self.named_positionals.get(name) {
+            Some(val) => Some(val.as_str()),
+            None => None,
+        }
+    }
+
+    /// Borrow all positional arguments in order, including extra positionals.
+    pub fn positionals(&self) -> &Vec<string> {
+        &self.all_positionals
+    }
+
+    /// Return the matched subcommand name and its parsed [`Matches`], if any.
+    pub fn subcommand(&self) -> Option<(&str, &Matches)> {
+        match (&self.subcommand_name, &self.subcommand_matches) {
+            (Some(name), Some(sub)) => Some((name.as_str(), &**sub)),
+            _ => None,
+        }
+    }
+}
+
+fn find_subcommand_index(app: &App, name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < app.subcommands.len() {
+        if app.subcommands[i].name == name {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+fn render_help_subcommand(
+    app: &App,
+    path: &[string],
+    display_name: &str,
+) -> Result<string, string> {
+    if path.is_empty() {
+        return Ok(app.render_help_with_path(display_name));
+    }
+    let name = path[0].as_str();
+    let Some(idx) = find_subcommand_index(app, name) else {
+        return Err(format!(
+            "unknown subcommand `{}` (run with `--help` to list available commands)",
+            name
+        ));
+    };
+    let sub = &app.subcommands[idx];
+    let sub_display = format!("{} {}", display_name, sub.name);
+    render_help_subcommand(sub, &path[1..path.len()], &sub_display)
+}
+
+fn find_long_index(app: &App, name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < app.options.len() {
+        if app.options[i].long_name == name {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+fn find_short_index(app: &App, short_name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < app.options.len() {
+        if !app.options[i].short_name.is_empty() && app.options[i].short_name == short_name {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+fn validate_choice(spec: &OptionSpec, value: &str) -> Result<(), string> {
+    if spec.choices.is_empty() {
+        return Ok(());
+    }
+    for allowed in &spec.choices {
+        if allowed == value {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "invalid value `{}` for `--{}` (expected one of: {})",
+        value,
+        spec.long_name,
+        spec.choices.join(", ")
+    ))
+}
+
+fn record_option_value(
+    spec: &OptionSpec,
+    value: string,
+    values: &mut HashMap<string, string>,
+    multi_values: &mut HashMap<string, Vec<string>>,
+) -> Result<(), string> {
+    validate_choice(spec, &value)?;
+    match &spec.kind {
+        ArgKind::SingleOption => {
+            values.insert(spec.long_name.clone(), value);
+        }
+        ArgKind::MultiOption => {
+            if let Some(list) = multi_values.get_mut(spec.long_name.as_str()) {
+                list.push(value);
+            } else {
+                multi_values.insert(spec.long_name.clone(), vec![value]);
+            }
+        }
+        ArgKind::Flag | ArgKind::PairOption => {}
+    }
+    Ok(())
+}
+
+pub fn parse_args(app: &App, args: &[string]) -> Result<ParseOutcome, string> {
+    parse_args_with_path(app, args, &app.name)
+}
+
+fn parse_args_with_path(
+    app: &App,
+    args: &[string],
+    display_name: &str,
+) -> Result<ParseOutcome, string> {
+    if args.is_empty() && app.help_if_empty {
+        return Ok(ParseOutcome::Help(app.render_help_with_path(display_name)));
+    }
+
+    let mut flags: HashSet<string> = HashSet::new();
+    let mut values: HashMap<string, string> = HashMap::new();
+    let mut multi_values: HashMap<string, Vec<string>> = HashMap::new();
+    let mut all_positionals: Vec<string> = Vec::new();
+    let mut subcommand_name: Option<string> = None;
+    let mut subcommand_matches: Option<Box<Matches>> = None;
+    let mut after_double_dash = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if after_double_dash {
+            all_positionals.push(arg.to_string());
+            i = i + 1;
+            continue;
+        }
+        if arg == "--" {
+            after_double_dash = true;
+            i = i + 1;
+            continue;
+        }
+        if arg == "-h" || arg == "--help" {
+            return Ok(ParseOutcome::Help(app.render_help_with_path(display_name)));
+        }
+
+        if let Some(rest) = arg.strip_prefix("--") {
+            let (name, inline_val) = match rest.split_once("=") {
+                Some((k, v)) => (k, Some(v)),
+                None => (rest, None),
+            };
+            let Some(spec_idx) = find_long_index(app, name) else {
+                return Err(format!("unrecognized argument: --{}", name));
+            };
+            let spec = &app.options[spec_idx];
+            match &spec.kind {
+                ArgKind::Flag => {
+                    if inline_val.is_some() {
+                        return Err(format!("flag `--{}` does not accept a value", name));
+                    }
+                    flags.insert(spec.long_name.clone());
+                }
+                ArgKind::SingleOption | ArgKind::MultiOption => {
+                    let val = match inline_val {
+                        Some(v) => v.to_string(),
+                        None => {
+                            i = i + 1;
+                            if i >= args.len() {
+                                return Err(format!("missing value for --{}", name));
+                            }
+                            args[i].clone()
+                        }
+                    };
+                    record_option_value(spec, val, &mut values, &mut multi_values)?;
+                }
+                ArgKind::PairOption => {
+                    if inline_val.is_some() {
+                        return Err(format!("option `--{}` expects two separate values", name));
+                    }
+                    if i + 2 >= args.len() {
+                        return Err(format!("option `--{}` requires two values", name));
+                    }
+                    let first = args[i + 1].clone();
+                    let second = args[i + 2].clone();
+                    i = i + 2;
+                    multi_values.insert(spec.long_name.clone(), vec![first, second]);
+                }
+            }
+        } else if arg.len() > 1 && arg.starts_with("-") {
+            let shorts = arg.strip_prefix("-").unwrap();
+            let mut chars_vec: Vec<char> = Vec::new();
+            for ch in shorts.chars() {
+                chars_vec.push(ch);
+            }
+            let mut c_idx = 0;
+            while c_idx < chars_vec.len() {
+                let mut short_key = string::new();
+                short_key.push(chars_vec[c_idx]);
+                if short_key == "h" {
+                    return Ok(ParseOutcome::Help(app.render_help_with_path(display_name)));
+                }
+                let Some(spec_idx) = find_short_index(app, &short_key) else {
+                    return Err(format!("unrecognized argument: -{}", short_key));
+                };
+                let spec = &app.options[spec_idx];
+                match &spec.kind {
+                    ArgKind::Flag => {
+                        flags.insert(spec.long_name.clone());
+                    }
+                    ArgKind::SingleOption | ArgKind::MultiOption => {
+                        if c_idx + 1 < chars_vec.len() {
+                            return Err(format!(
+                                "option `-{} ` must be followed by a separate value",
+                                short_key
+                            ));
+                        }
+                        i = i + 1;
+                        if i >= args.len() {
+                            return Err(format!("missing value for -{}", short_key));
+                        }
+                        record_option_value(spec, args[i].clone(), &mut values, &mut multi_values)?;
+                    }
+                    ArgKind::PairOption => {
+                        if c_idx + 1 < chars_vec.len() {
+                            return Err(format!(
+                                "option `-{}` must be followed by two separate values",
+                                short_key
+                            ));
+                        }
+                        if i + 2 >= args.len() {
+                            return Err(format!("option `-{}` requires two values", short_key));
+                        }
+                        let first = args[i + 1].clone();
+                        let second = args[i + 2].clone();
+                        i = i + 2;
+                        multi_values.insert(spec.long_name.clone(), vec![first, second]);
+                    }
+                }
+                c_idx = c_idx + 1;
+            }
+        } else if !app.subcommands.is_empty() {
+            if let Some(sub_idx) = find_subcommand_index(app, arg) {
+                let sub = &app.subcommands[sub_idx];
+                let sub_display = format!("{} {}", display_name, sub.name);
+                let forwarded = &args[i + 1..args.len()];
+                match parse_args_with_path(sub, forwarded, &sub_display)? {
+                    ParseOutcome::Help(text) => return Ok(ParseOutcome::Help(text)),
+                    ParseOutcome::Matched(sub_m) => {
+                        subcommand_name = Some(sub.name.clone());
+                        subcommand_matches = Some(Box::new(sub_m));
+                        break;
+                    }
+                }
+            }
+            if arg == "help" {
+                let help_path = &args[i + 1..args.len()];
+                return Ok(ParseOutcome::Help(render_help_subcommand(
+                    app,
+                    help_path,
+                    display_name,
+                )?));
+            }
+            if app.positionals.is_empty() && !app.allow_extra {
+                return Err(format!(
+                    "unknown subcommand `{}` (run with `--help` to list available commands)",
+                    arg
+                ));
+            }
+            all_positionals.push(arg.to_string());
+        } else {
+            all_positionals.push(arg.to_string());
+        }
+        i = i + 1;
+    }
+
+    // Apply defaults and validate required options.
+    for spec in &app.options {
+        if matches!(&spec.kind, ArgKind::SingleOption) && !values.contains_key(spec.long_name.as_str()) {
+            if let Some(def) = &spec.default_value {
+                values.insert(spec.long_name.clone(), def.clone());
+            } else if spec.required {
+                return Err(format!("missing required option: --{}", spec.long_name));
+            }
+        }
+    }
+
+    // Bind positionals and validate counts.
+    if !app.allow_extra && all_positionals.len() > app.positionals.len() {
+        return Err(format!(
+            "unexpected positional argument: {}",
+            &all_positionals[app.positionals.len()]
+        ));
+    }
+    let mut named_positionals: HashMap<string, string> = HashMap::new();
+    let mut p_idx = 0;
+    while p_idx < app.positionals.len() {
+        let pos = &app.positionals[p_idx];
+        if p_idx < all_positionals.len() {
+            named_positionals.insert(pos.name.clone(), all_positionals[p_idx].clone());
+        } else if pos.required {
+            return Err(format!("missing required argument: <{}>", pos.name));
+        }
+        p_idx = p_idx + 1;
+    }
+
+    if app.require_subcommand && subcommand_name.is_none() {
+        return Err(
+            "missing required subcommand (run with `--help` to list available commands)".to_string(),
+        );
+    }
+
+    Ok(ParseOutcome::Matched(Matches {
+        flags,
+        single_values: values,
+        multi_values,
+        named_positionals,
+        all_positionals,
+        subcommand_name,
+        subcommand_matches,
+    }))
+}

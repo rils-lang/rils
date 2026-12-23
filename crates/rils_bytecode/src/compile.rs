@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use rils_driver::ProjectSources;
 use rils_frontend::Span;
-use rils_project::{Project, ProjectKind};
+use rils_project::Project;
 
 use crate::{
     BytecodeModule, CompileError, HostContract, RilsLibrary, image, macros::STANDARD_NATIVE_MACROS,
@@ -48,39 +48,24 @@ pub fn compile_library(path: impl AsRef<Path>) -> Result<RilsLibrary, CompileErr
         Project::discover(path, None)
     }
     .map_err(project_error)?;
-    if project.kind() != ProjectKind::Lib {
-        return Err(CompileError::new(
-            format!(
-                "project `{}` is executable; only library projects can produce .rilslib artifacts",
-                project.name()
-            ),
-            Span::default(),
-        ));
-    }
     let requested_source = path.is_file()
         && path
             .extension()
             .is_some_and(|extension| extension == "rils");
     let entry = if requested_source {
         path.to_path_buf()
+    } else if let Some(lib_root) = project.lib_root() {
+        lib_root.to_path_buf()
     } else if let Some(prelude) = project.prelude() {
         prelude.to_path_buf()
     } else {
-        project
-            .modules()
-            .find(|file| {
-                project
-                    .source_roots()
-                    .iter()
-                    .any(|root| file.path.starts_with(root))
-            })
-            .map(|file| file.path.clone())
-            .ok_or_else(|| {
-                CompileError::new(
-                    format!("library project `{}` contains no modules", project.name()),
-                    Span::default(),
-                )
-            })?
+        return Err(CompileError::new(
+            format!(
+                "project `{}` has no library root; create `lib.rils` or configure `[lib].path` to produce .rilslib artifacts",
+                project.name()
+            ),
+            Span::default(),
+        ));
     };
     let host = load_project_host(&project)?;
     let target = if requested_source {
@@ -93,7 +78,7 @@ pub fn compile_library(path: impl AsRef<Path>) -> Result<RilsLibrary, CompileErr
         .map_err(|error| CompileError::new(error.to_string(), Span::default()))
 }
 
-fn load_project_host(project: &Project) -> Result<HostContract, CompileError> {
+pub(crate) fn load_project_host(project: &Project) -> Result<HostContract, CompileError> {
     let mut host: Option<HostContract> = None;
     for manifest in project.host_manifests() {
         let bytes = fs::read(manifest).map_err(|error| {
@@ -187,11 +172,14 @@ fn compile_project_file_with_host(
                 Span::in_source(source_id, 0, 0),
             ));
         }
+        sources.ensure_bytecode_builtin_impls();
         sources.analyze_project(host);
-        let mut image = image::compile_program_with_host_and_session(
+        let project_id = sources.project_id();
+        let (mut image, _) = image::compile_program_with_host_and_session_incremental(
             host,
-            sources.session(),
-            sources.project_id(),
+            sources.session_mut(),
+            project_id,
+            None,
         )?;
         image.executable = executable;
         Ok(image)

@@ -22,3 +22,7 @@ pub type HostValueFormatter = dyn Fn(&Value, HostFormatSpec) -> Result<Option<St
 pub fn default_output_handler() -> Rc<OutputHandler> {
     Rc::new(rils_stdlib::stdlib::io::default_output)
 }
+
+pub fn default_error_output_handler() -> Rc<OutputHandler> {
+    Rc::new(rils_stdlib::stdlib::io::default_error_output)
+}

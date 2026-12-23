@@ -45,7 +45,12 @@ fn visit_mutable_reference(
             visit_mutable_reference(declarations, module, ok, clone, visiting)
                 || visit_mutable_reference(declarations, module, err, clone, visiting)
         }
-        Type::Named { .. } => {
+        Type::Named { name, arguments } => {
+            if !declarations.is_declared_type(name) && !arguments.is_empty() {
+                return arguments.iter().any(|argument| {
+                    visit_mutable_reference(declarations, module, argument, clone, visiting)
+                });
+            }
             if clone && !declarations.has_derived_builtin_trait(&ty, "Clone") {
                 return false;
             }
@@ -62,6 +67,95 @@ fn visit_mutable_reference(
         }
         _ => false,
     }
+}
+
+pub(crate) fn is_unresolved_root_type(
+    declarations: &crate::semantic::DeclarationTypeResolver,
+    ty: &Type,
+) -> bool {
+    match ty {
+        Type::Unknown
+        | Type::Variable(_)
+        | Type::BoundVariable { .. }
+        | Type::Associated { .. } => true,
+        Type::Named { name, .. } => {
+            !declarations.is_declared_type(name)
+                && !declarations.is_host_type(name)
+                && crate::standard_library::builtin_type_name(name).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Return whether any inspectable type component remains unresolved, preventing
+/// static proof that no mutable reference can leak through a shared reference.
+pub(crate) fn contains_unresolved_type(
+    declarations: &crate::semantic::DeclarationTypeResolver,
+    module: &[String],
+    ty: &Type,
+    clone: bool,
+) -> bool {
+    fn visit(
+        declarations: &crate::semantic::DeclarationTypeResolver,
+        module: &[String],
+        ty: &Type,
+        clone: bool,
+        visiting: &mut HashSet<Type>,
+    ) -> bool {
+        let ty = declarations.resolve(ty, module);
+        match &ty {
+            Type::Unknown
+            | Type::Variable(_)
+            | Type::BoundVariable { .. }
+            | Type::Associated { .. } => true,
+            Type::Reference { mutable, .. } => {
+                // A concrete shared or mutable reference is already decided by
+                // `visit_mutable_reference`; its inner type does not make the
+                // reference itself unresolved.
+                let _ = mutable;
+                false
+            }
+            Type::Tuple(elements) => elements
+                .iter()
+                .any(|item| visit(declarations, module, item, clone, visiting)),
+            Type::Array { element, .. }
+            | Type::ArrayParameter { element, .. }
+            | Type::Slice(element)
+            | Type::Option(element) => visit(declarations, module, element, clone, visiting),
+            Type::Result(ok, err) => {
+                visit(declarations, module, ok, clone, visiting)
+                    || visit(declarations, module, err, clone, visiting)
+            }
+            Type::Named { name, arguments } => {
+                if declarations.is_host_type(name) {
+                    return false;
+                }
+                if !declarations.is_declared_type(name) {
+                    if crate::standard_library::builtin_type_name(name).is_none() {
+                        return true;
+                    }
+                    return arguments
+                        .iter()
+                        .any(|argument| visit(declarations, module, argument, clone, visiting));
+                }
+                if clone && !declarations.has_derived_builtin_trait(&ty, "Clone") {
+                    return false;
+                }
+                if visiting.len() >= 64 || !visiting.insert(ty.clone()) {
+                    return false;
+                }
+                let mut unresolved = false;
+                declarations.copy_types().fields_satisfy(&ty, |field| {
+                    unresolved |= visit(declarations, module, field, clone, visiting);
+                    true
+                });
+                visiting.remove(&ty);
+                unresolved
+            }
+            _ => false,
+        }
+    }
+    visit(declarations, module, ty, clone, &mut HashSet::new())
 }
 
 impl Checker<'_> {
@@ -171,6 +265,25 @@ impl Checker<'_> {
                 "cannot clone a mutable reference through a shared reference",
                 expression.span(),
             );
+        } else if self.deferred_owner.is_none()
+            && let Some(owner) = &owner
+            && contains_unresolved_type(
+                self.declaration_types,
+                &self.module_path,
+                &owner.substitute(&self.generic_assumptions),
+                true,
+            )
+        {
+            let resolved = self.declaration_types.resolve(
+                &owner.substitute(&self.generic_assumptions),
+                &self.module_path,
+            );
+            self.diagnostic(
+                format!(
+                    "cannot verify shared reference permissions for unresolved type `{resolved}`"
+                ),
+                expression.span(),
+            );
         }
     }
 
@@ -179,28 +292,60 @@ impl Checker<'_> {
     // however, cannot be used to regain mutable access through such a field.
     pub(super) fn place_allows_mutation(&self, target: &Expr, root_mutable: bool) -> bool {
         fn access(checker: &Checker<'_>, expression: &Expr, root_mutable: bool) -> (bool, bool) {
-            let object = match expression {
-                Expr::Member { object, .. } | Expr::Index { object, .. } => object.as_ref(),
+            let (object, member_name) = match expression {
+                Expr::Member { object, name, .. } => (object.as_ref(), Some(name.as_str())),
+                Expr::Index { object, .. } => (object.as_ref(), None),
                 Expr::Unary {
                     operator: UnaryOp::Dereference,
                     operand,
                     ..
-                } => operand.as_ref(),
+                } => (operand.as_ref(), None),
                 _ => return (root_mutable, false),
             };
             let (mut writable, mut shared) = access(checker, object, root_mutable);
-            let mut ty = checker.expression_types.get(object);
-            while let Some(Type::Reference { mutable, inner }) = ty {
-                if *mutable {
-                    writable = !shared;
-                } else {
-                    writable = false;
-                    shared = true;
-                }
-                if matches!(expression, Expr::Unary { .. }) {
+            let mut ty = checker.expression_types.get(object).map(|ty| {
+                checker.declaration_types.resolve(
+                    &ty.substitute(&checker.generic_assumptions),
+                    &checker.module_path,
+                )
+            });
+            let mut visited = std::collections::HashSet::new();
+            for _ in 0..32 {
+                let Some(current) = ty else {
+                    break;
+                };
+                if !visited.insert(current.to_string()) {
                     break;
                 }
-                ty = Some(inner);
+                if let Type::Reference { mutable, inner } = current {
+                    if mutable {
+                        writable = !shared;
+                    } else {
+                        writable = false;
+                        shared = true;
+                    }
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(*inner);
+                } else if member_name
+                    .is_some_and(|name| checker.declaration_types.has_direct_field(&current, name))
+                {
+                    break;
+                } else if let Some(inner) = checker.declaration_types.deref_target(&current) {
+                    if !checker.declaration_types.implements_deref_mut(&current) {
+                        writable = false;
+                        shared = true;
+                    } else if !writable {
+                        shared = true;
+                    }
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(inner);
+                } else {
+                    break;
+                }
             }
             (writable, shared)
         }
@@ -228,26 +373,60 @@ impl Checker<'_> {
     pub(super) fn check_shared_reference_extraction(&mut self, expression: &Expr) {
         self.record_shared_projection(expression);
         fn shared_path(checker: &Checker<'_>, expression: &Expr) -> bool {
-            let object = match expression {
-                Expr::Member { object, .. } | Expr::Index { object, .. } => object.as_ref(),
+            let (object, member_name) = match expression {
+                Expr::Member { object, name, .. } => (object.as_ref(), Some(name.as_str())),
+                Expr::Index { object, .. } => (object.as_ref(), None),
                 Expr::Unary {
                     operator: UnaryOp::Dereference,
                     operand,
                     ..
-                } => operand.as_ref(),
+                } => (operand.as_ref(), None),
                 _ => return false,
             };
-            let mut ty = checker.expression_types.get(object);
-            while let Some(Type::Reference { mutable, inner }) = ty {
-                if !mutable {
-                    return true;
-                }
-                // An explicit `*` follows exactly one reference. Member and
-                // index projections may automatically follow further layers.
-                if matches!(expression, Expr::Unary { .. }) {
+            let mut ty = checker.expression_types.get(object).map(|ty| {
+                checker.declaration_types.resolve(
+                    &ty.substitute(&checker.generic_assumptions),
+                    &checker.module_path,
+                )
+            });
+            let mut visited = std::collections::HashSet::new();
+            for _ in 0..32 {
+                let Some(current) = ty else {
+                    break;
+                };
+                if !visited.insert(current.to_string()) {
                     break;
                 }
-                ty = Some(inner);
+                if let Type::Reference { mutable, inner } = current {
+                    if !mutable {
+                        return true;
+                    }
+                    // An explicit `*` follows exactly one reference. Member and
+                    // index projections may automatically follow further layers.
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(*inner);
+                } else if member_name
+                    .is_some_and(|name| checker.declaration_types.has_direct_field(&current, name))
+                {
+                    break;
+                } else if let Some(inner) = checker.declaration_types.deref_target(&current) {
+                    let root_mutable = place_root(object)
+                        .and_then(|(root, _)| checker.lookup(&root))
+                        .is_some_and(|binding| binding.mutable);
+                    if !checker.declaration_types.implements_deref_mut(&current)
+                        || !checker.place_allows_mutation(object, root_mutable)
+                    {
+                        return true;
+                    }
+                    if matches!(expression, Expr::Unary { .. }) {
+                        break;
+                    }
+                    ty = Some(inner);
+                } else {
+                    break;
+                }
             }
             shared_path(checker, object)
         }
@@ -255,11 +434,46 @@ impl Checker<'_> {
         let Some(ty) = self.expression_types.get(expression) else {
             return;
         };
-        if self.carries_mutable_reference(ty) && shared_path(self, expression) {
+        let is_shared = shared_path(self, expression);
+        if self.carries_mutable_reference(ty) && is_shared {
             self.diagnostic(
                 "cannot extract a mutable reference through a shared reference",
                 expression.span(),
             );
+        } else if self.deferred_owner.is_none()
+            && is_shared
+            && contains_unresolved_type(
+                self.declaration_types,
+                &self.module_path,
+                &ty.substitute(&self.generic_assumptions),
+                false,
+            )
+        {
+            // When a member lookup on a resolved nominal type fails, type
+            // inference already reports the missing member at the field token.
+            let missing_member_on_resolved_owner = matches!(ty, Type::Unknown)
+                && matches!(expression, Expr::Member { object, .. }
+                if self.expression_types.get(object).is_some_and(|owner| {
+                    let mut current = self.declaration_types.resolve(
+                        &owner.substitute(&self.generic_assumptions),
+                        &self.module_path,
+                    );
+                    while let Type::Reference { inner, .. } = current {
+                        current = *inner;
+                    }
+                    !is_unresolved_root_type(self.declaration_types, &current)
+                }));
+            if !missing_member_on_resolved_owner {
+                let resolved = self
+                    .declaration_types
+                    .resolve(&ty.substitute(&self.generic_assumptions), &self.module_path);
+                self.diagnostic(
+                    format!(
+                        "cannot verify shared reference permissions for unresolved type `{resolved}`"
+                    ),
+                    expression.span(),
+                );
+            }
         }
     }
 }

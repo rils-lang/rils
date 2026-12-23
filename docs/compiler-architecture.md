@@ -10,7 +10,7 @@
 rils_syntax (+ rils_syntax_macros)
     ├──→ rils_value ──→ rils_native ──→ rils_stdlib (+ rils_stdlib_macros)
     ├──→ rils_host                          ↓
-    ├──→ rils_project                  rils_builtins (+ rils_builtins_macros)
+    ├──→ rils_project                  rils_builtins
     └──────────────────────────┬────────────┘
                                ↓
                          rils_frontend
@@ -33,7 +33,7 @@ rils_syntax (+ rils_syntax_macros)
 - `rils_syntax`（与 `rils_syntax_macros`）：lexer、parser、AST、Span、基础类型表示和语义 ID 类型。
 - `rils_value` / `rils_native`：后端中立的原生值、组合动态布局（`DynamicLayout`/`DynamicValue`）、连续缓冲区与原生注册协议。
 - `rils_stdlib`（与 `rils_stdlib_macros`）：可信 Rust 标准库定义源；`#[decl_rils]` 把同一份 Rust 定义交给元信息目录与原生桥接生成器。
-- `rils_builtins`（与 `rils_builtins_macros`）：公开的标准库声明目录、文档与符号路径；绝大多数类型、trait、集合、数值、字符串和 IO/FS 声明均由 `rils_stdlib` 生成，仅保留极少模块树、prelude 变体和变参宏入口声明。
+- `rils_builtins`：公开的标准库声明目录、文档与符号路径；类型、trait、集合、数值、字符串和 IO/FS 声明均由 `rils_stdlib` 生成，模块树、prelude 重导出与变参宏入口由静态 Rust 表提供，不再包含外部 `.rils` 声明目录。
 - `rils_host`：Host Contract、Host 类型与函数声明、ABI 常量，以及 Manifest 编解码和验证。
 - `rils_project`：`rils.toml` 解析、模块目录发现与依赖包图。
 - `rils_frontend`：源码数据库、模块索引、静态分析、名称与调用解析、类型推断、所有权和引用逃逸检查。
@@ -41,8 +41,9 @@ rils_syntax (+ rils_syntax_macros)
 - `rils_execution`：解释器与字节码 VM 共享的运行时 `Value`、声明/存储槽位、原生布局编解码、格式化与标准库桥接分发。
 - `rils_compiler`：HIR lowering 和 MIR lowering，并为现有调用方兼容转发 Host API。
 - `rils_runtime`：公共 `Engine` 与 AST 解释器；不依赖 compiler 或 bytecode。
-- `rils_bytecode`：消费 compiler 的 HIR/MIR 与 `rils_execution` 共享执行层，负责字节码编码、磁盘格式、verifier、VM、`.rilslib` 与 bytecode host；不再常规依赖 `rils_runtime`。
-- 根 `rils` crate：面向外部用户的兼容 facade，组合并转发 `rils_runtime` 与 `rils_bytecode` 的公共入口。
+- `rils_bytecode`：消费 compiler 的 HIR/MIR 与 `rils_execution` 共享执行层，负责字节码编码、磁盘格式、verifier、统一零-`Value` 线性栈帧 VM、`.rilslib`、增量编译缓存与 bytecode host；不再常规依赖 `rils_runtime`。
+- `rils_host_macros`（可选 `derive` feature）：为强类型 Rust 宿主结构体提供 `RilsType`/`IntoRilsSlot`/`FromRilsSlot`/`FromRilsRef` 派生宏。
+- 根 `rils` crate：面向外部用户的兼容 facade，组合并转发 `rils_runtime` 与 `rils_bytecode` 的公共入口（启用 `derive` feature 时同步重导出 `rils_host_macros` 派生宏）。
 
 目前已经建立了 `CompilationSession`、`ProjectId`、`SourceDatabase`、`ModuleGraph`、`DefMap`、`TypeckResults`、HIR 和 MIR。项目加载器、compiler 输入和 Analyzer 都共享这一会话模型及其项目分析缓存；compiler 和配置项目解释器都直接消费独立模块 AST，不再拼装 synthetic project AST。AST 保持解析后的原貌，数值具体化与 Host 名称解析通过语义 side table 完成。当前剩余重复主要位于解释器静态检查和名称查找、Analyzer 查询适配，以及后续非标准或外部 bytecode import 的链接分类。
 
@@ -58,7 +59,7 @@ rils_syntax (+ rils_syntax_macros)
 公开声明扫描器。重导出以固定点传播原声明记录，别名仅改变公开名称；模块别名额外保留规范目标
 路径。导出来源与声明身份用于跳转和字段去重，不用文本同名替代身份比较。
 `CompilationSession` 保留项目名称到 ProjectId 的会话内分配，清理重建只清除活动项目状态；
-`ProjectModuleId` 为查询补足项目归属。它们是后续依赖失效的基础，不等同于已经实现增量分析。
+`ProjectModuleId` 为查询补足项目归属，并支撑 0.5 引入的 `ModuleCache` 依赖图细粒度失效与三层增量字节码编译（见 [bytecode.md](bytecode.md)）。
 
 Rust 编译器大致按以下职责分层：
 
@@ -165,7 +166,7 @@ CompilationSession
 └── ProjectAnalysis（Host hash + DefMap + TypeckResults + 诊断等）
 ```
 
-compiler、根项目解释器和 Analyzer 都消费 session 中缓存的项目分析。Analyzer 在工作区重分析时按 `ProjectSyntax` 与 `ModuleGraph` 生成完整项目结果，写回 `CompilationSession`，并以该缓存建立跨文件定义索引和导出信息；单文档分析仍只用于该文档的 LSP 诊断与容错展示。entry `DefId` 和每模块 HIR 尚未成为显式缓存项。当前失效策略是保守的整项目失效，后续可引入源码 revision 做细粒度查询。
+compiler、根项目解释器和 Analyzer 都消费 session 中缓存的项目分析。Analyzer 在工作区重分析时按 `ProjectSyntax` 与 `ModuleGraph` 生成项目结果并写回 `CompilationSession`，以该缓存建立跨文件定义索引和导出信息；单文档分析用于当前文档的 LSP 诊断与容错展示。`rils_frontend` 的 `ModuleCache` 已支持基于依赖图与导出表的细粒度失效（含 `impl` 方法体与内联 `mod` 编辑豁免），字节码后端则提供三层增量编译（`IncrementalCompiler`、`.rilsbc`/`.rilslib` Tier 1 内容哈希缓存与 `.rilsmir` Tier 2 逐函数 MIR 缓存）。
 
 compiler 的项目入口通过入口源码身份解析稳定的 `DefId` 后在 HIR 中调用 `main`，不再向编译 AST 插入 synthetic `main()` 调用。frontend 的项目分析按模块路径对独立 `Program` 做导出收集、跨文件复析，并合并项目级 `DefMap` 和 `TypeckResults`；HIR 的声明收集和 lowering 也直接遍历 `ModuleGraph` 与独立 `Program`。配置项目的 AST 解释器同样按 `ModuleGraph` 建立运行时模块环境，以入口 `DefId` 调用 `main`，并在执行前拒绝 frontend 的首个 error diagnostic；原 inline-module compatibility program 已删除。无 manifest 的 legacy entry loader 作为明确兼容入口保留。
 
@@ -289,7 +290,7 @@ Analyzer 只负责容错输入和 LSP 数据转换。
 
 HIR、Host、VM、C API 和根 facade 已完成首轮机械拆分。原 `rils_runtime::value` 及运行时类型桥接已抽离到
 `crates/rils_execution/src/value/` 与 `crates/rils_execution/src/runtime_type.rs`，原底层物理布局存储抽离到
-`crates/rils_value/`，同时在 `rils_runtime` 保留原有公共转发路径。
+`crates/rils_value/`；`0.5.0` 进一步收窄了 `rils_runtime`（及根 `rils`）与 `rils_execution` 的公开导出边界（`rils::value` 仅公开 18 个 `native_*` 构造器，`rils::analysis` 仅公开编辑器/诊断门面类型，内部执行子模块标记为 `#[doc(hidden)]`）。
 
 `crates/rils_execution/src/runtime_type.rs` 是静态 `Type` 与动态 `Value` 之间的运行时桥接，职责本身合理。它可以按集合、函数和聚合值拆分，但不属于应删除的重复类型系统。
 
@@ -331,8 +332,7 @@ rils
 
 `rils_execution` 与 `rils_value` 已从原 `rils_runtime` 中抽离，目前 `rils_bytecode` 不再常规依赖
 `rils_runtime`（仅在 dev-dependencies 中做解释器/VM 对照测试），两者并列依赖 `rils_execution` 与
-`rils_driver`，根 `rils` 只负责组合转发。后续 0.5 演进应进一步将字节码 VM 内部的物理执行帧与
-对外 `Value` 解耦，维持以下边界：
+`rils_driver`，根 `rils` 只负责组合转发。`0.5.0` 已完成字节码 VM 内部物理执行帧与对外 `Value` 的解耦（统一零-`Value` 线性 slab 栈帧、`VmOp::CallNativeRaw` 三层静态原生 ABI、强类型宿主 `TypedFn` 与 `rils_host_macros`），并保持以下边界：
 
 - 底层 VM 物理执行栈/寄存器与对外宿主反射载体 `RilsValue`/`Value` 分离；
 - bytecode 编码、格式、verifier 与 VM 不依赖 AST 解释器；
@@ -347,7 +347,7 @@ rils
 2. 已完成：`CompilationSession` 以 `ProjectSyntax` 保存独立模块 AST，项目 analysis、跨文件调用解析、HIR lowering 和配置项目解释执行均直接消费模块集合；compiler 与解释器入口不再依赖 synthetic project AST。
 3. 已完成：`DefId`、`BodyId`、`ImplId` 和 `ExprId` 均在 AST/definition 访问时直接分配；类型推断、调用解析、静态检查器、Analyzer 与 HIR lowering 均按 `ExprId` 查询，表达式 Span 兼容主表已移除。
 4. 已完成：compiler 与 AST 解释器直接按 semantic type 具体化 numeric literal；Host type side table 已由 compiler、Analyzer、静态检查和 HIR 消费；numeric、Host type rewrite 和 Host enum synthetic injection 均已删除。
-5. AST 解释器消费共享 `TypeckResults`，配置项目入口使用项目 `DefMap` 并以 frontend error diagnostic 作为执行前 gate；frontend 在项目级按模块路径解析 trait 声明与 `use` 导入，将完成 supertrait、associated type 声明、coherence 和方法契约检查的 impl 记录为稳定 `ImplId`，项目解释器对这些 impl 复用验证结果。associated type 检查覆盖缺失成员、额外成员和泛型参数数量；暂不支持的条件 trait impl 也由 frontend 在带 bound 的泛型参数处统一诊断。coherence 使用项目声明的 trait/type `DefId`，因此跨模块别名指向同一身份时能检测重复 impl，不同模块的同名声明不会误碰撞；内建与 Host 身份视为外部身份并执行孤儿规则。普通 `eval` 或无法由项目语义解析的动态路径继续保留运行时防御。剩余类型兼容检查和名称查找收缩属于后续独立迭代。
+5. AST 解释器消费共享 `TypeckResults`，配置项目入口使用项目 `DefMap` 并以 frontend error diagnostic 作为执行前 gate；frontend 在项目级按模块路径解析 trait 声明与 `use` 导入，将完成 supertrait、associated type 声明、coherence、条件 trait impl 和方法契约检查的 impl 记录为稳定 `ImplId`，项目解释器对这些 impl 复用验证结果。associated type 检查覆盖缺失成员、额外成员和泛型参数数量。coherence 使用项目声明的 trait/type `DefId`，因此跨模块别名指向同一身份时能检测重复 impl，不同模块的同名声明不会误碰撞；内建与 Host 身份视为外部身份并执行孤儿规则。普通 `eval` 或无法由项目语义解析的动态路径继续保留运行时防御。剩余类型兼容检查和名称查找收缩属于后续独立迭代。
 6. 已完成：数值、Range、HashMap/HashSet、String、Vec、Option/Result、IO/FS 与内建迭代器均已迁入 `rils_stdlib` 声明与 `rils_execution::runtime_builtins` 后端中立层；解释器与 VM 仅各自保留用户脚本回调的执行帧适配。
 7. 已完成：标准库数字 ID 与旧数字调用操作码已移除。原生导入按规范符号和签名验证并预链接到进程内调用槽位。
 8. 已完成：职责过重的 frontend、HIR、Host、VM、C API 等入口已机械拆分；根 `rils` facade 已通过

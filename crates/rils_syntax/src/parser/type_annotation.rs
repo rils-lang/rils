@@ -1,11 +1,27 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnsizedContext {
+    None,
+    SharedRef,
+    MutableRef,
+    ImplTarget,
+    TraitBound,
+}
+
 impl Parser<'_> {
     pub(super) fn type_annotation(&mut self) -> Result<Type, ParseError> {
-        self.type_annotation_inner(false)
+        self.type_annotation_inner(UnsizedContext::None)
     }
 
-    pub(super) fn type_annotation_inner(&mut self, allow_slice: bool) -> Result<Type, ParseError> {
+    pub(super) fn trait_bound_annotation(&mut self) -> Result<Type, ParseError> {
+        self.type_annotation_inner(UnsizedContext::TraitBound)
+    }
+
+    pub(super) fn type_annotation_inner(
+        &mut self,
+        unsized_context: UnsizedContext,
+    ) -> Result<Type, ParseError> {
         if self.take(&TokenKind::Less).is_some() {
             let base = self.type_annotation()?;
             self.expect(&TokenKind::As, "expected `as` in qualified associated type")?;
@@ -28,7 +44,7 @@ impl Parser<'_> {
             if self.take(&TokenKind::Less).is_some() {
                 loop {
                     arguments.push(self.type_annotation()?);
-                    if self.take(&TokenKind::Comma).is_none() {
+                    if self.take(&TokenKind::Comma).is_none() || self.check(&TokenKind::Greater) {
                         break;
                     }
                 }
@@ -44,9 +60,14 @@ impl Parser<'_> {
         }
         if self.take(&TokenKind::Ampersand).is_some() {
             let mutable = self.take(&TokenKind::Mut).is_some();
+            let inner_context = if mutable {
+                UnsizedContext::MutableRef
+            } else {
+                UnsizedContext::SharedRef
+            };
             return Ok(Type::Reference {
                 mutable,
-                inner: Box::new(self.type_annotation_inner(true)?),
+                inner: Box::new(self.type_annotation_inner(inner_context)?),
             });
         }
 
@@ -71,7 +92,7 @@ impl Parser<'_> {
         if self.take(&TokenKind::LeftBracket).is_some() {
             let element = self.type_annotation()?;
             if self.take(&TokenKind::RightBracket).is_some() {
-                if !allow_slice {
+                if unsized_context == UnsizedContext::None {
                     return Err(self.error_here("slice types must be borrowed as `&[T]`"));
                 }
                 return Ok(Type::Slice(Box::new(element)));
@@ -130,12 +151,10 @@ impl Parser<'_> {
                 "expected `(` after `fn` in function type",
             )?;
             let mut parameters = Vec::new();
-            if !self.check(&TokenKind::RightParen) {
-                loop {
-                    parameters.push(self.type_annotation()?);
-                    if self.take(&TokenKind::Comma).is_none() {
-                        break;
-                    }
+            while !self.check(&TokenKind::RightParen) && !self.is_at_end() {
+                parameters.push(self.type_annotation()?);
+                if self.take(&TokenKind::Comma).is_none() {
+                    break;
                 }
             }
             self.expect(
@@ -189,6 +208,7 @@ impl Parser<'_> {
                     | "f64"
                     | "char"
                     | "string"
+                    | "str"
                     | "function"
                     | "Option"
                     | "Result"
@@ -199,6 +219,12 @@ impl Parser<'_> {
                     | "Eq"
                     | "Hash"
                     | "BitFlags"
+                    | "From"
+                    | "Into"
+                    | "TryFrom"
+                    | "TryInto"
+                    | "FromIterator"
+                    | "Extend"
                     | "Iterator"
                     | "IntoIterator"
                     | "Range"
@@ -206,6 +232,7 @@ impl Parser<'_> {
                     | "HashMap"
                     | "HashSet"
                     | "HostHandle"
+                    | "convert"
                     | "core"
                     | "std"
                     | "prelude"
@@ -225,7 +252,8 @@ impl Parser<'_> {
             if parser.take(&TokenKind::Less).is_some() {
                 loop {
                     arguments.push(parser.type_annotation()?);
-                    if parser.take(&TokenKind::Comma).is_none() {
+                    if parser.take(&TokenKind::Comma).is_none() || parser.check(&TokenKind::Greater)
+                    {
                         break;
                     }
                 }
@@ -243,6 +271,19 @@ impl Parser<'_> {
                 message: "built-in type `float` was removed; use `f32` or `f64`".into(),
                 span: name_span,
             }),
+            "str" => match unsized_context {
+                UnsizedContext::SharedRef | UnsizedContext::ImplTarget => Ok(Type::Str),
+                UnsizedContext::MutableRef => Err(ParseError {
+                    message:
+                        "mutable string slices `&mut str` are not supported; use `&str` or `&mut string`"
+                            .into(),
+                    span: name_span,
+                }),
+                UnsizedContext::None | UnsizedContext::TraitBound => Err(ParseError {
+                    message: "string slice type `str` must be borrowed as `&str`".into(),
+                    span: name_span,
+                }),
+            },
             name if Type::from_primitive_name(name).is_some() => {
                 Ok(Type::from_primitive_name(name).expect("primitive name was checked"))
             }
@@ -285,11 +326,63 @@ impl Parser<'_> {
                     reference_index = self.type_references.len() - 1;
                     path.push(segment);
                 }
-                let arguments = parse_arguments(self)?;
+                let (arguments, bindings) = if unsized_context == UnsizedContext::TraitBound {
+                    let mut arguments = Vec::new();
+                    let mut bindings: Vec<(String, Type)> = Vec::new();
+                    if self.take(&TokenKind::Less).is_some() {
+                        loop {
+                            let is_binding = matches!(self.peek().kind, TokenKind::Identifier(_))
+                                && self
+                                    .stream
+                                    .cursor_at(self.position + 1)
+                                    .peek()
+                                    .is_some_and(|token| token.kind == TokenKind::Equal);
+                            if is_binding {
+                                let (assoc, assoc_span) =
+                                    self.expect_identifier("expected associated type name")?;
+                                self.expect(&TokenKind::Equal, "expected `=` in associated type binding")?;
+                                let ty = self.type_annotation_inner(UnsizedContext::ImplTarget)?;
+                                if bindings.iter().any(|(existing, _)| existing == &assoc) {
+                                    return Err(ParseError {
+                                        message: format!(
+                                            "duplicate associated type binding `{assoc}`"
+                                        ),
+                                        span: assoc_span,
+                                    });
+                                }
+                                bindings.push((assoc, ty));
+                            } else {
+                                if !bindings.is_empty() {
+                                    return Err(self.error_here(
+                                        "positional type arguments must precede associated type bindings",
+                                    ));
+                                }
+                                arguments.push(self.type_annotation()?);
+                            }
+                            if self.take(&TokenKind::Comma).is_none()
+                                || self.check(&TokenKind::Greater)
+                            {
+                                break;
+                            }
+                        }
+                        self.expect(&TokenKind::Greater, "expected `>` after type arguments")?;
+                    }
+                    (arguments, bindings)
+                } else {
+                    (parse_arguments(self)?, Vec::new())
+                };
                 self.type_references[reference_index].arguments = arguments.clone();
-                let base = Type::Named {
-                    name: path.join("::"),
-                    arguments,
+                let base = if bindings.is_empty() {
+                    Type::Named {
+                        name: path.join("::"),
+                        arguments,
+                    }
+                } else {
+                    Type::ConstrainedTrait {
+                        name: path.join("::"),
+                        arguments,
+                        bindings,
+                    }
                 };
                 Ok(base)
             }

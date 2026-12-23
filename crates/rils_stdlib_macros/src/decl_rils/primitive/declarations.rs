@@ -26,7 +26,8 @@ impl Definition {
         });
         for mapping in mappings {
             source.push_str(&format!("impl {} {{\n", mapping.primitive));
-            for method in &self.methods {
+            for entry in self.methods.iter().filter(|entry| entry.applies(mapping)) {
+                let method = &entry.method;
                 let docs = super::super::documentation(&method.attrs);
                 for line in docs.lines() {
                     source.push_str(&format!("    /// {line}\n"));
@@ -70,7 +71,11 @@ impl Definition {
                     for line in super::super::documentation(&method.attrs).lines() {
                         source.push_str(&format!("    /// {line}\n"));
                     }
-                    let signature = method.sig.to_token_stream().to_string();
+                    let signature = method
+                        .sig
+                        .to_token_stream()
+                        .to_string()
+                        .replace("std :: result :: ", "");
                     source.push_str(&format!("    {signature} {{}}\n"));
                 }
                 source.push_str("}\n");
@@ -88,8 +93,16 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
     let methods = definition
         .methods
         .iter()
-        .filter(|method| !method.attrs.iter().any(|attr| attr.path().is_ident("constant")))
-        .map(|method| {
+        .filter(|entry| {
+            !entry.is_instance_specific()
+                && !entry
+                    .method
+                    .attrs
+                    .iter()
+                    .any(|attr| attr.path().is_ident("constant"))
+        })
+        .map(|entry| {
+            let method = &entry.method;
             let name = method.sig.ident.to_string();
             let id_path = format!("{}::{name}", if definition.float { "core::float" } else { "core::integer" });
             let documentation = super::super::documentation(&method.attrs);

@@ -1,0 +1,10 @@
+fn bump(counter: &mut i32) -> i32 {
+    *counter = *counter + 1;
+    *counter
+}
+
+fn run() {
+    let mut c = 0;
+    assert_eq!(bump(&mut c), 99, "calls={}", c);
+}
+run()

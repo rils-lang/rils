@@ -205,7 +205,7 @@ fn evaluates_binary_heap_max_order_and_empty_cases() {
         ),
         (
             r#"let mut heap: BinaryHeap<string> = BinaryHeap::new();
-               heap.push("a"); heap.push("z"); heap.pop().unwrap()"#,
+               heap.push("a".to_string()); heap.push("z".to_string()); heap.pop().unwrap()"#,
             Value::from(rils_execution::value::native_string("z")),
         ),
         (
@@ -248,9 +248,9 @@ fn binary_heap_rejects_unorderable_values() {
 fn evaluates_btree_map_ordered_operations() {
     let source = r#"
         let mut map: BTreeMap<i32, string> = BTreeMap::new();
-        map.insert(3, "three");
-        map.insert(1, "one");
-        map.insert(2, "two");
+        map.insert(3, "three".to_string());
+        map.insert(1, "one".to_string());
+        map.insert(2, "two".to_string());
         let first = map.first_key_cloned().unwrap();
         let last = map.last_key_cloned().unwrap();
         let key = 2;
@@ -266,7 +266,7 @@ fn evaluates_btree_map_ordered_operations() {
         Value::from(rils_execution::value::native_i32(10))
     );
     assert_eq!(
-        eval_value(r#"let mut map: BTreeMap<string, i32> = std::collections::BTreeMap::new(); map.insert("b", 2); map.insert("a", 1); map.first_key_cloned().unwrap()"#).unwrap(),
+        eval_value(r#"let mut map: BTreeMap<string, i32> = std::collections::BTreeMap::new(); map.insert("b".to_string(), 2); map.insert("a".to_string(), 1); map.first_key_cloned().unwrap()"#).unwrap(),
         Value::from(rils_execution::value::native_string("a"))
     );
     assert_eq!(
@@ -315,7 +315,8 @@ fn borrowed_indexed_iterator_rejects_escape_and_mutation() {
     )
     .expect_err("Vec mutation must be rejected during borrowed iteration");
     assert!(
-        error.to_string().contains("cannot structurally mutate"),
+        error.to_string().contains("cannot structurally mutate")
+            || error.to_string().contains("cannot borrow"),
         "{error}"
     );
 
@@ -323,7 +324,10 @@ fn borrowed_indexed_iterator_rejects_escape_and_mutation() {
         "{ let mut values = Vec::from([1]); let iter = values.iter(); values = Vec::from([2]); iter.count() }",
     )
     .expect_err("source replacement must be rejected during borrowed iteration");
-    assert!(replaced.to_string().contains("referenced"), "{replaced}");
+    assert!(
+        replaced.to_string().contains("referenced") || replaced.to_string().contains("borrowed"),
+        "{replaced}"
+    );
 
     assert_eq!(
         eval_value("{ let mut values = Vec::from([1]); { let iter = values.iter(); iter.count() }; values.push(2); values.len() }").unwrap(),
@@ -368,8 +372,9 @@ fn borrowed_map_and_set_items_block_structural_mutation() {
     ] {
         let error = eval_value(source).expect_err("mutation must be rejected while borrowed");
         assert!(
-            error.to_string().contains("cannot structurally mutate")
-                && error.to_string().contains("referenced"),
+            (error.to_string().contains("cannot structurally mutate")
+                && error.to_string().contains("referenced"))
+                || error.to_string().contains("cannot borrow"),
             "{source}: {error}"
         );
     }
@@ -543,7 +548,7 @@ fn hash_maps_can_carry_reference_values_locally() {
         r#"
         fn run() -> i32 {
             let mut values: HashMap<string, &i32> = HashMap::new();
-            let key = "answer";
+            let key = "answer".to_string();
             let source = 42;
             values.insert(key.clone(), &source);
             let found = values.get_cloned(&key);

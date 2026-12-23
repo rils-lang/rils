@@ -1,6 +1,5 @@
 """Small synchronous LSP client with bounded response waits."""
 import json
-import os
 import queue
 import subprocess
 import threading
@@ -8,10 +7,8 @@ import threading
 
 class Client:
     def __init__(self, executable, root):
-        environment = os.environ.copy()
-        environment.pop("RILS_SYSROOT", None)
         self.process = subprocess.Popen(
-            [str(executable)], cwd=root, env=environment,
+            [str(executable)], cwd=root,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         )
         self.messages = queue.Queue()

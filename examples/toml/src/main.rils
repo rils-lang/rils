@@ -1,0 +1,80 @@
+use toml::parse;
+
+fn verify_cargo_manifest() -> usize {
+    let sample = r#"
+# Sample Cargo workspace manifest
+[workspace]
+members = [
+    ".",
+    "crates/rils_syntax",
+    'crates/rils_bytecode', # literal string
+]
+
+[package]
+name = "rils"
+version = "0.5.0"
+autotests = false
+edition.year = 2024
+
+[dependencies]
+rils_syntax = { path = "crates/rils_syntax", version = "0.5.0" }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "isolated"
+path = "tests/isolated.rs"
+"#;
+
+    let doc = parse(sample).unwrap();
+    let root = doc.root();
+
+    let ws_id = doc.get_field(root, "workspace").unwrap();
+    let members = doc.get_array(ws_id, "members").unwrap();
+    assert!(members.len() == 3);
+    assert!(doc.as_str(members[0]) == Some("."));
+    assert!(doc.as_str(members[1]) == Some("crates/rils_syntax"));
+    assert!(doc.as_str(members[2]) == Some("crates/rils_bytecode"));
+
+    let pkg_id = doc.get_field(root, "package").unwrap();
+    assert!(doc.get_str(pkg_id, "name") == Some("rils"));
+    assert!(doc.get_bool(pkg_id, "autotests") == Some(false));
+    let edition_id = doc.get_field(pkg_id, "edition").unwrap();
+    let year_id = doc.get_field(edition_id, "year").unwrap();
+    assert!(doc.as_int(year_id) == Some(2024i64));
+
+    let deps_id = doc.get_field(root, "dependencies").unwrap();
+    let syn_id = doc.get_field(deps_id, "rils_syntax").unwrap();
+    assert!(doc.get_str(syn_id, "path") == Some("crates/rils_syntax"));
+
+    let tests = doc.get_array(root, "test").unwrap();
+    assert!(tests.len() == 2);
+    assert!(doc.get_str(tests[0], "path") == Some("tests/integration.rs"));
+    assert!(doc.get_str(tests[1], "name") == Some("isolated"));
+
+    println!(
+        "{}@{} (members: {}, tests: {})",
+        doc.get_str(pkg_id, "name").unwrap(),
+        doc.get_str(pkg_id, "version").unwrap(),
+        members.len(),
+        tests.len()
+    );
+    doc.len()
+}
+
+fn verify_error_paths() {
+    assert!(parse("[unclosed").is_err());
+    assert!(parse("[[unclosed]").is_err());
+    assert!(parse("key_without_value").is_err());
+    assert!(parse("a = \"unterminated").is_err());
+    assert!(parse("a = [1, 2").is_err());
+    assert!(parse("a = { k = 1").is_err());
+}
+
+fn main() -> i32 {
+    let nodes = verify_cargo_manifest();
+    verify_error_paths();
+    i32::try_from(nodes).unwrap()
+}

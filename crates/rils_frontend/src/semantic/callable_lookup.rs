@@ -44,6 +44,7 @@ impl CallableDefinitions {
         &self,
         callee: &Expr,
         arguments: &[Expr],
+        call_result: Option<&Type>,
         expression_ids: &ExpressionIdentityMap,
         results: &TypeckResults,
     ) -> Option<DefId> {
@@ -60,9 +61,12 @@ impl CallableDefinitions {
                     .cloned()
             })
             .collect::<Option<Vec<_>>>()?;
-        let candidates = self
-            .declarations
-            .member_call_candidates(receiver, name, &arguments);
+        let candidates = self.declarations.member_call_candidates_with_result(
+            receiver,
+            name,
+            &arguments,
+            call_result,
+        );
         let [(required, _)] = candidates.as_slice() else {
             return None;
         };
@@ -102,7 +106,9 @@ impl CallableDefinitions {
                 }
                 let (owner, name) = path.rsplit_once("::")?;
                 let arguments = match callee {
-                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    Expr::GenericPath {
+                        owner_arguments, ..
+                    } => owner_arguments.clone(),
                     _ => Vec::new(),
                 };
                 let target = self.declarations.resolve(
@@ -161,14 +167,14 @@ impl CallableDefinitions {
             }
             Expr::Member { object, name, .. } => {
                 let receiver = results.expression_type(expression_ids.get(object)?)?;
-                let receiver = self.declarations.member_target(receiver, name);
-                if self.declarations.has_field(receiver, name) {
+                let (receiver, _) = self.declarations.resolve_member_target(receiver, name);
+                if self.declarations.has_field(&receiver, name) {
                     return None;
                 }
-                if let Some(definition) = self.selected_trait_method(receiver, name) {
+                if let Some(definition) = self.selected_trait_method(&receiver, name) {
                     return Some(definition);
                 }
-                let Type::Named { name: owner, .. } = receiver else {
+                let Type::Named { name: owner, .. } = &receiver else {
                     return None;
                 };
                 let inherent = self.methods.iter().filter(|method| {
@@ -180,7 +186,7 @@ impl CallableDefinitions {
                             && method.name == *name
                             && method.trait_name.as_ref().is_some_and(|required| {
                                 self.declarations
-                                    .member_candidate_available(receiver, name, required)
+                                    .member_candidate_available(&receiver, name, required)
                             })
                     }))
                 })
@@ -197,10 +203,20 @@ impl CallableDefinitions {
         self_type: Option<&str>,
     ) -> Option<String> {
         let name = match callee {
-            Expr::Variable { name, .. } => contextual_name(namespace, self_type, name),
-            Expr::Path { segments, .. } => {
-                contextual_name(namespace, self_type, &segments.join("::"))
-            }
+            Expr::Variable { name, .. } => contextual_name(
+                &self.declarations.packages,
+                namespace,
+                SourceId::UNKNOWN,
+                self_type,
+                name,
+            ),
+            Expr::Path { segments, .. } => contextual_name(
+                &self.declarations.packages,
+                namespace,
+                SourceId::UNKNOWN,
+                self_type,
+                &segments.join("::"),
+            ),
             _ => return None,
         };
         self.host_aliases
@@ -222,7 +238,13 @@ impl CallableDefinitions {
         self_type: Option<&str>,
         name: &str,
     ) -> String {
-        let name = contextual_name(namespace, self_type, name);
+        let name = contextual_name(
+            &self.declarations.packages,
+            namespace,
+            SourceId::UNKNOWN,
+            self_type,
+            name,
+        );
         let alias = self
             .path_aliases
             .iter()

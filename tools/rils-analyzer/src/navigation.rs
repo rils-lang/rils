@@ -7,11 +7,41 @@ impl Server {
         builtin_documents: bool,
     ) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        if matches!(
+            identifier_at(&document.text, offset),
+            Some("crate" | "super")
+        ) {
+            return Ok(Value::Null);
+        }
+        if let Some((_, target_uri)) = document
+            .editor
+            .mod_targets
+            .iter()
+            .find(|(span, _)| span.start <= offset && offset <= span.end)
+        {
+            return Ok(json!({
+                "uri": target_uri,
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 0 }
+                }
+            }));
+        }
         let current_symbol = self.editor_analysis(document).and_then(|view| {
             view.symbols
                 .iter()
                 .find(|symbol| symbol.span.start <= offset && offset <= symbol.span.end)
         });
+        if current_symbol.is_none()
+            && let Some(location) = self.qualified_module_definition(document, offset, false)
+        {
+            return Ok(location);
+        }
+        if current_symbol.is_some_and(|symbol| symbol.kind == SymbolKind::Module)
+            && let Some(location) = self.qualified_module_definition(document, offset, true)
+        {
+            return Ok(location);
+        }
         if builtin_documents
             && current_symbol.is_none()
             && let Some((decl, _)) = self.qualified_builtin_owner(document, offset)
@@ -150,6 +180,12 @@ impl Server {
 
     pub(super) fn references(&self, params: &Value) -> Result<Value, AnyError> {
         let (uri, document, offset) = self.document_and_offset(params)?;
+        if matches!(
+            identifier_at(&document.text, offset),
+            Some("crate" | "super")
+        ) {
+            return Ok(json!([]));
+        }
         let Some(current_analysis) = analysis(document) else {
             return Ok(json!([]));
         };
@@ -279,17 +315,13 @@ impl Server {
 
     fn project_member_target(
         &self,
-        uri: &str,
+        _uri: &str,
         document: &Document,
         offset: usize,
     ) -> Option<(String, String)> {
-        let path = file_uri_to_path(uri)?;
-        let project = self
-            .projects
-            .iter()
-            .find(|project| project.module_for_file(&path).is_some())?;
-        let qualified = qualified_path_at(&document.text, offset)
-            .map(|qualified| resolve_path_alias(&document.text, &qualified))
+        let project = self.project_for_source(document.source_id)?;
+        let qualified = qualified_path_through_identifier_at(&document.text, offset)
+            .map(|qualified| resolve_path_alias_at(&document.text, &qualified, offset))
             .or_else(|| imported_path_at(self, document, offset))
             .or_else(|| {
                 // A project index can resolve an explicit import even when this buffer
@@ -313,19 +345,14 @@ impl Server {
                 paths.all(|other| other == path).then_some(path)
             })?;
         let (qualifier, member) = qualified.rsplit_once("::")?;
-        let target_uri = if let Some(index) = self.project_semantics(project) {
-            let module = index.resolve(document.source_id, qualifier)?;
-            self.document_uri_for_source(module.source?)?.to_owned()
-        } else {
-            let current = &project.module_for_file(&path)?.module_path;
-            let module_path = resolve_project_path(current, qualifier)?;
-            path_to_file_uri(&project.module(&module_path)?.path)
-        };
+        let index = self.project_semantics(project)?;
+        let module = index.resolve(document.source_id, qualifier)?;
+        let target_uri = self.document_uri_for_source(module.source?)?.to_owned();
         Some((target_uri, member.to_owned()))
     }
 
     pub(super) fn hover(&self, params: &Value) -> Result<Value, AnyError> {
-        let (uri, document, offset) = self.document_and_offset(params)?;
+        let (_uri, document, offset) = self.document_and_offset(params)?;
         let Some(analysis) = self.editor_analysis(document) else {
             return Ok(Value::Null);
         };
@@ -354,11 +381,41 @@ impl Server {
                     json!({"contents": builtin_documents::hover(decl), "range": range(&document.text, span)}),
                 );
             }
+            if let Some((contents, span)) = self.qualified_module_hover(document, offset, false) {
+                return Ok(json!({"contents": contents, "range": range(&document.text, span)}));
+            }
             return Ok(Value::Null);
         };
-        if let Some(method) = analysis.method_hover(symbol.span) {
+        if symbol.kind == SymbolKind::Module && symbol.name == "crate" {
+            let doc = self
+                .current_crate_doc(document.source_id)
+                .unwrap_or_default();
             return Ok(json!({
-                "contents": hover_contents(Some(method.owner.clone()), &method.detail, method.documentation),
+                "contents": hover_contents(None, "crate", &doc),
+                "range": range(&document.text, symbol.span)
+            }));
+        }
+        if let Some(crate_name) = self.dependency_crate_hover_name(document.source_id, symbol) {
+            let doc = self
+                .dependency_crate_doc(document.source_id, &crate_name)
+                .unwrap_or_default();
+            return Ok(json!({
+                "contents": hover_contents(None, &crate_name, &doc),
+                "range": range(&document.text, symbol.span)
+            }));
+        }
+        if symbol.kind == SymbolKind::Module
+            && symbol.definition_span.is_none()
+            && let Some((contents, span)) = self.qualified_module_hover(document, offset, true)
+        {
+            return Ok(json!({"contents": contents, "range": range(&document.text, span)}));
+        }
+        if let Some(method) = analysis.selected_method(symbol.span) {
+            let documentation = self
+                .selected_method_doc(document, method, &symbol.name)
+                .unwrap_or_default();
+            return Ok(json!({
+                "contents": hover_contents(Some(method.hover.owner.clone()), &method.hover.detail, &documentation),
                 "range": range(&document.text, symbol.span)
             }));
         }
@@ -401,10 +458,7 @@ impl Server {
                 SymbolKind::Type | SymbolKind::Trait => {
                     builtin_documents::type_declaration(symbol, manifest_path.as_deref())
                 }
-                SymbolKind::Macro => rils_builtins::STANDARD_NATIVE_MACROS
-                    .iter()
-                    .find(|definition| definition.name == symbol.name)
-                    .and_then(|definition| rils_builtins::macro_function(definition.target)),
+                SymbolKind::Macro => rils_builtins::macro_declaration(&symbol.name),
                 _ => None,
             }
         } else {
@@ -439,7 +493,7 @@ impl Server {
                     function_declaration(&symbol.name, inferred)
                 }
                 (_, Some(inferred)) if symbol.kind == SymbolKind::Parameter => {
-                    format!("parameter {}: {inferred}", symbol.name)
+                    format!("{}: {inferred}", symbol.name)
                 }
                 (_, Some(inferred)) if symbol.kind == SymbolKind::Variable => {
                     format!("let {}: {inferred}", symbol.name)
@@ -460,16 +514,20 @@ impl Server {
         let context = if is_host_symbol {
             self.host_type_hover_path(document, offset)
         } else {
-            self.hover_path(&uri, symbol)
+            self.hover_path(document.source_id, symbol)
         };
         let source_docs;
         let documentation = if let Some(item) = declaration {
             item.documentation.trim()
-        } else if symbol.is_definition
-            && symbol.definition_span == Some(symbol.span)
-            && matches!(symbol.kind, SymbolKind::Type | SymbolKind::Trait)
-        {
-            source_docs = declaration_docs(&document.text, symbol.span);
+        } else if let Some(doc) = if symbol.kind == SymbolKind::Module {
+            self.module_symbol_doc(document.source_id, symbol)
+        } else {
+            symbol
+                .definition_span
+                .or(symbol.is_definition.then_some(symbol.span))
+                .and_then(|span| self.symbol_doc(symbol.kind, span))
+        } {
+            source_docs = doc;
             &source_docs
         } else {
             ""
@@ -538,21 +596,33 @@ impl Server {
             .map(|_| owner.to_owned())
     }
 
-    fn hover_path(&self, uri: &str, symbol: &SymbolOccurrence) -> Option<String> {
-        let definition_uri = symbol
+    fn dependency_crate_hover_name(
+        &self,
+        current_source: SourceId,
+        symbol: &SymbolOccurrence,
+    ) -> Option<String> {
+        if symbol.kind != SymbolKind::Module {
+            return None;
+        }
+        let project = self.project_for_source(current_source)?;
+        let index = self.project_semantics(project)?;
+        let candidate = symbol
+            .detail
+            .as_deref()
+            .and_then(|detail| detail.strip_prefix("module "))
+            .unwrap_or(symbol.name.as_str());
+        (!candidate.contains("::") && index.module_graph().is_dependency_package(candidate))
+            .then(|| candidate.to_owned())
+    }
+
+    fn hover_path(&self, current_source: SourceId, symbol: &SymbolOccurrence) -> Option<String> {
+        let definition_source = symbol
             .definition_span
-            .and_then(|span| {
-                self.documents
-                    .iter()
-                    .find(|(_, document)| document.source_id == span.source)
-                    .map(|(uri, _)| uri.as_str())
-            })
-            .unwrap_or(uri);
-        let path = file_uri_to_path(definition_uri)?;
+            .map(|span| span.source)
+            .unwrap_or(current_source);
         let project = self
-            .projects
-            .iter()
-            .find(|project| project.module_for_file(&path).is_some());
+            .project_for_source(current_source)
+            .or_else(|| self.project_for_source(definition_source));
         let Some(project) = project else {
             return match &symbol.container {
                 Some(SymbolContainer::Module(module)) => Some(module.clone()),
@@ -560,38 +630,46 @@ impl Server {
                 None => None,
             };
         };
-        let file = project.module_for_file(&path)?;
-        let module_path = self
-            .documents
-            .get(definition_uri)
-            .and_then(|document| {
-                self.project_semantics(project)
-                    .and_then(|index| index.module(document.source_id))
+        let index = self.project_semantics(project);
+        let module_data = index.and_then(|index| index.module(definition_source));
+        let module_path = module_data.map(|module| module.path.as_str()).unwrap_or("");
+        let package_name = index
+            .zip(module_data)
+            .and_then(|(index, module)| index.module_graph().package_name(module.id));
+        let is_dependency_prefix = |path: &str| {
+            index.is_some_and(|index| {
+                path.split("::")
+                    .next()
+                    .is_some_and(|first| index.module_graph().is_dependency_package(first))
             })
-            .map(|module| module.path.as_str())
-            .unwrap_or(&file.module_path);
-        let module = match &symbol.container {
+        };
+        match &symbol.container {
             Some(SymbolContainer::Module(module)) => {
-                if module == "crate" {
-                    String::new()
+                if module.is_empty() || module == "crate" {
+                    Some(package_name.unwrap_or("crate").to_owned())
+                } else if let Some(pkg) = package_name {
+                    if module == pkg || module.starts_with(&format!("{pkg}::")) {
+                        Some(module.clone())
+                    } else {
+                        Some(format!("{pkg}::{module}"))
+                    }
+                } else if is_dependency_prefix(module) {
+                    Some(module.clone())
                 } else {
-                    module.clone()
+                    Some(format!("crate::{module}"))
                 }
             }
             Some(SymbolContainer::Type(owner)) => {
                 if module_path.is_empty() {
-                    owner.clone()
+                    Some(format!("crate::{owner}"))
+                } else if package_name.is_some() || is_dependency_prefix(module_path) {
+                    Some(format!("{module_path}::{owner}"))
                 } else {
-                    format!("{module_path}::{owner}")
+                    Some(format!("crate::{module_path}::{owner}"))
                 }
             }
-            None => return None,
-        };
-        Some(if module.is_empty() || module == "crate" {
-            "crate".to_owned()
-        } else {
-            format!("crate::{module}")
-        })
+            None => None,
+        }
     }
 }
 
@@ -622,30 +700,6 @@ pub(super) fn host_type_detail(declaration: &rils_host::HostTypeDeclaration) -> 
     // implementation inherits UnityEngine.Object. Keep the hover in
     // Rils terms and hide the managed class hierarchy.
     format!("struct {type_name}")
-}
-
-fn declaration_docs(text: &str, span: Span) -> String {
-    let Some((before, prefix)) = text[..span.start].rsplit_once('\n') else {
-        return String::new();
-    };
-    // A preceding doc comment belongs to the item starting this line, never an
-    // inline declaration or a generic parameter inside that item.
-    if !matches!(
-        prefix.split_whitespace().last(),
-        Some("struct" | "enum" | "trait" | "type")
-    ) || prefix.contains(['{', '}', ';'])
-    {
-        return String::new();
-    }
-    let mut lines: Vec<_> = before
-        .lines()
-        .rev()
-        .skip_while(|line| line.trim().starts_with("#[") && line.trim().ends_with(']'))
-        .map_while(|line| line.trim_start().strip_prefix("///"))
-        .map(|doc| doc.strip_prefix(' ').unwrap_or(doc))
-        .collect();
-    lines.reverse();
-    lines.join("\n")
 }
 
 pub(super) fn hover_contents(

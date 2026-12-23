@@ -26,9 +26,9 @@ assert!(Some(6).filter(make_predicate()).unwrap() == 6);
 
 let good: Result<i32, string> = Ok(5);
 assert!(good.map(make_mapper()).unwrap() == 15);
-let bad: Result<i32, string> = Err("bad");
+let bad: Result<i32, string> = Err("bad".to_string());
 assert!(bad.map_err(error_length).unwrap_err() == 3usize);
 let chained: Result<i32, string> = Ok(9);
 assert!(chained.and_then(successful).unwrap() == 11);
-let failed: Result<i32, string> = Err("oops");
+let failed: Result<i32, string> = Err("oops".to_string());
 failed.or_else(recovered).unwrap_err()

@@ -18,7 +18,22 @@ pub struct VariantId<O> {
 pub enum MatchPattern<O, B, L> {
     Wildcard,
     Binding(B),
+    At {
+        binding: B,
+        pattern: Box<Self>,
+    },
+    Or(Vec<Self>),
     Literal(L),
+    Tuple {
+        prefix: Vec<Self>,
+        suffix: Vec<Self>,
+        has_rest: bool,
+    },
+    Array {
+        prefix: Vec<Self>,
+        suffix: Vec<Self>,
+        has_rest: bool,
+    },
     Variant {
         id: VariantId<O>,
         /// Absent for a unit variant, present even for a zero-field tuple variant.
@@ -31,12 +46,22 @@ pub enum MatchPattern<O, B, L> {
     },
 }
 
-pub type ResolvedPattern = MatchPattern<NominalOwner, String, Literal>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedBinding {
+    pub name: String,
+    pub mutable: bool,
+}
+
+pub type ResolvedPattern = MatchPattern<NominalOwner, ResolvedBinding, Literal>;
 
 impl<O, B, L> MatchPattern<O, B, L> {
     pub fn has_binding(&self) -> bool {
         match self {
-            Self::Binding(_) => true,
+            Self::Binding(_) | Self::At { .. } => true,
+            Self::Or(alternatives) => alternatives.iter().any(Self::has_binding),
+            Self::Tuple { prefix, suffix, .. } | Self::Array { prefix, suffix, .. } => {
+                prefix.iter().chain(suffix).any(Self::has_binding)
+            }
             Self::Record { fields, .. } => fields.iter().any(|(_, pat)| pat.has_binding()),
             Self::Variant {
                 fields: Some(fields),
@@ -44,6 +69,17 @@ impl<O, B, L> MatchPattern<O, B, L> {
             } => fields.iter().any(Self::has_binding),
             _ => false,
         }
+    }
+}
+
+pub fn split_rest(elements: &[Pattern]) -> (&[Pattern], &[Pattern], bool) {
+    if let Some(pos) = elements
+        .iter()
+        .position(|element| matches!(element, Pattern::Rest { .. }))
+    {
+        (&elements[..pos], &elements[pos + 1..], true)
+    } else {
+        (elements, &[], false)
     }
 }
 
@@ -69,32 +105,93 @@ pub(super) fn resolve(
             .ok_or_else(|| {
                 AnalysisDiagnostic::error(format!("unknown enum variant `{name}`"), pattern.span())
             })?;
-        if shape != fields.map_or(VariantShape::Unit, |f| VariantShape::Tuple(f.len())) {
-            return Err(AnalysisDiagnostic::error(
+        match (shape, fields) {
+            (VariantShape::Unit, None) => Ok(MatchPattern::Variant { id, fields: None }),
+            (VariantShape::Tuple(arity), Some(fields)) => {
+                let (prefix, suffix, has_rest) = split_rest(fields);
+                let ok = if has_rest {
+                    prefix.len() + suffix.len() <= arity
+                } else {
+                    fields.len() == arity
+                };
+                if !ok {
+                    return Err(AnalysisDiagnostic::error(
+                        format!("pattern shape does not match variant `{name}`"),
+                        pattern.span(),
+                    ));
+                }
+                let mut resolved = Vec::with_capacity(arity);
+                for field in prefix {
+                    resolved.push(child(field)?);
+                }
+                if has_rest {
+                    let omitted = arity - prefix.len() - suffix.len();
+                    resolved.extend(std::iter::repeat_n(MatchPattern::Wildcard, omitted));
+                }
+                for field in suffix {
+                    resolved.push(child(field)?);
+                }
+                Ok(MatchPattern::Variant {
+                    id,
+                    fields: Some(resolved),
+                })
+            }
+            _ => Err(AnalysisDiagnostic::error(
                 format!("pattern shape does not match variant `{name}`"),
                 pattern.span(),
-            ));
+            )),
         }
-        Ok(MatchPattern::Variant {
-            id,
-            fields: fields
-                .map(|f| f.iter().map(child).collect::<Result<_, _>>())
-                .transpose()?,
-        })
     };
     Ok(match pattern {
-        Pattern::Wildcard { .. } => MatchPattern::Wildcard,
-        Pattern::Binding { name, .. } if declarations.variant(name, module).is_some() => {
-            positional(name, None)?
+        Pattern::Wildcard { .. } | Pattern::Rest { .. } => MatchPattern::Wildcard,
+        Pattern::Binding {
+            name,
+            mutable: false,
+            ..
+        } if declarations.variant(name, module).is_some() => positional(name, None)?,
+        Pattern::Binding { name, mutable, .. } => MatchPattern::Binding(ResolvedBinding {
+            name: name.clone(),
+            mutable: *mutable,
+        }),
+        Pattern::At {
+            name,
+            mutable,
+            pattern,
+            ..
+        } => MatchPattern::At {
+            binding: ResolvedBinding {
+                name: name.clone(),
+                mutable: *mutable,
+            },
+            pattern: Box::new(child(pattern)?),
+        },
+        Pattern::Or { patterns, .. } => {
+            MatchPattern::Or(patterns.iter().map(child).collect::<Result<_, _>>()?)
         }
-        Pattern::Binding { name, .. } => MatchPattern::Binding(name.clone()),
         Pattern::Literal { value, .. } => MatchPattern::Literal(value.clone()),
+        Pattern::Tuple { elements, .. } => {
+            let (prefix, suffix, has_rest) = split_rest(elements);
+            MatchPattern::Tuple {
+                prefix: prefix.iter().map(child).collect::<Result<_, _>>()?,
+                suffix: suffix.iter().map(child).collect::<Result<_, _>>()?,
+                has_rest,
+            }
+        }
+        Pattern::Array { elements, .. } => {
+            let (prefix, suffix, has_rest) = split_rest(elements);
+            MatchPattern::Array {
+                prefix: prefix.iter().map(child).collect::<Result<_, _>>()?,
+                suffix: suffix.iter().map(child).collect::<Result<_, _>>()?,
+                has_rest,
+            }
+        }
         Pattern::Path { path, .. } => positional(&canonical(path), None)?,
         Pattern::TupleVariant { path, fields, .. } => positional(&canonical(path), Some(fields))?,
         Pattern::Record {
             path,
             fields,
             field_spans,
+            has_rest,
             span,
         } => {
             let name = canonical(path);
@@ -122,7 +219,7 @@ pub(super) fn resolve(
                 }
                 resolved.push((index, child(field)?));
             }
-            if resolved.len() != layout.len() {
+            if !*has_rest && resolved.len() != layout.len() {
                 return Err(AnalysisDiagnostic::error(
                     format!("pattern for `{name}` must cover all fields"),
                     *span,

@@ -84,7 +84,7 @@ fn native_vec_deque_matches_in_interpreter_and_vm() {
 fn cloning_an_element_keeps_the_owned_string_in_the_queue() {
     let source = r#"
         let mut queue: VecDeque<string> = VecDeque::new();
-        queue.push_back("hello");
+        queue.push_back("hello".to_string());
         let copy = queue.front_cloned().unwrap();
         let original = queue.pop_front().unwrap();
         if copy == original && queue.is_empty() { 42 } else { 0 }
@@ -103,7 +103,7 @@ fn cloning_an_element_keeps_the_owned_string_in_the_queue() {
 fn cloning_a_noncopy_composite_element_keeps_native_queue_storage() {
     let source = r#"
         let mut queue: VecDeque<Option<string>> = VecDeque::new();
-        queue.push_back(Some("hello"));
+        queue.push_back(Some("hello".to_string()));
         let copy = queue.front_cloned().unwrap().unwrap();
         let original = queue.pop_front().unwrap().unwrap();
         if copy == original && queue.is_empty() { 42 } else { 0 }

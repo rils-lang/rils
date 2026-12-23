@@ -17,7 +17,7 @@ fn enum_alias_constructors_check_payloads_before_execution() {
             .err()
             .expect("invalid constructor payload");
         assert!(
-            compiled.message.contains("expects `i32`, found `string`"),
+            compiled.message.contains("expects `i32`, found `&str`"),
             "{compiled}"
         );
         assert_eq!(&invalid[compiled.span.start..compiled.span.end], "\"\"");
@@ -25,7 +25,7 @@ fn enum_alias_constructors_check_payloads_before_execution() {
             eval_value(&invalid)
                 .unwrap_err()
                 .to_string()
-                .contains("expects `i32`, found `string`")
+                .contains("expects `i32`, found `&str`")
         );
     }
 }
@@ -143,7 +143,7 @@ fn type_paths_preserve_inherent_priority_and_trait_ambiguity() {
 fn native_type_paths_pass_the_receiver_as_the_first_argument() {
     let source = r#"
         let mut items: Vec<string> = Vec::new();
-        Vec::push(&mut items, "first");
+        Vec::push(&mut items, "first".to_string());
         Vec::pop(&mut items).unwrap()
     "#;
     let expected = Value::from(rils::value::native_string("first"));

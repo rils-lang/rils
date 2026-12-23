@@ -1,0 +1,46 @@
+const GREETING: &str = "hello";
+static LABEL: &str = "rils";
+
+fn static_return() -> &str {
+    "from-fn"
+}
+
+fn static_result(ok: bool) -> Result<i32, &str> {
+    if ok { Ok(42) } else { Err("bad input") }
+}
+
+fn capture_static() -> fn() -> usize {
+    let prefix = "static-capture";
+    fn measure() -> usize {
+        prefix.len()
+    }
+    measure
+}
+
+let top = "top-level";
+let copied = top;
+let cloned = Clone::clone(&top);
+let trimmed = "  padded  ".trim();
+let matched = match top {
+    "other" => 0,
+    "top-level" => 1,
+    _ => 2,
+};
+
+let ok_val = static_result(true).unwrap();
+let err_msg = match static_result(false) {
+    Ok(_) => "",
+    Err(msg) => msg,
+};
+let f = capture_static();
+
+GREETING == "hello"
+    && LABEL == "rils"
+    && static_return() == "from-fn"
+    && copied == "top-level"
+    && cloned == "top-level"
+    && trimmed == "padded"
+    && matched == 1
+    && ok_val == 42
+    && err_msg == "bad input"
+    && f() == 14usize

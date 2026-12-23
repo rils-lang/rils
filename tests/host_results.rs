@@ -12,7 +12,7 @@ fn interpreter_and_bytecode_return_typed_handles() {
 
 #[test]
 fn result_handle_borrows_or_moves_string_explicitly() {
-    let result = eval("\"hello\"").unwrap();
+    let result = eval("\"hello\".to_string()").unwrap();
     assert_eq!(result.with_ref::<String, _>(|text| text.len()).unwrap(), 5);
     assert_eq!(result.get_cloned::<String>().unwrap(), "hello");
     assert_eq!(result.into_owned::<String>().ok().as_deref(), Some("hello"));
@@ -32,7 +32,7 @@ fn returned_script_reference_cannot_be_moved() {
 fn native_vec_element_reference_borrows_original_string() {
     let mut engine = Engine::new();
     engine
-        .eval("let mut values: Vec<string> = Vec::new(); values.push(\"hello\");")
+        .eval("let mut values: Vec<string> = Vec::new(); values.push(\"hello\".to_string());")
         .unwrap();
     let result = engine.eval("&values[0]").unwrap();
     assert!(
@@ -47,7 +47,7 @@ fn native_vec_element_reference_borrows_original_string() {
 fn native_view_reads_noncopy_generic_element_without_value_conversion() {
     let mut engine = Engine::new();
     engine
-        .eval("let mut values: Vec<Option<string>> = Vec::new(); values.push(Some(\"hello\"));")
+        .eval("let mut values: Vec<Option<string>> = Vec::new(); values.push(Some(\"hello\".to_string()));")
         .unwrap();
     let result = engine.eval("&values[0]").unwrap();
     let text = result
@@ -66,7 +66,8 @@ fn native_view_reads_noncopy_generic_element_without_value_conversion() {
 #[test]
 fn script_struct_fields_have_borrowed_result_handles() {
     let result =
-        eval("struct Point { x: i32, label: string } Point { x: 7, label: \"ok\" }").unwrap();
+        eval("struct Point { x: i32, label: string } Point { x: 7, label: \"ok\".to_string() }")
+            .unwrap();
     assert_eq!(result.struct_name().as_deref(), Some("Point"));
     assert_eq!(result.field_name(0).as_deref(), Some("x"));
     assert_eq!(result.field_name(1).as_deref(), Some("label"));

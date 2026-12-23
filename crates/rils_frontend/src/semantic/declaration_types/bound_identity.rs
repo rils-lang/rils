@@ -20,6 +20,26 @@ pub(super) fn same(left: &Type, right: &Type) -> bool {
                 arguments: ba,
             },
         ) => a == b && list(aa, ba),
+        (
+            Type::ConstrainedTrait {
+                name: a,
+                arguments: aa,
+                bindings: ab,
+            },
+            Type::ConstrainedTrait {
+                name: b,
+                arguments: ba,
+                bindings: bb,
+            },
+        ) => {
+            a == b
+                && list(aa, ba)
+                && ab.len() == bb.len()
+                && ab
+                    .iter()
+                    .zip(bb)
+                    .all(|((ak, av), (bk, bv))| ak == bk && same(av, bv))
+        }
         (Type::Option(a), Type::Option(b)) | (Type::Slice(a), Type::Slice(b)) => same(a, b),
         (Type::Result(a, ae), Type::Result(b, be)) => same(a, b) && same(ae, be),
         (Type::Tuple(a), Type::Tuple(b)) => list(a, b),

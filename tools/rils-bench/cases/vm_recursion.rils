@@ -1,0 +1,26 @@
+pub fn fib(n: i32) -> i32 {
+    if n <= 1 {
+        return n;
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+fn descend(depth: i32, seed: i32) -> i32 {
+    let a = seed + 1;
+    let b = a * 3 % 10007;
+    if depth <= 0 {
+        return b;
+    }
+    let child = descend(depth - 1, b);
+    (child + a) % 1000003
+}
+
+pub fn deep_recursion(depth: i32) -> i32 {
+    let mut i = 0;
+    let mut acc = 1;
+    while i < 16 {
+        acc = (acc + descend(depth, i)) % 1000003;
+        i = i + 1;
+    }
+    acc
+}

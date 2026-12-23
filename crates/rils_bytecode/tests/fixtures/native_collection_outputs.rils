@@ -1,9 +1,9 @@
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Item { text: string }
 let mut map: HashMap<i32, Item> = HashMap::new();
-map.insert(1, Item { text: "hash" });
+map.insert(1, Item { text: "hash".to_string() });
 let mut tree: BTreeMap<i32, Item> = BTreeMap::new();
-tree.insert(1, Item { text: "tree" });
+tree.insert(1, Item { text: "tree".to_string() });
 let mut set: HashSet<Item> = HashSet::new();
-set.insert(Item { text: "set" });
+set.insert(Item { text: "set".to_string() });
 (map, tree, set)

@@ -12,11 +12,12 @@ mod map;
 mod set;
 pub(super) use index::KeyIndex;
 pub use map::{
-    map_contains, map_get_cloned, map_insert, map_keys_cloned, map_remove, map_values_cloned,
+    map_contains, map_eq, map_equal_values, map_get, map_get_cloned, map_get_key_value,
+    map_get_mut, map_insert, map_keys_cloned, map_remove, map_values_cloned,
 };
 pub use set::{
-    set_difference, set_disjoint, set_intersection, set_subset, set_superset,
-    set_symmetric_difference, set_union,
+    set_difference, set_disjoint, set_eq, set_equal_values, set_intersection, set_subset,
+    set_superset, set_symmetric_difference, set_union,
 };
 
 struct HashAccess<'a, C: NativeCallContext> {
@@ -109,6 +110,12 @@ impl<C: NativeCallContext> HashAccess<'_, C> {
             let compatible = match read {
                 NativeRead::View(view) => expected.compatible_with(view.layout()?.as_ref()),
                 NativeRead::Leaf(leaf) => expected.rils_type() == leaf.rils_type(),
+                NativeRead::Str(_) => {
+                    matches!(
+                        expected.rils_type(),
+                        rils_syntax::Type::String | rils_syntax::Type::Str
+                    )
+                }
                 NativeRead::Host(ty) => expected.rils_type() == &ty,
             };
             if compatible {
@@ -284,3 +291,31 @@ macro_rules! set_query_handler {
 }
 set_query_handler!(set_remove, remove);
 set_query_handler!(set_contains, contains);
+
+pub(super) fn lookup_slot<C: NativeCallContext>(
+    context: &mut C,
+    owner: &C::Value,
+    schema: &EntrySchema,
+    key: &C::Value,
+) -> Result<Option<usize>, C::Error> {
+    let storage = HashAccess {
+        context: Rc::new(RefCell::new(context)),
+        owner,
+        schema,
+    };
+    Ok(storage.position(key)?.slot)
+}
+
+pub fn set_get<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| "missing receiver".to_owned())?;
+    let value = arguments.next().ok_or_else(|| "missing value".to_owned())?;
+    let slot = lookup_slot(context, &owner, schema, &value)?;
+    super::lookup::publish_option_ref(context, &owner, schema, 0, false, slot)
+}

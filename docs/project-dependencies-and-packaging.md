@@ -16,7 +16,7 @@ path = "Packages/com.rils-lang.rils-for-unity/Runtime/Rils"
 prelude = true
 ```
 
-依赖库自身可以提供项目配置：
+依赖库自身可以提供项目配置，并必须提供库根 `lib.rils`（或通过 `[lib].path` 显式指定）：
 
 ```toml
 [project]
@@ -24,20 +24,21 @@ name = "rils_for_unity"
 src = "src"
 
 [lib]
+path = "src/lib.rils"     # 可选，默认为源码根下的 lib.rils
 prelude = "src/prelude.rils"
 ```
 
-`rils_project` 负责解析依赖路径、校验依赖名称、收集源码根目录、建立带有依赖名称前缀的模块路径，并记录 prelude 文件。
+`rils_project` 负责解析依赖路径、校验依赖名称与库根、收集源码根目录与宿主 Manifest，并记录 prelude 文件。编译器与 Analyzer 从每个依赖的 `lib.rils` 沿显式 `mod` 树加载依赖模块，并将其挂载在 `<dep_name>` 包根下；依赖项目中的 `main.rils` 与未挂接脚本绝不会被导出或加载。消费方直接以 `<dep_name>::...` 访问依赖库根公开导出的项及 `pub mod` 子模块，而依赖库内部（包括依赖的 `prelude.rils`）中的 `crate::` 始终指向该依赖自身的包根。
 
 ## 项目模式
 
-项目默认根据源码布局判断模式：
+项目根据库根与可执行入口组合工作：
 
-- 源码根目录存在 `main.rils` 时，该文件提供默认执行入口，可以是 script，也可以是自行声明零参数 `fn main()` 的 lib；
-- 没有 `main.rils` 时，按库项目处理，不要求 `main`；
-- `[lib]` 可以显式声明库项目，并配置库的 prelude。
+- **仅可执行入口（`main.rils`）**：`main.rils` 位于根作用域，提供默认执行入口（script 或零参数 `fn main()`）；
+- **仅库项目（`lib.rils` 或 `[lib].path`）**：`lib.rils` 位于根作用域，可被其他项目作为路径依赖引用，也可通过 `rils library compile` 打包为 `.rilslib`；
+- **双目标项目（同时存在 `lib.rils` 与 `main.rils`）**：运行或编译 `main.rils` 时，本项目库根挂载为 `<project.name>`，供 `main.rils` 直接以 `<project.name>::...` 调用；执行 `rils library compile` 或被其他项目依赖时，仅加载 `lib.rils`，忽略 `main.rils`。
 
-库项目可以被其他项目作为依赖加载，整个库的模块都属于项目源码图的一部分。
+库项目被其他项目作为依赖加载时，其显式 `mod` 树会进入项目源码图并保持独立包边界与私有模块封装。
 
 ## Prelude
 
@@ -56,8 +57,8 @@ pub struct PlayerBehaviour;
 impl RilsBehaviour for PlayerBehaviour { /* lifecycle methods */ }
 ```
 
-公开声明仍保留完整库路径身份，例如
-`crate::rils_for_unity::behaviour::RilsBehaviour`，供显式引用、诊断和 Analyzer 定位定义使用。
+公开声明仍保留完整包路径身份，例如
+`rils_for_unity::behaviour::RilsBehaviour`，供显式引用、诊断和 Analyzer 定位定义使用；依赖的 `prelude.rils` 内部重导出自身模块时应书写 `pub use crate::...`。
 
 ## Unity 资产边界
 
@@ -106,16 +107,22 @@ RilsScriptAsset
 
 ## 后续优化
 
-当前模型优先保证语义一致性和嵌入简单性。后续可以增加：
+`0.5.0` 已落地项目与依赖源码的内容哈希缓存（`IncrementalCompiler`、CLI `--cache-dir`、Tier 1 `.rilsbc`/`.rilslib` 产物缓存与 Tier 2 `.rilsmir` 逐函数 MIR 缓存）以及字节码可达性裁剪（`--prune` / `--prune-library` / `BytecodeModule::prune`，详见 [bytecode.md](bytecode.md)）。后续可以继续增加：
 
-- project 级依赖编译缓存；
-- 依赖源码稳定 hash；
-- 多个用户脚本共享的编译结果；
-- 独立依赖 bytecode 和 linker；
-- 未引用模块和成员的裁剪；
+- 多个用户脚本共享的独立依赖字节码与二进制 `.rilslib` 链接器；
 - Unity 构建阶段统一生成并复用依赖产物。
 
 这些优化不能改变依赖解析、SourceId、模块路径和 prelude 注入的语义。
+
+## 宿主扩展包边界（预留）
+
+依赖库包可以在自身 `rils.toml` 中通过 `[host]` 贡献 `.rilshm` Host Manifest（或在未显式配置路径时沿用依赖根下的默认 `.rils/manifest/` 发现规则），并可选声明 `capabilities = [...]` 表达所需的宿主能力。主项目加载时会自动：
+
+- 将依赖贡献的 `.rilshm` 按稳定顺序合并到 `Project::host_manifests()`，供编译器、增量构建指纹、`rils host-manifest link` 与 `rils-analyzer` 共同消费；
+- 将主项目与依赖声明的能力去重汇总到 `Project::required_capabilities()`，同时保留各依赖的 `ProjectDependency::{host_manifests, required_capabilities}` 归属信息；
+- **严格区分声明与授权**：`[host].capabilities` 仅作为声明性元数据，不会在运行期自动向 `BytecodeHost` 或 `Engine` 授予任何权限。
+
+这一分层模型为后续原生能力扩展（DLC）预留稳定边界：扩展包由“`.rilshm` 宿主契约 + `capabilities` 声明 + 纯 Rils 包装层（源码或 `.rilslib`）”组成；底层原生实现始终留在 `.rilslib` 之外（嵌入宿主由 Rust/C# 宿主按契约实现，独立运行时的可选动态插件加载器留待后续版本在 `.rilslib` 动态链接就绪后叠加）。
 
 ## 可分发库产物
 

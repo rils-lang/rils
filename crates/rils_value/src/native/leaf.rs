@@ -6,6 +6,7 @@ use rils_syntax::Type;
 
 /// A read-only leaf whose owner remains borrowed for the entire access.
 /// This view neither owns nor copies the payload and does not expose its pointer.
+#[derive(Clone)]
 pub struct NativeLeafRef<'a> {
     pointer: NonNull<u8>,
     pub(super) rust_type: TypeId,

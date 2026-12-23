@@ -1,0 +1,150 @@
+// Structured numeric conversion errors and float conversion matrix across interpreter & VM.
+
+use core::num::TryFromFloatError;
+use core::num::TryFromIntError;
+
+fn format_display_int_err<T: core::fmt::Display>(err: T) -> string {
+    format!("{}", err)
+}
+
+fn format_debug_err<T: core::fmt::Debug>(err: T) -> string {
+    format!("{:?}", err)
+}
+
+fn test_try_from_int_errors() -> bool {
+    let under = i8::try_from(-129i64);
+    let over = i8::try_from(128i64);
+    let neg_to_unsigned = u8::try_from(-1i32);
+    let u128_to_u8 = u8::try_from(256u128);
+    let u128_max_to_i128 = i128::try_from(u128::MAX);
+    let neg_to_u128 = u128::try_from(-1i8);
+    let ok_val = i16::try_from(123usize);
+
+    // Result<T, TryFromIntError> is Copy and supports ==, !=, clone, match, Display, Debug.
+    let under_copy = under;
+    assert!(under == under_copy, "under == under_copy");
+    assert!(under == Err(TryFromIntError::Underflow), "under == Err(Underflow)");
+    assert!(under != Err(TryFromIntError::Overflow), "under != Err(Overflow)");
+    assert!(over == Err(TryFromIntError::Overflow), "over == Err(Overflow)");
+    assert!(neg_to_unsigned == Err(TryFromIntError::Underflow), "neg_to_unsigned");
+    assert!(u128_to_u8 == Err(TryFromIntError::Overflow), "u128_to_u8");
+    assert!(u128_max_to_i128 == Err(TryFromIntError::Overflow), "u128_max_to_i128");
+    assert!(neg_to_u128 == Err(TryFromIntError::Underflow), "neg_to_u128");
+    assert!(ok_val == Ok(123i16), "ok_val");
+    assert!(ok_val.clone() == Ok(123i16), "ok_val.clone");
+    assert!(under.clone() == Err(TryFromIntError::Underflow), "under.clone");
+
+    let err_u = match under {
+        Ok(_) => TryFromIntError::Overflow,
+        Err(e) => e,
+    };
+    let err_o = match over {
+        Ok(_) => TryFromIntError::Underflow,
+        Err(e) => e,
+    };
+    let err_u_copy = err_u;
+    assert!(err_u == err_u_copy, "err_u == err_u_copy");
+    assert!(err_u.clone() == TryFromIntError::Underflow, "err_u.clone");
+    assert!(err_o == TryFromIntError::Overflow, "err_o");
+
+    assert!(format_display_int_err(err_u) == "integer value is below target range", "display under");
+    assert!(format_display_int_err(err_o) == "integer value is above target range", "display over");
+    assert!(format_debug_err(err_u) == "Underflow", "debug under");
+    assert!(format_debug_err(err_o) == "Overflow", "debug over");
+    assert!(format!("{:?}", under) == "Err(Underflow)", "format under");
+    assert!(format!("{:?}", over) == "Err(Overflow)", "format over");
+    assert!(format!("{:?}", ok_val) == "Ok(123)", "format ok");
+    true
+}
+
+fn test_try_from_float_errors_and_boundaries() -> bool {
+    // Truncation toward zero
+    assert!(i32::try_from_f64(3.9f64) == Ok(3i32));
+    assert!(i32::try_from_f64(-3.9f64) == Ok(-3i32));
+    assert!(i32::try_from_f32(42.75f32) == Ok(42i32));
+    assert!(i32::try_from_f32(-42.75f32) == Ok(-42i32));
+    assert!(u8::try_from_f64(-0.9f64) == Ok(0u8));
+    assert!(u8::try_from_f32(-0.5f32) == Ok(0u8));
+
+    // Exact signed/unsigned 8-bit boundaries
+    assert!(i8::try_from_f64(-128.9f64) == Ok(-128i8));
+    assert!(i8::try_from_f64(-129.0f64) == Err(TryFromFloatError::OutOfRange));
+    assert!(i8::try_from_f64(127.9f64) == Ok(127i8));
+    assert!(i8::try_from_f64(128.0f64) == Err(TryFromFloatError::OutOfRange));
+    assert!(u8::try_from_f64(-1.0f64) == Err(TryFromFloatError::OutOfRange));
+    assert!(u8::try_from_f64(255.9f64) == Ok(255u8));
+    assert!(u8::try_from_f64(256.0f64) == Err(TryFromFloatError::OutOfRange));
+
+    // Exact 64-bit IEEE-754 power-of-two upper exclusive boundary (2^63 must NOT saturate to i64::MAX)
+    let two_pow_63: f64 = 9223372036854775808.0f64;
+    let neg_two_pow_63: f64 = -9223372036854775808.0f64;
+    let two_pow_64: f64 = 18446744073709551616.0f64;
+    assert!(i64::try_from_f64(two_pow_63) == Err(TryFromFloatError::OutOfRange));
+    assert!(i64::try_from_f64(neg_two_pow_63) == Ok(i64::MIN));
+    assert!(u64::try_from_f64(two_pow_64) == Err(TryFromFloatError::OutOfRange));
+    assert!(u64::try_from_f64(two_pow_63) == Ok(9223372036854775808u64));
+
+    // NaN and infinities
+    let nan_res = i32::try_from_f64(f64::NAN);
+    let inf_res = u64::try_from_f64(f64::INFINITY);
+    let neg_inf_res = i16::try_from_f32(f32::NEG_INFINITY);
+    let nan_f32_res = u8::try_from_f32(f32::NAN);
+
+    // Copy + clone + match + Display + Debug
+    let nan_copy = nan_res;
+    assert!(nan_res == nan_copy);
+    assert!(nan_res == Err(TryFromFloatError::Nan));
+    assert!(nan_f32_res == Err(TryFromFloatError::Nan));
+    assert!(inf_res == Err(TryFromFloatError::Infinite));
+    assert!(neg_inf_res == Err(TryFromFloatError::Infinite));
+    assert!(inf_res.clone() == Err(TryFromFloatError::Infinite));
+
+    let e_nan = match nan_res {
+        Ok(_) => TryFromFloatError::OutOfRange,
+        Err(e) => e,
+    };
+    let e_inf = match inf_res {
+        Ok(_) => TryFromFloatError::OutOfRange,
+        Err(e) => e,
+    };
+    let e_oor = TryFromFloatError::OutOfRange;
+
+    assert!(format_display_int_err(e_nan) == "cannot convert NaN to integer");
+    assert!(format_display_int_err(e_inf) == "cannot convert infinite float to integer");
+    assert!(format_display_int_err(e_oor) == "float value is outside target integer range");
+    assert!(format_debug_err(e_nan) == "Nan");
+    assert!(format_debug_err(e_inf) == "Infinite");
+    assert!(format_debug_err(e_oor) == "OutOfRange");
+    assert!(format!("{:?}", nan_res) == "Err(Nan)");
+    assert!(format!("{:?}", inf_res) == "Err(Infinite)");
+    true
+}
+
+fn test_float_conversions_and_bits() -> bool {
+    let a32: f32 = 1.5f32;
+    let a64: f64 = a32.to_f64();
+    assert!(a64 == 1.5f64);
+    assert!(a64.to_f32() == 1.5f32);
+    assert!(a32.to_f32() == 1.5f32);
+    assert!(a64.to_f64() == 1.5f64);
+
+    // IEEE-754 bit patterns (decimal u32/u64 representations)
+    assert!(1.0f32.to_bits() == 1065353216u32);
+    assert!((-0.0f32).to_bits() == 2147483648u32);
+    assert!(f32::from_bits(1065353216u32) == 1.0f32);
+    assert!(f32::from_bits(2139095040u32).is_infinite());
+    assert!(f32::from_bits(2143289344u32).is_nan());
+    assert!(f32::from_bits((-2.25f32).to_bits()) == -2.25f32);
+
+    assert!(1.0f64.to_bits() == 4607182418800017408u64);
+    assert!((-0.0f64).to_bits() == 9223372036854775808u64);
+    assert!(f64::from_bits(4607182418800017408u64) == 1.0f64);
+    assert!(f64::from_bits(9218868437227405312u64).is_infinite());
+    assert!(f64::from_bits(9221120237041090560u64).is_nan());
+    assert!(f64::from_bits((-12.75f64).to_bits()) == -12.75f64);
+    true
+}
+
+test_try_from_int_errors()
+    && test_try_from_float_errors_and_boundaries()
+    && test_float_conversions_and_bits()

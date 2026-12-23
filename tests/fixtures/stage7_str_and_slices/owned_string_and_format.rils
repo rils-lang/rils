@@ -1,0 +1,45 @@
+fn measure(text: &str) -> usize {
+    text.len()
+}
+
+fn wrap_str(text: &str) -> Option<&str> {
+    Some(text)
+}
+
+fn check_owned_and_format() -> bool {
+    let mut s = string::new();
+    assert!(s.is_empty());
+    s.push('R');
+    s.push_str("ils");
+    assert!(s == "Rils");
+    assert!("Rils" == s);
+    assert!(s < "Z");
+    assert!("A" < s);
+
+    // NLL early-drop releases local &str before mutable method
+    let borrowed: &str = &s;
+    assert!(borrowed == "Rils");
+    assert!(measure(&s) == 4usize);
+    assert!(wrap_str(&s) == Some("Rils"));
+    s.push('!');
+    assert!(s == "Rils!");
+
+    // Concatenation: string + &str and string + &string
+    let tail = string::from(" 0.5");
+    let combined = s + &tail + " ok";
+    assert!(combined == "Rils! 0.5 ok");
+    // `tail` was only borrowed by `&tail`, still owned
+    assert!(tail.as_str() == " 0.5");
+
+    // format! borrows arguments without moving owned string
+    let formatted = format!("{} -> {:04} ({:?})", combined, 7, tail);
+    assert!(formatted == "Rils! 0.5 ok -> 0007 (\" 0.5\")");
+    assert!(combined == "Rils! 0.5 ok");
+
+    let mut clearable = string::from("temp");
+    clearable.clear();
+    assert!(clearable.is_empty());
+    true
+}
+
+check_owned_and_format()

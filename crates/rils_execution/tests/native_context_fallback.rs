@@ -100,7 +100,10 @@ fn clone_preserves_a_single_reference_layer_and_rejects_shared_mutable_extractio
         let result = call_native_symbol(clone, &[outer]).unwrap();
         if mutable {
             let error = result.unwrap_err();
-            assert!(error.contains("mutable reference"), "{error}");
+            assert!(
+                error.contains("mutable reference") || error.contains("&mut i32"),
+                "{error}"
+            );
         } else {
             let cloned = result.unwrap();
             let cloned = cloned
@@ -113,7 +116,11 @@ fn clone_preserves_a_single_reference_layer_and_rejects_shared_mutable_extractio
             mutable,
             inner: Box::new(Type::I32),
         };
-        let item_layout = DynamicLayout::copy_handle_of::<Rc<ReferenceValue>>(reference_type);
+        let item_layout = if mutable {
+            DynamicLayout::of::<Rc<ReferenceValue>>(reference_type)
+        } else {
+            DynamicLayout::copy_handle_of::<Rc<ReferenceValue>>(reference_type)
+        };
         let option_layout = DynamicLayout::option(item_layout.clone()).unwrap();
         let some = publish_native(
             DynamicValue::some(
@@ -126,7 +133,10 @@ fn clone_preserves_a_single_reference_layer_and_rejects_shared_mutable_extractio
         let result = call_native_symbol(clone, &[some]).unwrap();
         if mutable {
             let error = result.unwrap_err();
-            assert!(error.contains("mutable reference"), "{error}");
+            assert!(
+                error.contains("mutable reference") || error.contains("&mut i32"),
+                "{error}"
+            );
         } else {
             let cloned = result.unwrap();
             assert_eq!(

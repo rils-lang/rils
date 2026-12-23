@@ -1,0 +1,3 @@
+pub fn tick(delta: i32) -> i32 {
+    delta * 2
+}

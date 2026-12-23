@@ -1,2 +1,2 @@
-let item = Wrapper { value: MutableValue { value: 'a' }, text: "immutable" };
+let item = Wrapper { value: MutableValue { value: 'a' }, text: "immutable".to_string() };
 item.action()

@@ -1,22 +1,16 @@
 //! Native methods for the built-in owned UTF-8 string.
 
-use super::{iterator::Iter, prelude::Option};
 use rils_stdlib_macros::decl_rils;
 
-mod format;
+use super::prelude::Option;
 
-fn optional<T>(value: std::option::Option<T>) -> Option<T> {
-    match value {
-        Some(value) => Option::Some(value),
-        None => Option::None,
-    }
-}
+pub mod context;
+pub mod format;
 
 #[decl_rils(core::string)]
 mod native {
-    use super::{Iter, Option, optional};
-
-    /// An owned UTF-8 string.
+    use super::Option;
+    /// An owned, growable UTF-8 string.
     #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
     #[rils_impl(Clone, Eq, PartialEq, PartialOrd, Ord, Hash)]
     #[rils_struct]
@@ -32,176 +26,179 @@ mod native {
     }
 
     #[rils_impl]
-    impl ::core::ops::Add for String {
+    impl ::core::ops::Add<&str> for String {
         type Output = Self;
 
-        /// Appends an owned string, consuming both operands.
-        fn add(mut self, rhs: Self) -> Self {
-            self.0.push_str(&rhs.0);
+        /// Appends a string slice onto this owned string.
+        #[rils_context(rils_stdlib::stdlib::string::context::add)]
+        fn add(mut self, rhs: &str) -> Self {
+            self.0.push_str(rhs);
             self
         }
     }
 
+    #[rils_impl]
+    impl ::core::ops::Deref for String {
+        type Target = str;
+
+        /// Dereferences this owned string into a `&str` slice.
+        #[rils_receiver_only_borrow]
+        #[rils_context(rils_stdlib::stdlib::string::context::as_str)]
+        fn deref(&self) -> &str {
+            self.0.as_str()
+        }
+    }
+
     impl String {
-        /// Returns the UTF-8 byte length.
+        /// Creates a new empty owned string.
         #[export_rils]
-        pub fn len(&self) -> usize {
-            self.0.len()
+        #[rils_context(rils_stdlib::stdlib::string::context::new)]
+        pub fn new() -> String {
+            Self(std::string::String::new())
         }
-        /// Returns true when the string has no bytes.
+
+        /// Creates a new empty owned string with at least the specified byte capacity.
         #[export_rils]
-        pub fn is_empty(&self) -> bool {
-            self.0.is_empty()
+        #[rils_context(rils_stdlib::stdlib::string::context::with_capacity)]
+        pub fn with_capacity(capacity: usize) -> String {
+            Self(std::string::String::with_capacity(capacity))
         }
-        /// Returns true when the substring is present.
-        #[export_rils]
-        pub fn contains(&self, pattern: String) -> bool {
-            self.0.contains(&pattern.0)
+
+        /// Copies a string slice into a new owned string.
+        pub fn from(value: &str) -> String {
+            Self(value.to_owned())
         }
-        /// Tests the string prefix.
+
+        /// Converts a vector of bytes to an owned UTF-8 `string`, returning a `std::io::Error`
+        /// with `ErrorKind::InvalidData` if the bytes are not valid UTF-8.
         #[export_rils]
-        pub fn starts_with(&self, prefix: String) -> bool {
-            self.0.starts_with(&prefix.0)
+        #[rils_return(Result<String, std::io::Error>)]
+        #[rils_context(rils_stdlib::stdlib::string::context::from_utf8)]
+        pub fn from_utf8(bytes: Vec<u8>) -> super::super::prelude::Result<String, std::io::Error> {
+            match std::string::String::from_utf8(bytes) {
+                Ok(text) => super::super::prelude::Result::Ok(Self(text)),
+                Err(error) => super::super::prelude::Result::Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    error.to_string(),
+                )),
+            }
         }
-        /// Tests the string suffix.
+
+        /// Converts a slice of bytes to an owned `string`, replacing invalid UTF-8 sequences
+        /// with the Unicode replacement character (`U+FFFD`).
         #[export_rils]
-        pub fn ends_with(&self, suffix: String) -> bool {
-            self.0.ends_with(&suffix.0)
+        #[rils_context(rils_stdlib::stdlib::string::context::from_utf8_lossy)]
+        pub fn from_utf8_lossy(bytes: &[u8]) -> String {
+            Self(std::string::String::from_utf8_lossy(bytes).into_owned())
         }
-        /// Returns the byte offset of the first match.
+
+        /// Borrows the entire owned string as a `&str` slice.
         #[export_rils]
-        pub fn find(&self, pattern: String) -> Option<usize> {
-            optional(self.0.find(&pattern.0))
+        #[rils_receiver_only_borrow]
+        #[rils_context(rils_stdlib::stdlib::string::context::as_str)]
+        pub fn as_str(&self) -> &str {
+            self.0.as_str()
         }
-        /// Returns a string without leading or trailing whitespace.
+
+        /// Returns the byte capacity currently allocated for this string.
         #[export_rils]
-        pub fn trim(&self) -> String {
-            Self(self.0.trim().to_owned())
+        #[rils_context(rils_stdlib::stdlib::string::context::capacity)]
+        pub fn capacity(&self) -> usize {
+            self.0.capacity()
         }
-        /// Replaces every matching substring.
+
+        /// Reserves capacity for at least `additional` more bytes to be inserted.
         #[export_rils]
-        pub fn replace(&self, from: String, to: String) -> String {
-            Self(self.0.replace(&from.0, &to.0))
+        #[rils_context(rils_stdlib::stdlib::string::context::reserve)]
+        pub fn reserve(&mut self, additional: usize) {
+            self.0.reserve(additional);
         }
-        /// Returns a string without leading whitespace.
+
+        /// Shrinks the capacity of this string as much as possible.
         #[export_rils]
-        pub fn trim_start(&self) -> String {
-            Self(self.0.trim_start().to_owned())
+        #[rils_context(rils_stdlib::stdlib::string::context::shrink_to_fit)]
+        pub fn shrink_to_fit(&mut self) {
+            self.0.shrink_to_fit();
         }
-        /// Returns a string without trailing whitespace.
+
+        /// Appends a single Unicode scalar value to the end of this string.
         #[export_rils]
-        pub fn trim_end(&self) -> String {
-            Self(self.0.trim_end().to_owned())
+        #[rils_context(rils_stdlib::stdlib::string::context::push)]
+        pub fn push(&mut self, ch: char) {
+            self.0.push(ch);
         }
-        /// Returns the Unicode lowercase mapping.
+
+        /// Appends a string slice to the end of this string.
         #[export_rils]
-        pub fn to_lowercase(&self) -> String {
-            Self(self.0.to_lowercase())
+        #[rils_context(rils_stdlib::stdlib::string::context::push_str)]
+        pub fn push_str(&mut self, value: &str) {
+            self.0.push_str(value);
         }
-        /// Returns the Unicode uppercase mapping.
+
+        /// Removes the last Unicode scalar value from this string and returns it, or `None` if empty.
         #[export_rils]
-        pub fn to_uppercase(&self) -> String {
-            Self(self.0.to_uppercase())
+        #[rils_context(rils_stdlib::stdlib::string::context::pop)]
+        pub fn pop(&mut self) -> Option<char> {
+            match self.0.pop() {
+                Some(ch) => Option::Some(ch),
+                None => Option::None,
+            }
         }
-        /// Repeats the string n times.
+
+        /// Shortens this string to `new_len` bytes, failing if `new_len` is not on a UTF-8 char boundary.
         #[export_rils]
-        pub fn repeat(&self, count: usize) -> String {
-            Self(self.0.repeat(count))
+        #[rils_context(rils_stdlib::stdlib::string::context::truncate)]
+        pub fn truncate(&mut self, new_len: usize) {
+            self.0.truncate(new_len);
         }
-        /// Returns the byte offset of the final match.
+
+        /// Inserts a single `char` at UTF-8 byte offset `idx`.
         #[export_rils]
-        pub fn rfind(&self, pattern: String) -> Option<usize> {
-            optional(self.0.rfind(&pattern.0))
+        #[rils_context(rils_stdlib::stdlib::string::context::insert)]
+        pub fn insert(&mut self, idx: usize, ch: char) {
+            self.0.insert(idx, ch);
         }
-        /// Removes one matching prefix.
+
+        /// Inserts a string slice at UTF-8 byte offset `idx`.
         #[export_rils]
-        pub fn strip_prefix(&self, prefix: String) -> Option<String> {
-            optional(
-                self.0
-                    .strip_prefix(&prefix.0)
-                    .map(|value| Self(value.to_owned())),
-            )
+        #[rils_context(rils_stdlib::stdlib::string::context::insert_str)]
+        pub fn insert_str(&mut self, idx: usize, value: &str) {
+            self.0.insert_str(idx, value);
         }
-        /// Removes one matching suffix.
+
+        /// Removes and returns the `char` at UTF-8 byte offset `idx`.
         #[export_rils]
-        pub fn strip_suffix(&self, suffix: String) -> Option<String> {
-            optional(
-                self.0
-                    .strip_suffix(&suffix.0)
-                    .map(|value| Self(value.to_owned())),
-            )
+        #[rils_context(rils_stdlib::stdlib::string::context::remove)]
+        pub fn remove(&mut self, idx: usize) -> char {
+            self.0.remove(idx)
         }
-        /// Iterates over Unicode scalar values.
+
+        /// Splits this string into two at UTF-8 byte offset `at`, returning `[at..len]`.
         #[export_rils]
-        pub fn chars(&self) -> Iter<char> {
-            let source = self.0.clone();
-            let mut offset = 0;
-            Iter::from_generator(std::iter::from_fn(move || {
-                let value = source.get(offset..)?.chars().next()?;
-                offset += value.len_utf8();
-                Some(value)
-            }))
+        #[rils_context(rils_stdlib::stdlib::string::context::split_off)]
+        pub fn split_off(&mut self, at: usize) -> String {
+            Self(self.0.split_off(at))
         }
-        /// Iterates over UTF-8 bytes.
+
+        /// Truncates this string, removing all contents.
         #[export_rils]
-        pub fn bytes(&self) -> Iter<u8> {
-            let source = self.0.clone();
-            let mut offset = 0;
-            Iter::from_generator(std::iter::from_fn(move || {
-                let value = source.as_bytes().get(offset).copied()?;
-                offset += 1;
-                Some(value)
-            }))
+        #[rils_context(rils_stdlib::stdlib::string::context::clear)]
+        pub fn clear(&mut self) {
+            self.0.clear();
         }
-        /// Iterates over lines without their terminators.
-        #[export_rils]
-        pub fn lines(&self) -> Iter<String> {
-            let source = self.0.clone();
-            let mut offset = 0;
-            Iter::from_generator(std::iter::from_fn(move || {
-                let rest = source.get(offset..)?;
-                if rest.is_empty() {
-                    return None;
+    }
+
+    #[rils_source_impl]
+    impl string {
+        /// Retains only the characters specified by `predicate`, preserving order.
+        fn retain<F: core::ops::FnMut<(char,), bool>>(&mut self, predicate: F) {
+            let mut kept = string::with_capacity(self.len());
+            for ch in self.chars() {
+                if predicate(ch) {
+                    kept.push(ch);
                 }
-                let end = rest.find('\n').unwrap_or(rest.len());
-                let line = &rest[..end];
-                offset += end + usize::from(end < rest.len());
-                Some(Self(line.strip_suffix('\r').unwrap_or(line).to_owned()))
-            }))
-        }
-        /// Iterates over substrings separated by the pattern.
-        #[export_rils]
-        pub fn split(&self, pattern: String) -> Iter<String> {
-            let source = self.0.clone();
-            let pattern = pattern.0;
-            let mut offset = 0;
-            let mut started = false;
-            let mut finished = false;
-            Iter::from_generator(std::iter::from_fn(move || {
-                if finished {
-                    return None;
-                }
-                if pattern.is_empty() {
-                    if !started {
-                        started = true;
-                        return Some(Self(std::string::String::new()));
-                    }
-                    if let Some(value) = source[offset..].chars().next() {
-                        offset += value.len_utf8();
-                        return Some(Self(value.to_string()));
-                    }
-                    finished = true;
-                    return Some(Self(std::string::String::new()));
-                }
-                let rest = &source[offset..];
-                if let Some(end) = rest.find(&pattern) {
-                    offset += end + pattern.len();
-                    Some(Self(rest[..end].to_owned()))
-                } else {
-                    finished = true;
-                    Some(Self(rest.to_owned()))
-                }
-            }))
+            }
+            *self = kept;
         }
     }
 
@@ -260,14 +257,14 @@ impl crate::native::bridge::NativeOutput for std::string::String {
         let native = context.plan::<String>()?;
         Ok(crate::native::bridge::OutputPlan::new(
             native.layout()?,
-            move |value, _| native.encode(String::from(value)),
+            move |value, _| native.encode(<String as From<std::string::String>>::from(value)),
         ))
     }
 }
 
 impl std::fmt::Debug for String {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(self.as_ref(), formatter)
+        std::fmt::Debug::fmt(self.as_ref() as &std::string::String, formatter)
     }
 }
 
@@ -293,7 +290,16 @@ pub const NATIVE_ELEMENT_STRING: rils_native::ElementRegistration =
 
 pub const NATIVE_FORMAT_STRING: rils_native::FormatRegistration =
     rils_native::FormatRegistration::projected::<String, std::string::String, format::NativeFormat>(
-    ).with_type(native_element_matches).with_capability(|ty, kind| (ty == &rils_syntax::Type::String && matches!(kind, rils_syntax::format::FormatKind::Display | rils_syntax::format::FormatKind::Debug)).then(std::vec::Vec::new));
+    )
+    .with_type(native_element_matches)
+    .with_capability(|ty, kind| {
+        (matches!(ty, rils_syntax::Type::String | rils_syntax::Type::Str)
+            && matches!(
+                kind,
+                rils_syntax::format::FormatKind::Display | rils_syntax::format::FormatKind::Debug
+            ))
+        .then(std::vec::Vec::new)
+    });
 pub const NATIVE_COMPARISON_STRING: rils_native::ComparisonRegistration =
     rils_native::ComparisonRegistration::of::<String>();
 

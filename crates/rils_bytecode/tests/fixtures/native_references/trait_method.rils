@@ -6,7 +6,7 @@ impl Update for Inner {
 }
 struct Outer { inner: Inner }
 {
-    let cell: RefCell<Outer> = RefCell::new(Outer { inner: Inner { text: "owned", count: 4 } });
+    let cell: RefCell<Outer> = RefCell::new(Outer { inner: Inner { text: "owned".to_string(), count: 4 } });
     let item = cell.borrow_mut();
     item.inner.update(42);
     let current = cell.borrow();

@@ -66,6 +66,8 @@ impl ReferenceValue {
                         target: ReferenceTarget::Storage(target.clone()),
                         _guard: Some(ReferenceGuards::pair(self.clone(), reference.clone())),
                         owns_storage_lease: false,
+                        slice_view: reference.slice_view,
+                        slice_range: reference.slice_range,
                     },
                     _ => {
                         let mut projection = reference.reborrow(mutable)?;
@@ -146,6 +148,10 @@ impl ReferenceValue {
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
                 .with_value(|value| super::super::native_ops::has_method(value, symbol));
         }
+        if let ReferenceTarget::External(external) = &self.target {
+            let value = external.snapshot()?;
+            return super::super::native_ops::has_method(&value, symbol);
+        }
         if let Some(result) =
             self.with_nested_reference(|reference| reference.has_native_method(symbol))?
         {
@@ -160,6 +166,47 @@ impl ReferenceValue {
         Ok(codec
             .registered_type(&layout)?
             .is_some_and(|descriptor| descriptor.has_method(symbol)))
+    }
+
+    pub(crate) fn native_object(&self) -> Result<Option<crate::value::NativeObject>, String> {
+        if let ReferenceTarget::Storage(target) = &self.target {
+            return target
+                .try_borrow()
+                .map_err(|_| "reference target is already mutably accessed".to_owned())?
+                .with_value(|value| {
+                    if let Some(reference) = value.as_reference() {
+                        return self
+                            .with_reference_permission(&reference, ReferenceValue::native_object);
+                    }
+                    Ok(match value {
+                        Value::Native(object) => Some(object.clone()),
+                        _ => None,
+                    })
+                });
+        }
+        if let ReferenceTarget::External(external) = &self.target {
+            let value = external.snapshot()?;
+            if let Some(reference) = value.as_reference() {
+                return self.with_reference_permission(&reference, ReferenceValue::native_object);
+            }
+            return Ok(match value {
+                Value::Native(object) => Some(object),
+                _ => None,
+            });
+        }
+        if let Some(result) = self.with_nested_reference(ReferenceValue::native_object)? {
+            return Ok(result);
+        }
+        if matches!(
+            &self.target,
+            ReferenceTarget::DynamicField(_) | ReferenceTarget::DynamicIndexedElement(_)
+        ) {
+            return self.with_native_view(|view| {
+                view.with_rust::<crate::value::NativeObject, _>(Clone::clone)
+                    .ok()
+            });
+        }
+        Ok(None)
     }
 
     pub(crate) fn call_native(&self, symbol: &str, arguments: &[Value]) -> Result<Value, String> {
@@ -187,6 +234,19 @@ impl ReferenceValue {
                 return Ok(result);
             }
         }
+        if let ReferenceTarget::External(external) = &self.target {
+            let value = external.snapshot()?;
+            if let Some(reference) = value.as_reference() {
+                return self.with_reference_permission(&reference, |reference| {
+                    reference.call_native(symbol, arguments)
+                });
+            }
+            if let Value::Native(object) = value {
+                return object
+                    .call(symbol, arguments)
+                    .ok_or_else(|| format!("native receiver does not implement {symbol}"))?;
+            }
+        }
         if let Some(result) =
             self.with_nested_reference(|reference| reference.call_native(symbol, arguments))?
         {
@@ -205,12 +265,18 @@ impl ReferenceValue {
     }
 
     pub(crate) fn clone_referent(&self) -> Result<Value, String> {
+        if matches!(&self.target, ReferenceTarget::StrSlice { .. }) {
+            return Ok(Value::from_reference(Rc::new(self.reborrow(false)?)));
+        }
         if let ReferenceTarget::Storage(target) = &self.target {
             let cloned = target
                 .try_borrow()
                 .map_err(|_| "reference target is already mutably accessed".to_owned())?
                 .with_value(Value::clone_owned)?;
             return self.check_shared_read(cloned);
+        }
+        if let ReferenceTarget::External(external) = &self.target {
+            return external.clone_value(self.mutable);
         }
         let codec = self.native_codec()?.unwrap_or_default();
         let cloned = self.with_native_view(|view| codec.clone_view(view))??;

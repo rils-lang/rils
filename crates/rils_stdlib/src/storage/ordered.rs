@@ -15,11 +15,12 @@ mod map;
 mod set;
 pub use heap::{heap_peek_cloned, heap_pop, heap_push};
 pub use map::{
-    map_contains, map_first_key_cloned, map_get_cloned, map_insert, map_last_key_cloned, map_remove,
+    map_contains, map_first_key_cloned, map_get, map_get_cloned, map_get_key_value, map_get_mut,
+    map_insert, map_last_key_cloned, map_pop_first, map_pop_last, map_remove,
 };
 pub use set::{
-    set_difference, set_disjoint, set_first_cloned, set_intersection, set_last_cloned, set_subset,
-    set_superset, set_symmetric_difference, set_union,
+    set_difference, set_disjoint, set_first_cloned, set_intersection, set_last_cloned,
+    set_pop_first, set_pop_last, set_subset, set_superset, set_symmetric_difference, set_union,
 };
 
 struct OrderedAccess<'a, C: NativeCallContext> {
@@ -115,6 +116,31 @@ impl<C: NativeCallContext> OrderedAccess<'_, C> {
         let mut context = self.context.borrow_mut();
         let cloned = crate::stdlib::clone::context::clone_value(&mut **context, &value)?;
         context.encode_owned(cloned, layout)
+    }
+
+    fn pop_entry(&mut self, first: bool) -> Result<Option<DynamicValue>, C::Error> {
+        self.context
+            .borrow()
+            .with_storage_mut(self.owner, |mut storage| {
+                let len = storage.sequence_len()?;
+                if len == 0 {
+                    return Ok(None);
+                }
+                let index = if first { 0 } else { len - 1 };
+                storage.take_sequence_item(index).map(Some)
+            })
+    }
+}
+
+impl<C: NativeCallContext> super::SequencePopBoundary for OrderedAccess<'_, C> {
+    type PopBoundaryOutput = Result<Option<DynamicValue>, C::Error>;
+
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput {
+        self.pop_entry(true)
+    }
+
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput {
+        self.pop_entry(false)
     }
 }
 
@@ -217,4 +243,35 @@ pub fn set_contains<C: NativeCallContext>(
 fn publish_bool<C: NativeCallContext>(context: &C, value: bool) -> Result<C::Value, C::Error> {
     let layout = DynamicLayout::copy_of::<bool>(rils_syntax::Type::Bool);
     context.publish(DynamicValue::from_rust(layout, value)?)
+}
+
+pub(super) fn lookup_slot<C: NativeCallContext>(
+    context: &mut C,
+    owner: &C::Value,
+    schema: &EntrySchema,
+    key: &C::Value,
+) -> Result<Option<usize>, C::Error> {
+    let storage = OrderedAccess {
+        context: Rc::new(RefCell::new(context)),
+        owner,
+        schema,
+    };
+    let (slot, present, _) = storage.position(key)?;
+    Ok(present.then_some(slot))
+}
+
+pub fn set_get<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| String::from("missing receiver"))?;
+    let value = arguments
+        .next()
+        .ok_or_else(|| String::from("missing value"))?;
+    let slot = lookup_slot(context, &owner, schema, &value)?;
+    super::lookup::publish_option_ref(context, &owner, schema, 0, false, slot)
 }

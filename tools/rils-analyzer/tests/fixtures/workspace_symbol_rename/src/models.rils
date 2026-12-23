@@ -1,0 +1,43 @@
+pub const BASE_BONUS: i32 = 10;
+
+pub trait Scorable {
+    fn compute_score(&self) -> i32;
+}
+
+#[derive(Clone, Copy)]
+pub struct Player {
+    pub hp: i32,
+    pub bonus: i32,
+}
+
+impl Player {
+    pub fn create(hp: i32) -> Player {
+        Player {
+            hp: hp,
+            bonus: BASE_BONUS,
+        }
+    }
+
+    pub fn total_hp(&self) -> i32 {
+        self.hp + self.bonus
+    }
+}
+
+impl Scorable for Player {
+    fn compute_score(&self) -> i32 {
+        self.total_hp()
+    }
+}
+
+pub enum Status {
+    Active(i32),
+    Idle,
+}
+
+pub fn boost(value: i32) -> i32 {
+    let delta = value + 1;
+    {
+        let delta = delta * 2;
+        delta
+    }
+}

@@ -107,6 +107,7 @@ pub(in crate::decl_rils) fn members(definition: &Definition) -> Vec<Tokens> {
                         native_symbol: Some(#symbol),
                         native_bridge: true,
                         required: true,
+                        borrows_from_receiver_only: false,
                         type_parameters: &[],
                         documentation: #documentation,
                     }

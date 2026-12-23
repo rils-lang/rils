@@ -100,7 +100,10 @@ impl Analyzer {
         if self.inside_derive || callee.span().source.is_generated() {
             return;
         }
-        if let Expr::Member { object, name, span } = callee {
+        if let Expr::Member {
+            object, name, span, ..
+        } = callee
+        {
             self.result.method_sites.insert(
                 member_name_span(*span, name),
                 MethodSite {
@@ -117,16 +120,22 @@ impl Analyzer {
             );
             return;
         }
-        let member = match callee {
-            Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => segments.last(),
-            Expr::QualifiedPath { member, .. } => Some(member),
+        let member_and_span = match callee {
+            Expr::Path { segments, span } => segments
+                .last()
+                .map(|member| (member, member_name_span(*span, member))),
+            Expr::GenericPath {
+                segments,
+                member_span,
+                ..
+            } => segments.last().map(|member| (member, *member_span)),
+            Expr::QualifiedPath { member, span, .. } => {
+                Some((member, member_name_span(*span, member)))
+            }
             _ => None,
         };
-        if let Some(member) = member
-            && let Some(site) = self
-                .result
-                .method_sites
-                .get_mut(&member_name_span(callee.span(), member))
+        if let Some((member, span)) = member_and_span
+            && let Some(site) = self.result.method_sites.get_mut(&span)
         {
             site.call = self.expression_ids.get(call);
             site.callee = self.expression_ids.get(callee);
@@ -165,12 +174,16 @@ impl DocumentAnalysis {
             let receiver = site
                 .receiver
                 .and_then(|id| self.typeck_results.expression_type(id));
+            let owned_target;
             let target = if let Some(ty) = &site.explicit_self {
                 Some(ty)
             } else if let Some(required) = required {
                 receiver.and_then(|ty| declarations.trait_call_self(required, &symbol.name, ty))
+            } else if let Some(ty) = receiver {
+                owned_target = declarations.resolve_member_target(ty, &symbol.name).0;
+                Some(&owned_target)
             } else {
-                receiver.map(|ty| declarations.member_target(ty, &symbol.name))
+                None
             };
             let arguments: Vec<_> = site
                 .arguments

@@ -8,4 +8,4 @@ mod iteration;
 mod services;
 pub(super) use iteration::{with_borrowed_sequence, with_owned_sequence};
 mod construction;
-pub(super) use construction::{construct_array, construct_empty};
+pub(super) use construction::{construct_empty, construct_with_capacity};

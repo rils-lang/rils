@@ -10,12 +10,12 @@ let mut fields = <TextFields as Default>::default();
 assert!(fields.title.is_empty() && fields.pair.0.is_empty() && fields.pair.1.is_empty());
 assert!(fields.rows[0].is_empty() && fields.rows[1].is_empty());
 assert!(fields.values.is_empty());
-fields.pair.0 = "left";
+fields.pair.0 = "left".to_string();
 assert!(fields.pair.1.is_empty());
-fields.rows[0] = "row";
+fields.rows[0] = "row".to_string();
 assert!(fields.rows[1].is_empty());
 fields.values.push(string::default());
 let item = fields.values.pop().unwrap();
 assert!(item.is_empty());
-fields.title = "title";
+fields.title = "title".to_string();
 fields.title

@@ -12,6 +12,7 @@ pub enum BuiltinKind {
     Enum,
     Trait,
     Function,
+    Macro,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +59,9 @@ pub struct BuiltinMember {
     pub native_bridge: bool,
     /// Whether a trait member must be supplied by user implementations.
     pub required: bool,
+    /// When true, any reference returned by this method borrows exclusively from `self`
+    /// (ignoring the lexical provenance of non-receiver arguments such as search patterns).
+    pub borrows_from_receiver_only: bool,
     pub type_parameters: &'static [&'static str],
     pub documentation: &'static str,
 }
@@ -113,20 +117,6 @@ pub struct BuiltinModule {
     pub imports: &'static [(&'static str, &'static str)],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BuiltinSourceKind {
-    ModuleTree,
-    Catalog,
-    Type,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct BuiltinSource {
-    pub path: &'static str,
-    pub module: &'static str,
-    pub kind: BuiltinSourceKind,
-}
-
 /// A native standard-library type checked against its Rust trait binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BuiltinTraitImpl {
@@ -149,6 +139,8 @@ pub struct BuiltinImplDeclaration {
     /// Namespace used when resolving names in the declaration.
     pub module: &'static str,
     pub source: &'static str,
+    /// Method-level doc comments preserved for editor hover and completion.
+    pub method_docs: &'static [(&'static str, &'static str)],
 }
 
 pub use crate::native_definitions::IMPL_DECLARATIONS as BUILTIN_IMPLS;
@@ -212,17 +204,22 @@ impl BuiltinDeclaration {
     }
 }
 
-rils_builtins_macros::builtin_stdlib! {
-    "stdlib";
-    pub static BUILTINS;
-    pub const BUILTIN_MODULES, BUILTIN_SOURCES;
-}
+pub static BUILTINS: &[BuiltinDeclaration] = crate::native_definitions::concat_declarations!(
+    crate::modules::CATALOG_DECLARATIONS,
+    crate::native_definitions::DECLARATIONS,
+);
+
+pub use crate::modules::BUILTIN_MODULES;
 
 pub use crate::native_definitions::float::INTRINSICS as FLOAT_INTRINSICS;
 pub use crate::native_definitions::integer::INTRINSICS as INTEGER_INTRINSICS;
 
 pub fn builtin(path: &str) -> Option<&'static BuiltinDeclaration> {
-    BUILTINS.iter().find(|item| item.path == path)
+    static BY_PATH: std::sync::OnceLock<
+        std::collections::HashMap<&'static str, &'static BuiltinDeclaration>,
+    > = std::sync::OnceLock::new();
+    let map = BY_PATH.get_or_init(|| BUILTINS.iter().map(|item| (item.path, item)).collect());
+    map.get(path).copied()
 }
 pub fn builtin_function(path: &str) -> Option<&'static BuiltinDeclaration> {
     builtin(path)
@@ -327,6 +324,18 @@ pub fn native_member_owner(
 
 pub fn native_member(symbol: &str) -> Option<&'static BuiltinMember> {
     native_member_owner(symbol).map(|(_, member)| member)
+}
+
+/// Returns the host capability required by a native member or function symbol, if any.
+pub fn native_symbol_capability(symbol: &str) -> Option<&'static str> {
+    let owner = native_member_owner(symbol)
+        .map(|(owner, _)| owner)
+        .or_else(|| native_function(symbol))
+        .or_else(|| builtin(symbol))?;
+    match owner.backend {
+        BuiltinBackend::Host(capability) => Some(capability),
+        _ => None,
+    }
 }
 
 /// Signature and leading receiver count at a native invocation boundary.

@@ -1,0 +1,61 @@
+trait Builder {
+    fn build<U: Default>() -> U;
+}
+
+mod sub {
+    pub struct Holder<T> {
+        pub value: T,
+    }
+
+    impl<T: Default> Holder<T> {
+        pub fn make<U: Default>() -> (T, U) {
+            (T::default(), U::default())
+        }
+
+        pub fn pair<U>(&self, extra: U) -> (T, U) {
+            (T::default(), extra)
+        }
+    }
+}
+
+struct Pair<T, U> {
+    first: T,
+    second: U,
+}
+
+impl<T: Copy, U: Copy> Pair<T, U> {
+    fn tag<V: Default>(&self) -> (T, U, V) {
+        (self.first, self.second, V::default())
+    }
+}
+
+type IntPair<U> = Pair<i32, U>;
+
+struct NonGeneric {}
+
+impl NonGeneric {
+    fn produce<U: Default>() -> U {
+        U::default()
+    }
+}
+
+struct Boxed<T> {
+    value: T,
+}
+
+impl<T: Default> Builder for Boxed<T> {
+    fn build<U: Default>() -> U {
+        U::default()
+    }
+}
+
+let holder = sub::Holder { value: 1i32 };
+let a = crate::sub::Holder::<i32>::make::<bool>();
+let b = sub::Holder::<i32>::pair::<char>(&holder, 'x');
+let c = sub::Holder::pair::<char>(&holder, 'y');
+let d = sub::Holder::<i32>::pair(&holder, true);
+let e = NonGeneric::produce::<bool>();
+let p = Pair { first: 7i32, second: true };
+let f = IntPair::<bool>::tag::<char>(&p);
+let g = Boxed::<i32>::build::<bool>();
+let h = crate::sub::Holder::<i32>::make::<bool>;

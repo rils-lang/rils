@@ -15,10 +15,15 @@ thread_local! {
 impl ReferenceValue {
     pub(in crate::value) fn handle_layout(mutable: bool, referent: &Type) -> Rc<DynamicLayout> {
         let build = || {
-            DynamicLayout::copy_handle_of::<Rc<Self>>(Type::Reference {
+            let rils_ty = Type::Reference {
                 mutable,
                 inner: Box::new(referent.clone()),
-            })
+            };
+            if mutable {
+                DynamicLayout::of::<Rc<Self>>(rils_ty)
+            } else {
+                DynamicLayout::copy_handle_of::<Rc<Self>>(rils_ty)
+            }
         };
         // During thread-local teardown a host destructor may still construct a handle.
         LAYOUTS
@@ -46,6 +51,11 @@ impl ReferenceValue {
 }
 
 impl Value {
+    /// Creates a zero-copy static `&str` value (e.g. from a string literal).
+    pub fn from_static_str(text: impl Into<Rc<str>>) -> Self {
+        Self::from_reference(Rc::new(ReferenceValue::new_static_str(text)))
+    }
+
     pub fn from_reference(reference: Rc<ReferenceValue>) -> Self {
         // A place may temporarily have no readable payload (for example after
         // a move). The lease still exists and subsequent access reports that

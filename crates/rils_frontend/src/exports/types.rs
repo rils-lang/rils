@@ -82,6 +82,7 @@ pub(crate) fn extend_builtin_types(exports: &mut ExportTable, host_types: &HashS
                 inferred_type: Some(ty),
                 module_path: module.clone(),
                 fields: Vec::new(),
+                is_prelude: false,
             });
         }
     }

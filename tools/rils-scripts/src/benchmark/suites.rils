@@ -1,0 +1,435 @@
+// Curated benchmark suites and fresh-subprocess cold-start aggregation.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use json::JsonDoc;
+
+use crate::common;
+
+pub struct SuiteEntry {
+    pub key: string,
+    pub scenario: string,
+    pub work: i64,
+    pub warmups: i64,
+    pub iterations: i64,
+    pub extra_args: Vec<string>,
+    pub cold_subprocess: bool,
+}
+
+fn entry(key: &str, scenario: &str, work: i64, warmups: i64, iterations: i64) -> SuiteEntry {
+    SuiteEntry {
+        key: key.to_string(),
+        scenario: scenario.to_string(),
+        work,
+        warmups,
+        iterations,
+        extra_args: Vec::new(),
+        cold_subprocess: false,
+    }
+}
+
+fn entry_args(
+    key: &str,
+    scenario: &str,
+    work: i64,
+    warmups: i64,
+    iterations: i64,
+    args: &[&str],
+) -> SuiteEntry {
+    let mut extra_args: Vec<string> = Vec::new();
+    for arg in args {
+        extra_args.push(arg.to_string());
+    }
+    SuiteEntry {
+        key: key.to_string(),
+        scenario: scenario.to_string(),
+        work,
+        warmups,
+        iterations,
+        extra_args,
+        cold_subprocess: false,
+    }
+}
+
+pub fn cold_entry(key: &str, scenario: &str, work: i64, iterations: i64) -> SuiteEntry {
+    SuiteEntry {
+        key: key.to_string(),
+        scenario: scenario.to_string(),
+        work,
+        warmups: 0,
+        iterations,
+        extra_args: Vec::new(),
+        cold_subprocess: true,
+    }
+}
+
+fn smoke_suite() -> Vec<SuiteEntry> {
+    vec![
+        entry("vm-empty-call", "vm-empty-call", 2_000i64, 1i64, 5i64),
+        entry_args("vm-float-loop-f64", "vm-float-loop", 2_000i64, 1i64, 5i64, &["--float-type", "f64"]),
+        entry("vm-fib-recursive", "vm-fib-recursive", 14i64, 1i64, 5i64),
+        entry("vm-closure-capture", "vm-closure-capture", 1_000i64, 1i64, 5i64),
+        entry("vm-hash-map-strings", "vm-hash-map-strings", 500i64, 1i64, 5i64),
+        entry("vm-recursive-tree", "vm-recursive-tree", 7i64, 1i64, 5i64),
+        entry("vm-host-call-scalars", "vm-host-call-scalars", 1_000i64, 1i64, 5i64),
+        entry("vm-instance-handle-loop", "vm-instance-handle-loop", 1_000i64, 1i64, 5i64),
+        cold_entry("cold-start-probe", "cold-start-probe", 10i64, 3i64),
+    ]
+}
+
+fn core_0_5_suite() -> Vec<SuiteEntry> {
+    vec![
+        // Scalar & direct calls
+        entry("vm-empty-call", "vm-empty-call", 10_000i64, 3i64, 15i64),
+        entry("vm-modular-loop", "vm-modular-loop", 50_000i64, 3i64, 15i64),
+        // Floating-point
+        entry_args("vm-float-loop-f64", "vm-float-loop", 20_000i64, 3i64, 15i64, &["--float-type", "f64"]),
+        entry_args("vm-float-loop-f32", "vm-float-loop", 20_000i64, 3i64, 15i64, &["--float-type", "f32"]),
+        entry_args("vm-float-dot-f64", "vm-float-dot", 10_000i64, 3i64, 15i64, &["--float-type", "f64"]),
+        // Recursion & deep stacks
+        entry("vm-fib-recursive", "vm-fib-recursive", 20i64, 2i64, 11i64),
+        entry("vm-deep-recursion", "vm-deep-recursion", 256i64, 2i64, 11i64),
+        // Closures & higher-order callbacks
+        entry("vm-closure-capture", "vm-closure-capture", 10_000i64, 2i64, 11i64),
+        entry("vm-hof-callback", "vm-hof-callback", 10_000i64, 2i64, 11i64),
+        entry("vm-native-callback", "vm-native-callback", 5_000i64, 2i64, 11i64),
+        // Records, borrows & pattern matching
+        entry("vm-record-fields", "vm-record-fields", 20_000i64, 2i64, 11i64),
+        entry("vm-record-borrows", "vm-record-borrows", 20_000i64, 2i64, 11i64),
+        entry("vm-variant-match", "vm-variant-match", 20_000i64, 2i64, 11i64),
+        entry("vm-variant-bind", "vm-variant-bind", 20_000i64, 2i64, 11i64),
+        // Collections
+        entry("vm-vec-push", "vm-vec-push", 20_000i64, 2i64, 11i64),
+        entry("vm-record-vec-push", "vm-record-vec-push", 20_000i64, 2i64, 11i64),
+        entry("vm-hash-map-counts", "vm-hash-map-counts", 5_000i64, 2i64, 11i64),
+        entry("vm-hash-map-strings", "vm-hash-map-strings", 5_000i64, 2i64, 11i64),
+        entry("vm-btree-map-ints", "vm-btree-map-ints", 5_000i64, 2i64, 11i64),
+        entry("vm-btree-map-strings", "vm-btree-map-strings", 5_000i64, 2i64, 11i64),
+        entry("vm-btree-set-ints", "vm-btree-set-ints", 5_000i64, 2i64, 11i64),
+        entry("vm-vec-deque", "vm-vec-deque", 10_000i64, 2i64, 11i64),
+        entry("vm-binary-heap", "vm-binary-heap", 10_000i64, 2i64, 11i64),
+        // Native stdlib & iterators
+        entry("vm-native-len", "vm-native-len", 20_000i64, 2i64, 11i64),
+        entry("vm-native-number-returns", "vm-native-number-returns", 5_000i64, 2i64, 11i64),
+        entry_args("vm-string-split-for-len", "vm-string-split", 2_000i64, 2i64, 11i64, &["--split-operation", "for-len"]),
+        entry_args("vm-string-split-next-len", "vm-string-split", 2_000i64, 2i64, 11i64, &["--split-operation", "next-len"]),
+        // Recursive tree resident memory
+        entry("vm-recursive-tree", "vm-recursive-tree", 10i64, 2i64, 11i64),
+        // Lifecycle: compile / decode+verify / link / cold-start
+        entry("compile-small", "compile-small", 10i64, 2i64, 11i64),
+        entry("compile-medium", "compile-medium", 3i64, 2i64, 11i64),
+        entry("load-record-fields", "load-record-fields", 1i64, 2i64, 11i64),
+        entry("link-host", "link-host", 200i64, 2i64, 11i64),
+        cold_entry("cold-start-probe", "cold-start-probe", 10i64, 7i64),
+        // Rust host boundary
+        entry("vm-host-call-scalars", "vm-host-call-scalars", 10_000i64, 2i64, 11i64),
+        entry("vm-host-call-strings", "vm-host-call-strings", 5_000i64, 2i64, 11i64),
+        entry("host-call-script-loop", "host-call-script-loop", 1_000i64, 2i64, 11i64),
+        entry("vm-instance-call-loop", "vm-instance-call-loop", 1_000i64, 2i64, 11i64),
+        entry("vm-instance-handle-loop", "vm-instance-handle-loop", 1_000i64, 2i64, 11i64),
+        entry("vm-typed-host-call-scalars", "vm-typed-host-call-scalars", 10_000i64, 2i64, 11i64),
+        entry("vm-typed-host-call-strings", "vm-typed-host-call-strings", 5_000i64, 2i64, 11i64),
+        entry("vm-typed-fn-loop", "vm-typed-fn-loop", 1_000i64, 2i64, 11i64),
+    ]
+}
+
+fn full_0_5_suite() -> Vec<SuiteEntry> {
+    let mut items = core_0_5_suite();
+    items.push(entry_args("vm-iterator-borrowed-vec-next", "vm-iterator-next", 2_000i64, 2i64, 11i64, &["--iterator-source", "borrowed-vec", "--iterator-call", "next"]));
+    items.push(entry_args("vm-iterator-borrowed-map-next", "vm-iterator-next", 1_000i64, 2i64, 11i64, &["--iterator-source", "borrowed-map", "--iterator-call", "next"]));
+    items.push(entry_args("vm-iterator-generator-next", "vm-iterator-next", 2_000i64, 2i64, 11i64, &["--iterator-source", "generator", "--iterator-call", "next"]));
+    items.push(entry("sequence-build", "sequence-build", 50_000i64, 2i64, 11i64));
+    items.push(entry_args("storage-projection-read-d0", "storage-projection-read", 50_000i64, 2i64, 11i64, &["--projection-storage", "sequence", "--projection-depth", "0"]));
+    items.push(entry_args("storage-projection-read-d8", "storage-projection-read", 50_000i64, 2i64, 11i64, &["--projection-storage", "sequence", "--projection-depth", "8"]));
+    items
+}
+
+pub fn suite_entries(suite_name: &str) -> Result<Vec<SuiteEntry>, string> {
+    match suite_name {
+        "smoke" => Ok(smoke_suite()),
+        "0.5-core" => Ok(core_0_5_suite()),
+        "0.5-full" => Ok(full_0_5_suite()),
+        _ => Err(format!("unknown benchmark suite: `{}`", suite_name)),
+    }
+}
+
+fn median_i64(values: &mut Vec<i64>) -> i64 {
+    values.sort();
+    values[values.len() / 2]
+}
+
+fn copy_optional_field(
+    dst: &mut JsonDoc,
+    dst_obj: usize,
+    src: &JsonDoc,
+    src_obj: usize,
+    key: &str,
+) -> Result<(), string> {
+    if let Some(field_id) = src.get_field(src_obj, key) {
+        let imported = dst.import_subtree(src, field_id);
+        dst.set_field(dst_obj, key.to_string(), imported)?;
+    } else {
+        dst.set_null_field(dst_obj, key)?;
+    }
+    Ok(())
+}
+
+fn required_i64_field(doc: &JsonDoc, obj_id: usize, key: &str) -> Result<i64, string> {
+    match doc.get_i64(obj_id, key) {
+        Some(value) => Ok(value),
+        None => Err(format!("cold-start sample is missing integer field `{}`", key)),
+    }
+}
+
+pub fn aggregate_cold_samples(rows: &Vec<JsonDoc>, entry: &SuiteEntry) -> Result<JsonDoc, string> {
+    if rows.is_empty() {
+        return Err("cold-start aggregation requires at least one sample".to_string());
+    }
+
+    let mut elapsed: Vec<i64> = Vec::with_capacity(rows.len());
+    let mut sum_elapsed: i64 = 0i64;
+    let mut allocs: Vec<i64> = Vec::with_capacity(rows.len());
+    let mut alloc_bytes: Vec<i64> = Vec::with_capacity(rows.len());
+    let mut dealloc_bytes: Vec<i64> = Vec::with_capacity(rows.len());
+    let mut peak_live: Vec<i64> = Vec::with_capacity(rows.len());
+    let mut rss_values: Vec<i64> = Vec::new();
+    let mut peak_rss_values: Vec<i64> = Vec::new();
+    let mut phase_names: BTreeSet<string> = BTreeSet::new();
+
+    for row in rows {
+        let root = row.root();
+        let ns = required_i64_field(row, root, "median_ns")?;
+        elapsed.push(ns);
+        sum_elapsed = sum_elapsed + ns;
+        allocs.push(required_i64_field(row, root, "median_allocations")?);
+        alloc_bytes.push(required_i64_field(row, root, "median_allocated_bytes")?);
+        dealloc_bytes.push(required_i64_field(row, root, "median_deallocated_bytes")?);
+        peak_live.push(required_i64_field(row, root, "median_peak_live_bytes")?);
+        if let Some(v) = row.get_i64(root, "rss_bytes") {
+            rss_values.push(v);
+        }
+        if let Some(v) = row.get_i64(root, "peak_rss_bytes") {
+            peak_rss_values.push(v);
+        }
+        if let Some(phases_id) = row.get_field(root, "phases") {
+            if let Some(map) = row.as_object(phases_id) {
+                for (name, _) in map.iter() {
+                    phase_names.insert(name.clone());
+                }
+            }
+        }
+    }
+
+    elapsed.sort();
+    let n = elapsed.len();
+    let raw_p95 = (n * 95 + 99) / 100;
+    let p95_index = if raw_p95 > 0 { raw_p95 - 1 } else { 0 };
+    let mean_ns = sum_elapsed / i64::try_from(n).unwrap();
+
+    let first = &rows[0];
+    let first_root = first.root();
+    let schema_version = first.get_i64(first_root, "schema_version").unwrap_or(2i64);
+
+    let mut out = JsonDoc::empty_object();
+    let obj = out.root();
+    out.set_i64_field(obj, "schema_version", schema_version)?;
+    out.set_str_field(obj, "scenario", &entry.scenario)?;
+    out.set_str_field(obj, "case", "cold-subprocess:compile_medium.rils")?;
+    copy_optional_field(&mut out, obj, first, first_root, "integer_type")?;
+    copy_optional_field(&mut out, obj, first, first_root, "float_type")?;
+    copy_optional_field(&mut out, obj, first, first_root, "storage")?;
+    copy_optional_field(&mut out, obj, first, first_root, "image_bytes")?;
+    out.set_i64_field(obj, "work", entry.work)?;
+    out.set_i64_field(obj, "warmups", 0i64)?;
+    out.set_i64_field(obj, "samples", i64::try_from(n).unwrap())?;
+    out.set_i64_field(obj, "min_ns", elapsed[0])?;
+    out.set_i64_field(obj, "median_ns", elapsed[n / 2])?;
+    out.set_i64_field(obj, "p95_ns", elapsed[p95_index])?;
+    out.set_i64_field(obj, "max_ns", elapsed[n - 1])?;
+    out.set_i64_field(obj, "mean_ns", mean_ns)?;
+    out.set_i64_field(obj, "median_allocations", median_i64(&mut allocs))?;
+    out.set_i64_field(obj, "median_allocated_bytes", median_i64(&mut alloc_bytes))?;
+    out.set_i64_field(obj, "median_deallocated_bytes", median_i64(&mut dealloc_bytes))?;
+    out.set_i64_field(obj, "median_peak_live_bytes", median_i64(&mut peak_live))?;
+
+    if rss_values.is_empty() {
+        out.set_null_field(obj, "rss_bytes")?;
+    } else {
+        out.set_i64_field(obj, "rss_bytes", median_i64(&mut rss_values))?;
+    }
+    if peak_rss_values.is_empty() {
+        out.set_null_field(obj, "peak_rss_bytes")?;
+    } else {
+        out.set_i64_field(obj, "peak_rss_bytes", median_i64(&mut peak_rss_values))?;
+    }
+
+    if phase_names.is_empty() {
+        out.set_null_field(obj, "phases")?;
+    } else {
+        let phases_obj = out.push_object();
+        for name in phase_names {
+            let mut vals: Vec<i64> = Vec::new();
+            for row in rows {
+                if let Some(pid) = row.get_field(row.root(), "phases") {
+                    if let Some(v) = row.get_i64(pid, &name) {
+                        vals.push(v);
+                    }
+                }
+            }
+            if !vals.is_empty() {
+                out.set_i64_field(phases_obj, &name, median_i64(&mut vals))?;
+            }
+        }
+        out.set_field(obj, "phases".to_string(), phases_obj)?;
+    }
+
+    Ok(out)
+}
+
+fn run_cold_samples_in_dir(
+    executable: &PathBuf,
+    entry: &SuiteEntry,
+    root: &PathBuf,
+    iterations: i64,
+    tmp_dir: &PathBuf,
+) -> Result<JsonDoc, string> {
+    let image_path = tmp_dir.join("cold_start.rilsbc");
+    let mut prep_cmd = Command::new(executable);
+    prep_cmd.current_dir(root);
+    prep_cmd.args(&["--write-cold-start-image", image_path.as_str()]);
+    let prep = prep_cmd.output()?;
+    if !prep.status.success() {
+        let stderr = string::from_utf8_lossy(&prep.stderr);
+        return Err(format!("failed to prepare cold-start image: {}", stderr.trim()));
+    }
+
+    let work_str = format!("{}", entry.work);
+    let mut rows: Vec<JsonDoc> = Vec::new();
+    let mut iter = 0i64;
+    while iter < iterations {
+        let mut cmd = Command::new(executable);
+        cmd.current_dir(root);
+        cmd.args(&[
+            entry.scenario.as_str(),
+            "--image-file",
+            image_path.as_str(),
+            "--warmups",
+            "0",
+            "--iterations",
+            "1",
+            "--work",
+            work_str.as_str(),
+        ]);
+        for extra in &entry.extra_args {
+            cmd.arg(extra.as_str());
+        }
+        let completed = cmd.output()?;
+        if !completed.status.success() {
+            let stderr = string::from_utf8_lossy(&completed.stderr);
+            return Err(format!(
+                "cold-start sample failed for {}: {}",
+                entry.key,
+                stderr.trim()
+            ));
+        }
+        let stdout = string::from_utf8_lossy(&completed.stdout);
+        rows.push(json::parse(&stdout)?);
+        iter = iter + 1i64;
+    }
+
+    aggregate_cold_samples(&rows, entry)
+}
+
+pub fn run_cold_subprocess_entry(
+    executable: &PathBuf,
+    entry: &SuiteEntry,
+    root: &PathBuf,
+    iterations: i64,
+) -> Result<JsonDoc, string> {
+    let tmp_dir = common::make_temp_dir("rils-cold-start-")?;
+    let outcome = run_cold_samples_in_dir(executable, entry, root, iterations, &tmp_dir);
+    let _ = fs::remove_dir_all(&tmp_dir);
+    outcome
+}
+
+pub fn run_suite(
+    executable: &PathBuf,
+    suite_name: &str,
+    root: &PathBuf,
+    metadata: &JsonDoc,
+    iterations_override: Option<i64>,
+    warmups_override: Option<i64>,
+) -> Result<JsonDoc, string> {
+    let entries = suite_entries(suite_name)?;
+    let mut payload = JsonDoc::empty_object();
+    let root_obj = payload.root();
+    payload.set_i64_field(root_obj, "schema_version", 2i64)?;
+    payload.set_str_field(root_obj, "kind", "suite")?;
+    payload.set_str_field(root_obj, "suite", suite_name)?;
+    let meta_id = payload.import_subtree(metadata, metadata.root());
+    payload.set_field(root_obj, "metadata".to_string(), meta_id)?;
+
+    let results_obj = payload.push_object();
+    let total = entries.len();
+    let mut idx = 0;
+    while idx < total {
+        let item = &entries[idx];
+        let iterations = match iterations_override {
+            Some(ov) => ov,
+            None => item.iterations,
+        };
+        let warmups = match warmups_override {
+            Some(ov) => ov,
+            None => item.warmups,
+        };
+        println!(
+            "[{}/{}] {} (work={}, samples={})",
+            idx + 1,
+            total,
+            item.key,
+            item.work,
+            iterations
+        );
+        let entry_doc = if item.cold_subprocess {
+            run_cold_subprocess_entry(executable, item, root, iterations)?
+        } else {
+            let warmups_str = format!("{}", warmups);
+            let iterations_str = format!("{}", iterations);
+            let work_str = format!("{}", item.work);
+            let mut cmd = Command::new(executable);
+            cmd.current_dir(root);
+            cmd.args(&[
+                item.scenario.as_str(),
+                "--warmups",
+                warmups_str.as_str(),
+                "--iterations",
+                iterations_str.as_str(),
+                "--work",
+                work_str.as_str(),
+            ]);
+            for extra in &item.extra_args {
+                cmd.arg(extra.as_str());
+            }
+            let completed = cmd.output()?;
+            if !completed.status.success() {
+                let stderr = string::from_utf8_lossy(&completed.stderr);
+                return Err(format!(
+                    "scenario {} failed: {}",
+                    item.key,
+                    stderr.trim()
+                ));
+            }
+            let stdout = string::from_utf8_lossy(&completed.stdout);
+            json::parse(&stdout)?
+        };
+        let entry_id = payload.import_subtree(&entry_doc, entry_doc.root());
+        payload.set_field(results_obj, item.key.clone(), entry_id)?;
+        idx = idx + 1;
+    }
+
+    payload.set_field(root_obj, "results".to_string(), results_obj)?;
+    Ok(payload)
+}

@@ -9,10 +9,14 @@ use super::definition::Definition;
 
 pub(super) fn tokens(definition: &Definition) -> syn::Result<TokenStream> {
     let mut calls = Vec::new();
-    for method in definition
-        .methods()
-        .filter(|method| method.requires_owned_frame())
-    {
+    for method in definition.methods().filter(|method| {
+        method.requires_owned_frame()
+            && !method
+                .item
+                .attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("rils_context"))
+    }) {
         let symbol = method.symbol();
         let arity = method.item.sig.inputs.len();
         let shared = method

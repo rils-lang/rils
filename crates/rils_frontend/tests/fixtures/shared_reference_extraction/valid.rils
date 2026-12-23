@@ -4,7 +4,7 @@ struct Token<T> { number: i32 }
 impl<T> Clone for Token<T> {
     fn clone(&self) -> Self { Token { number: self.number } }
 }
-impl<T: Copy> Copy for Token<T> {}
+impl<T> Copy for Token<T> {}
 
 fn owned_projection() {
     let mut item = Item { value: 0 };

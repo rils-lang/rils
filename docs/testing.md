@@ -40,8 +40,8 @@ cargo test --workspace --test integration -- --list
 在已有模块里添加测试不需要调整入口。新增或删除 `tests/*.rs` 文件后，从仓库根目录运行：
 
 ```sh
-python tools/generate-test-suites.py
-python tools/generate-test-suites.py --check
+rils run tools/rils-scripts -- generate-test-suites
+rils run tools/rils-scripts -- generate-test-suites --check
 ```
 
 生成器根据各 crate 的测试文件及显式独立入口更新模块清单，忽略 `fixtures/`、`unit/` 等子目录。
@@ -52,7 +52,7 @@ CI 检查生成结果，防止新文件遗漏注册。新增 crate 时，应在�
 收尾检查使用正常的共享构建目录：
 
 ```sh
-python tools/generate-test-suites.py --check
+rils run tools/rils-scripts -- generate-test-suites --check
 cargo fmt --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

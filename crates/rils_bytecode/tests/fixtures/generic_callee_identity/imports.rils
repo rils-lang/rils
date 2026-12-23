@@ -12,7 +12,7 @@ fn native_alias() -> bool {
 }
 fn from_alias() -> string {
     fn select<T>(value: T) -> T { value }
-    select::<string>("alias")
+    select::<string>("alias".to_string())
 }
 fn from_glob() -> bool {
     fn hidden<T>(value: T) -> T { value }

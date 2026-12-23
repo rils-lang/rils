@@ -1,0 +1,82 @@
+#[derive(Clone, PartialEq, Debug)]
+struct Label {
+    text: string,
+}
+
+fn sum_shared(s: &[i32]) -> i32 {
+    let mut acc = 0;
+    for x in s {
+        acc = acc + *x;
+    }
+    acc
+}
+
+fn double_in_place(s: &mut [i32]) {
+    for x in s {
+        *x = *x * 2;
+    }
+}
+
+fn clone_slice<T: core::clone::Clone>(s: &[T]) -> Vec<T> {
+    s.to_vec()
+}
+
+fn check() -> bool {
+    // 1. [T; N]::to_vec and &[T]::to_vec (array-backed and Vec-backed)
+    let arr: [i32; 4] = [1, 2, 3, 4];
+    let v_from_arr = arr.to_vec();
+    assert_eq!(v_from_arr, vec![1, 2, 3, 4]);
+    let v_from_arr_slice = arr.as_slice().to_vec();
+    assert_eq!(v_from_arr_slice, vec![1, 2, 3, 4]);
+    let v_from_vec_slice = v_from_arr.as_slice().to_vec();
+    assert_eq!(v_from_vec_slice, vec![1, 2, 3, 4]);
+
+    let labels: [Label; 2] = [
+        Label { text: "a".to_string() },
+        Label { text: "b".to_string() },
+    ];
+    let mut cloned_labels = labels.to_vec();
+    cloned_labels.push(Label { text: "c".to_string() });
+    assert_eq!(labels.len(), 2usize);
+    assert_eq!(cloned_labels.len(), 3usize);
+    assert_eq!(clone_slice(labels.as_slice()), vec![
+        Label { text: "a".to_string() },
+        Label { text: "b".to_string() },
+    ]);
+    assert_eq!(clone_slice(&cloned_labels).len(), 3usize);
+
+    let empty_arr: [string; 0] = [];
+    assert!(empty_arr.to_vec().is_empty());
+    assert!(empty_arr.as_slice().to_vec().is_empty());
+
+    // 2. IntoIterator for &[T] and &mut [T] (for-loops and explicit into_iter)
+    let mut vec_nums = vec![2, 4, 6];
+    assert_eq!(sum_shared(&arr), 10);
+    assert_eq!(sum_shared(&vec_nums), 12);
+    assert_eq!(sum_shared(vec_nums.as_slice()), 12);
+
+    let count_from_vec_slice = vec_nums.as_slice().into_iter().count();
+    let count_from_arr_slice = arr.as_slice().into_iter().count();
+    assert_eq!(count_from_vec_slice, 3usize);
+    assert_eq!(count_from_arr_slice, 4usize);
+
+    double_in_place(vec_nums.as_mut_slice());
+    assert_eq!(vec_nums, vec![4, 8, 12]);
+
+    let mut arr_mut: [i32; 3] = [3, 5, 7];
+    double_in_place(arr_mut.as_mut_slice());
+    assert_eq!(arr_mut, [6, 10, 14]);
+
+    // Non-Copy slice iteration does not move elements out
+    let words = vec!["hi".to_string(), "rils".to_string()];
+    let mut total_len = 0usize;
+    for w in words.as_slice() {
+        total_len = total_len + w.len();
+    }
+    assert_eq!(total_len, 6usize);
+    assert_eq!(words.len(), 2usize);
+
+    true
+}
+
+check()

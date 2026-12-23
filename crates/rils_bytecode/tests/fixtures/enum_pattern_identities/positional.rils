@@ -5,22 +5,27 @@ pub fn read(event: Option<Event>) -> string {
     match event {
         Some(Data(text, 0u8)) => text,
         Some(Data(text, 7u8)) => text,
-        Some(Closed) => "closed",
-        Some(Event::Zero()) => "zero",
-        _ => "missing",
+        Some(Closed) => "closed".to_string(),
+        Some(Event::Zero()) => "zero".to_string(),
+        _ => "missing".to_string(),
     }
 }
 
 fn change(event: &mut Option<Event>) {
     match event {
-        Some(Data("other", tag)) => { *tag = 9u8; },
-        Some(Data("kept", tag)) => { *tag = 7u8; },
+        Some(Data(text, tag)) => {
+            if *text == "other" {
+                *tag = 9u8;
+            } else if *text == "kept" {
+                *tag = 7u8;
+            }
+        },
         _ => {},
     }
 }
 
 fn check() -> bool {
-    let mut event = Some(Data("kept", 4u8));
+    let mut event = Some(Data("kept".to_string(), 4u8));
     change(&mut event);
     read(event) == "kept" && read(Some(Closed)) == "closed"
         && read(Some(Event::Zero())) == "zero" && read(None) == "missing"

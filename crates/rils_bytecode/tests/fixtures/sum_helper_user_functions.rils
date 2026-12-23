@@ -1,9 +1,9 @@
 fn unwrap(value: i32) -> string {
-    if value == 42 { "user" } else { "unexpected" }
+    if value == 42 { "user".to_string() } else { "unexpected".to_string() }
 }
 
 fn unwrap_or(value: bool, default: i32) -> string {
-    if value { "custom" } else { "fallback" }
+    if value { "custom".to_string() } else { "fallback".to_string() }
 }
 
 let first: string = unwrap(42);

@@ -1,0 +1,71 @@
+fn sum_slice(values: &[i32]) -> i32 {
+    let mut total = 0;
+    let mut i = 0usize;
+    while i < values.len() {
+        total = total + values[i];
+        i = i + 1usize;
+    }
+    let mut iter_total = 0;
+    for v in values.iter() {
+        iter_total = iter_total + *v;
+    }
+    assert!(total == iter_total);
+    assert!(!values.is_empty());
+    total
+}
+
+fn bump_first(values: &mut [i32], delta: i32) {
+    values[0usize] = values[0usize] + delta;
+}
+
+fn check_slices_and_key_ref() -> bool {
+    let mut arr = [10, 20, 12];
+    assert!(sum_slice(&arr) == 42);
+    bump_first(&mut arr, 8);
+    assert!(sum_slice(&arr) == 50);
+
+    let mut vec = Vec::from([1, 2, 3, 4]);
+    assert!(sum_slice(&vec) == 10);
+    bump_first(&mut vec, 9);
+    assert!(vec[0usize] == 10);
+
+    // Zero-alloc &str KeyRef lookups on HashMap<string, i32>
+    let mut hmap: HashMap<string, i32> = HashMap::new();
+    hmap.insert("alpha".to_string(), 10);
+    hmap.insert("beta".to_string(), 32);
+    let owned_key = "alpha".to_string();
+    let sliced = "  beta:rest  ".trim().split_once(":").unwrap().0;
+    assert!(hmap.contains_key("alpha"));
+    assert!(hmap.contains_key(&owned_key));
+    assert!(hmap.contains_key(sliced));
+    assert!(hmap.get_cloned("alpha") == Some(10));
+    assert!(hmap.get_cloned(sliced) == Some(32));
+    assert!(hmap.remove("alpha") == Some(10));
+    assert!(!hmap.contains_key(&owned_key));
+
+    // Zero-alloc &str KeyRef lookups on BTreeMap<string, i32>
+    let mut bmap: BTreeMap<string, i32> = BTreeMap::new();
+    bmap.insert("one".to_string(), 1);
+    bmap.insert("two".to_string(), 2);
+    assert!(bmap.get_cloned("one") == Some(1));
+    assert!(bmap.contains_key("two"));
+    assert!(bmap.remove("two") == Some(2));
+    assert!(!bmap.contains_key("two"));
+
+    // Zero-alloc &str KeyRef lookups on HashSet<string> and BTreeSet<string>
+    let mut hset: HashSet<string> = HashSet::new();
+    hset.insert("item".to_string());
+    assert!(hset.contains("item"));
+    assert!(hset.remove("item"));
+    assert!(!hset.contains("item"));
+
+    let mut bset: BTreeSet<string> = BTreeSet::new();
+    bset.insert("sorted".to_string());
+    assert!(bset.contains("sorted"));
+    assert!(bset.remove("sorted"));
+    assert!(!bset.contains("sorted"));
+
+    true
+}
+
+check_slices_and_key_ref()

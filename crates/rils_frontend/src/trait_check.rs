@@ -10,9 +10,9 @@ use crate::{
 mod coherence;
 mod contracts;
 mod orphan;
-mod overlap;
+pub(crate) mod overlap;
 
-use contracts::{check_builtin_associated_types, check_contract};
+use contracts::{check_builtin_associated_types, check_builtin_methods, check_contract};
 mod iterator_contract;
 
 use coherence::{CoherenceKey, check_local_coherence, check_project_coherence};
@@ -73,17 +73,36 @@ pub(crate) fn analyze_with_declarations(
         coherence_diagnostics: Vec::new(),
         verified_impls: Vec::new(),
     };
-    check_impls(&program.statements, module, resolver, &traits, &mut result);
+    let invalid_impls = check_local_coherence(program, module, resolver, host_types, &mut result);
+    check_impls(
+        &program.statements,
+        module,
+        resolver,
+        &traits,
+        &invalid_impls,
+        &mut result,
+    );
     iterator_contract::check(&[(module, program)], resolver, &mut result.diagnostics);
-    check_local_coherence(program, module, resolver, host_types, &mut result);
     orphan::check_inherent_targets(program, module, resolver, host_types, &mut result);
     result
 }
 
+#[cfg(test)]
 pub(crate) fn analyze_project(
     programs: &[(&[String], &Program)],
     definitions: &crate::semantic::DefMap,
     host_types: &HashSet<String>,
+) -> TraitCheckResult {
+    let resolver =
+        crate::semantic::DeclarationTypeResolver::from_programs(programs.iter().copied());
+    analyze_project_with_resolver(programs, definitions, host_types, &resolver)
+}
+
+pub(crate) fn analyze_project_with_resolver(
+    programs: &[(&[String], &Program)],
+    definitions: &crate::semantic::DefMap,
+    host_types: &HashSet<String>,
+    resolver: &crate::semantic::DeclarationTypeResolver,
 ) -> TraitCheckResult {
     let mut traits = HashMap::new();
     let mut trait_ids = HashMap::new();
@@ -105,9 +124,7 @@ pub(crate) fn analyze_project(
         verified_impls: Vec::new(),
     };
     let declarations = ProjectDeclarations {
-        resolver: &crate::semantic::DeclarationTypeResolver::from_programs(
-            programs.iter().copied(),
-        ),
+        resolver,
         traits: &traits,
         trait_ids: &trait_ids,
         types: &types,
@@ -228,12 +245,21 @@ fn check_project_impls(
                 span,
                 ..
             } => {
-                let supported =
-                    check_impl_generic_bounds(generic_parameters, &mut result.diagnostics);
                 let trait_name = declarations
                     .resolver
                     .resolve(&Type::named(trait_name), module_path)
                     .to_string();
+                if !declarations.resolver.is_declared_type(&trait_name)
+                    && crate::standard_library::builtin_trait_name(&trait_name) == Some("BitFlags")
+                {
+                    result.diagnostics.push(AnalysisDiagnostic::error(
+                        "BitFlags is reserved for host enums marked as flags",
+                        *span,
+                    ));
+                    continue;
+                }
+                let supported =
+                    check_impl_generic_bounds(generic_parameters, &mut result.diagnostics);
                 let target = declarations.resolver.resolve(target, module_path);
                 let required = Type::Named {
                     name: trait_name.clone(),
@@ -274,6 +300,19 @@ fn check_project_impls(
                         *span,
                         &mut result.diagnostics,
                     );
+                    if coherent {
+                        check_builtin_methods(
+                            declarations.resolver,
+                            module_path,
+                            &trait_name,
+                            &target,
+                            trait_arguments,
+                            associated_types,
+                            methods,
+                            *span,
+                            &mut result.diagnostics,
+                        );
+                    }
                     continue;
                 };
                 let contract_valid = check_contract(
@@ -341,6 +380,7 @@ fn check_impls(
     module: &[String],
     resolver: &crate::semantic::DeclarationTypeResolver,
     traits: &HashMap<String, TraitRequirement>,
+    invalid_impls: &HashSet<crate::Span>,
     result: &mut TraitCheckResult,
 ) {
     for statement in statements {
@@ -352,7 +392,14 @@ fn check_impls(
             } => {
                 let mut child = module.to_vec();
                 child.push(name.clone());
-                check_impls(module_statements, &child, resolver, traits, result);
+                check_impls(
+                    module_statements,
+                    &child,
+                    resolver,
+                    traits,
+                    invalid_impls,
+                    result,
+                );
             }
             Stmt::Impl {
                 generic_parameters,
@@ -398,6 +445,19 @@ fn check_impls(
                             *span,
                             &mut result.diagnostics,
                         );
+                        if !invalid_impls.contains(span) {
+                            check_builtin_methods(
+                                resolver,
+                                module,
+                                &trait_name,
+                                target,
+                                trait_arguments,
+                                associated_types,
+                                methods,
+                                *span,
+                                &mut result.diagnostics,
+                            );
+                        }
                     }
                     continue;
                 };
@@ -413,7 +473,7 @@ fn check_impls(
                     *span,
                     &mut result.diagnostics,
                 );
-                if supported && contract_valid {
+                if supported && contract_valid && !invalid_impls.contains(span) {
                     result.verified_impls.push(*span);
                 }
             }

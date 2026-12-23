@@ -142,7 +142,14 @@ fn primitive_operators_methods_and_ufcs_agree_at_boundaries() {
     for (ty, a, b, less, equal) in [
         ("bool", "false", "true", true, false),
         ("char", "'a'", "'z'", true, false),
-        ("string", "\"a\"", "\"z\"", true, false),
+        (
+            "string",
+            "\"a\".to_string()",
+            "\"z\".to_string()",
+            true,
+            false,
+        ),
+        ("&str", "\"a\"", "\"z\"", true, false),
         ("()", "()", "()", false, true),
     ] {
         cases.push((ty, a.into(), b.into(), less, equal, false));

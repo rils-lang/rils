@@ -1,3 +1,3 @@
 struct Item { value: string }
-let values = ([Some(Item { value: "37" }), None], (Some(Item { value: "37" }),));
+let values = ([Some(Item { value: "37".to_string() }), None], (Some(Item { value: "37".to_string() }),));
 values

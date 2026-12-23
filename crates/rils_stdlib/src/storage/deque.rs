@@ -66,3 +66,21 @@ impl<T> super::SequenceIntoIter for VecDeque<T> {
         IntoIterator::into_iter(self).into()
     }
 }
+impl<T> super::SequenceIter for VecDeque<T> {
+    type IterOutput<'a>
+        = crate::stdlib::iterator::Iter<&'a T>
+    where
+        Self: 'a;
+    fn iter(&self) -> Self::IterOutput<'_> {
+        crate::stdlib::iterator::Iter::from(VecDeque::iter(self).collect::<Vec<_>>())
+    }
+}
+impl<T> super::SequenceIterMut for VecDeque<T> {
+    type IterMutOutput<'a>
+        = crate::stdlib::iterator::Iter<&'a mut T>
+    where
+        Self: 'a;
+    fn iter_mut(&mut self) -> Self::IterMutOutput<'_> {
+        crate::stdlib::iterator::Iter::from(VecDeque::iter_mut(self).collect::<Vec<_>>())
+    }
+}

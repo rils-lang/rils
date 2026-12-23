@@ -111,7 +111,7 @@ impl NativeBridge for StandardBridge {
     ) -> Result<T, String> {
         super::input::owned(value)
     }
-    fn with_ref<T: crate::RilsHostType, R>(
+    fn with_ref<T: crate::RilsHostType + ?Sized, R>(
         &self,
         value: &Value,
         call: impl FnOnce(&T) -> R,

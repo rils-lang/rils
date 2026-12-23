@@ -28,15 +28,15 @@ Copy 策略和原生叶子表示一致，不能只比较类型名。`sequence_it
 
 `NativeObject<V>` 使用尺寸和对齐信息保存具体 Rust 布局。已登记 Copy 且不超过 32 字节、16 字节对齐的值直接放在对象内，不需要逐值分配；其余值使用共享堆存储，以支持词法引用和可变 receiver。擦除布局的分配与复制集中在 `storage.rs`，组合布局的移动与析构集中在 `dynamic.rs`；这些模块显式标注 `unsafe` 前提，不使用 `dyn Any` 作为负载。内联 Copy 值的可变方法需要上层 place 写回，不能通过克隆出的 handle 修改。包含 Rils 值的容器必须通过 `NativeChildren<V>` 报告嵌套值、活动引用和部分 move；Rils 的所有权与词法引用仍由执行层负责。
 
-`Range<T>`、全部标准库整数宽度、`f32`、`f64` 和 `string` 已在解释器与 VM 的实际值路径中使用 `Value::Native`。类型描述和数值、字符串方法注册由标准库声明生成；手工构造 `NativeType` 仅用于验证独立存储 API。
+`Range<T>`、全部标准库整数宽度、`f32`、`f64` 和 `string` 在 AST 解释器与动态桥接边界使用 `Value::Native`（字节码 VM 0.5.0 执行热路径则直接在线性 slab 栈帧中存放标量与 24 字节 SSO `VmString`）。类型描述和数值、字符串方法注册由标准库声明生成；手工构造 `NativeType` 仅用于验证独立存储 API。
 
 `DynamicLayout` 另提供运行时组合的泛型布局。`Option<T>` 使用显式标记和按 `T` 对齐的负载，可嵌套、移动、复制 Copy 负载并正确析构非 Copy 负载；`None` 预留完整布局但仅初始化标记，不读取或析构非活动负载。用户结构体可由字段布局递归计算对齐与偏移，字段初始化状态放在拥有者侧，与负载分离；按索引访问、移出、重新填入和析构支持嵌套结构及 `Option<T>`。字段名到索引的映射保存在布局描述中，操作注册的上下文可通过类型检查后的字段入口访问负载。`DynamicObject<V>` 按类型 Copy 性质选择内联句柄或共享存储；`DynamicType<V>` 为它提供任意操作的注册表和带布局检查的调用上下文。`NativeObject::into_rust` 和 `DynamicValue::into_rust` 可以消耗已验证类型的原生负载，避免隐式 Clone 或重复析构。执行层已有从标准库声明过程宏生成的整数、浮点数、`string` 与 `Option<T>` 布局工厂，也能从已有的 `StructType` 声明为具体泛型实例解析嵌套布局。独立用户 struct/enum 已使用原生布局，旧 `Value::Struct` / `Value::Enum` 已删除；原生用户记录支持沿布局路径进行嵌套引用与写回，所有标准库整数、`f32`、`f64` 和 `string` 的 `Option<T>` 已接入实际 `Value::Dynamic` 路径。
 
-`DynamicValue::view_path` 以经过校验的路径借用布局与 Rust 叶子，不暴露裸指针。`reference_path` 返回词法租约，并为路径经过的序列元素保留结构稳定性；多个可变租约可指向同一位置。`replace_path_reference` 直接替换字段或序列元素并返回旧负载，若父字段仍有后代引用则拒绝；字段 move 也拒绝与活动租约重叠。路径账本在首次引用时才分配，Copy 产生新账本，租约不保留任何 Rust 借用。
+`DynamicValue::view_path` 以经过校验的路径借用布局与 Rust 叶子，不暴露裸指针。`reference_path` 返回词法租约，并为路径经过的序列元素保留结构稳定性（底层存储允许 `RefCell` 等内部可变性路径记录多条动态租约，语言层普通 `&mut T` 则由前端与 VM 强制执行独占可变借用）。`replace_path_reference` 直接替换字段或序列元素并返回旧负载，若父字段仍有后代引用则拒绝；字段 move 也拒绝与活动租约重叠。路径账本在首次引用时才分配，Copy 产生新账本，租约不保留任何 Rust 借用。
 
 `DynamicValueMut::with_edit` 支持短期移出并归还当前 place 的完整负载，覆盖字段与序列
 元素。它保持原布局及词法租约账本，将临时空位标记为 moved，不构造 `None` 或 Default
-占位值；多个等路径可变引用仍可存在，活动子投影和部分 move 在编辑前拒绝。
+占位值；活动子投影和部分 move 在编辑前拒绝。
 `DynamicValue::take_owned` 将完整且无活动引用的局部负载移出，源值留下同布局的 moved
 状态，供上层受检转换守卫使用。
 

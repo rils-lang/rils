@@ -45,7 +45,10 @@ pub(crate) fn lower_project_with_host(
             source: module.source.unwrap_or(SourceId::UNKNOWN),
         })
     }));
-    let mut initializers = vec![("", &root)];
+    let mut initializers = Vec::new();
+    if !root.statements.is_empty() {
+        initializers.push(("", &root));
+    }
     for (id, program) in syntax.modules_in_initialization_order(modules) {
         let module = modules.module(id).ok_or_else(|| {
             CompileError::new(
@@ -67,10 +70,68 @@ pub(crate) fn lower_project_with_host(
     )
 }
 
-struct ProgramUnit<'a> {
-    module_path: Vec<String>,
-    program: &'a Program,
-    source: SourceId,
+pub(crate) fn lower_project_to_mir_with_cache(
+    syntax: &rils_frontend::ProjectSyntax,
+    modules: &rils_frontend::ModuleGraph,
+    host: &HostContract,
+    analysis: &rils_frontend::analysis::DocumentAnalysis,
+    sources: Vec<SourceFile>,
+    entry: Option<rils_frontend::DefId>,
+    cache: Option<&mut crate::incremental::FunctionUnitCache>,
+) -> Result<
+    (
+        crate::mir::MirProgram,
+        crate::incremental::IncrementalLoweringStats,
+    ),
+    CompileError,
+> {
+    let root = syntax.root_program();
+    let mut units = Vec::with_capacity(syntax.modules().len() + 1);
+    if !root.statements.is_empty() {
+        units.push(ProgramUnit {
+            module_path: Vec::new(),
+            program: &root,
+            source: SourceId::UNKNOWN,
+        });
+    }
+    units.extend(syntax.modules().filter_map(|(id, program)| {
+        let module = modules.module(id)?;
+        Some(ProgramUnit {
+            module_path: module_path_segments(&module.path),
+            program,
+            source: module.source.unwrap_or(SourceId::UNKNOWN),
+        })
+    }));
+    let mut initializers = Vec::new();
+    if !root.statements.is_empty() {
+        initializers.push(("", &root));
+    }
+    for (id, program) in syntax.modules_in_initialization_order(modules) {
+        let module = modules.module(id).ok_or_else(|| {
+            CompileError::new(
+                "project module is missing from the module graph",
+                program
+                    .statements
+                    .first()
+                    .map(Stmt::span)
+                    .unwrap_or_default(),
+            )
+        })?;
+        initializers.push((&module.path, program));
+    }
+    ProgramLowerer::new(&units, host, analysis, Some(modules))?.lower_to_mir_with_cache(
+        &units,
+        initializers,
+        sources,
+        entry,
+        cache,
+    )
+}
+
+pub(super) struct ProgramUnit<'a> {
+    pub(super) module_path: Vec<String>,
+    pub(super) program: &'a Program,
+    pub(super) source: SourceId,
 }
 
 fn module_path_segments(path: &str) -> Vec<String> {
@@ -80,22 +141,24 @@ fn module_path_segments(path: &str) -> Vec<String> {
         .collect()
 }
 
-struct ProgramLowerer {
-    functions: HashMap<String, FunctionId>,
-    methods: HashMap<String, MethodInfo>,
-    types: TypeSymbols,
-    type_definitions: Vec<HirTypeDefinition>,
-    host_functions: HashMap<String, Vec<HostFunctionDeclaration>>,
-    host_methods: HashMap<String, Vec<HostFunctionDeclaration>>,
-    host_contract: HostContract,
-    expression_ids: rils_frontend::semantic::ExpressionIdentityMap,
-    typeck_results: rils_frontend::semantic::TypeckResults,
-    def_map: rils_frontend::semantic::DefMap,
-    declaration_types: rils_frontend::semantic::DeclarationTypeResolver,
-    resolved_definitions: HashMap<rils_frontend::DefId, MethodInfo>,
-    trait_callables: TraitCallables,
-    shared_projections:
+pub(super) struct ProgramLowerer {
+    pub(super) functions: HashMap<String, FunctionId>,
+    pub(super) methods: HashMap<String, MethodInfo>,
+    pub(super) types: TypeSymbols,
+    pub(super) type_definitions: Vec<HirTypeDefinition>,
+    pub(super) host_functions: HashMap<String, Vec<HostFunctionDeclaration>>,
+    pub(super) host_methods: HashMap<String, Vec<HostFunctionDeclaration>>,
+    pub(super) host_contract: HostContract,
+    pub(super) expression_ids: rils_frontend::semantic::ExpressionIdentityMap,
+    pub(super) pattern_ids: rils_frontend::semantic::PatternIdentityMap,
+    pub(super) typeck_results: rils_frontend::semantic::TypeckResults,
+    pub(super) def_map: rils_frontend::semantic::DefMap,
+    pub(super) declaration_types: rils_frontend::semantic::DeclarationTypeResolver,
+    pub(super) resolved_definitions: HashMap<rils_frontend::DefId, MethodInfo>,
+    pub(super) trait_callables: TraitCallables,
+    pub(super) shared_projections:
         HashMap<rils_frontend::BodyId, Vec<rils_frontend::SharedProjectionConstraint>>,
+    pub(super) has_module_graph: bool,
 }
 
 impl ProgramLowerer {
@@ -129,6 +192,7 @@ impl ProgramLowerer {
                 variants: declaration.variants.clone(),
             });
         }
+        let builtin_type_count = type_definitions.len();
         for declaration in host.types() {
             let Some(host_enum) = declaration.enum_definition.as_ref() else {
                 continue;
@@ -259,7 +323,11 @@ impl ProgramLowerer {
         let resolved_definitions = declarations
             .iter()
             .filter_map(|(function, declaration)| {
-                let definition = analysis.def_map.resolution(declaration.name_span)?;
+                let definition = declaration
+                    .source_method
+                    .as_ref()
+                    .and_then(|method| analysis.def_map.method_resolution(method))
+                    .or_else(|| analysis.def_map.resolution(declaration.name_span))?;
                 let callable = method_by_function
                     .get(function)
                     .copied()
@@ -272,6 +340,9 @@ impl ProgramLowerer {
             })
             .collect();
         let mut public_symbols = HashSet::new();
+        for dependency in declaration_types.dependency_packages() {
+            public_symbols.insert(dependency.to_owned());
+        }
         for unit in units {
             collect_public_symbols(
                 &unit.program.statements,
@@ -279,28 +350,41 @@ impl ProgramLowerer {
                 &mut public_symbols,
             );
         }
-        for unit in units {
-            collect_use_aliases(
-                &unit.program.statements,
-                &mut unit.module_path.clone(),
-                &mut functions,
-                &mut types.names,
-                &public_symbols,
-                &analysis.module_imports,
-            );
+        for _ in 0..8 {
+            let before = functions.len() + types.names.len();
+            for unit in units {
+                collect_use_aliases(
+                    &unit.program.statements,
+                    &mut unit.module_path.clone(),
+                    &declaration_types,
+                    &mut functions,
+                    &mut types.names,
+                    &public_symbols,
+                    &analysis.module_imports,
+                );
+            }
+            if functions.len() + types.names.len() == before {
+                break;
+            }
         }
         let mut host_functions = host.function_overloads();
         for unit in units {
             collect_host_use_aliases(
                 &unit.program.statements,
                 &mut unit.module_path.clone(),
+                &declaration_types,
                 &mut host_functions,
             );
         }
         let host_methods = host.method_function_overloads();
         let mut expression_ids = rils_frontend::semantic::ExpressionIdentityMap::default();
+        let mut pattern_ids = rils_frontend::semantic::PatternIdentityMap::default();
         for unit in units {
             expression_ids.extend(rils_frontend::semantic::ExpressionIdentityMap::allocate(
+                unit.program,
+                unit.source,
+            ));
+            pattern_ids.extend(rils_frontend::semantic::PatternIdentityMap::allocate(
                 unit.program,
                 unit.source,
             ));
@@ -315,7 +399,10 @@ impl ProgramLowerer {
                 &mut trait_callables,
             );
         }
-        super::signatures::resolve_field_types(&mut type_definitions, &declaration_types);
+        super::signatures::resolve_field_types(
+            &mut type_definitions[builtin_type_count..],
+            &declaration_types,
+        );
         Ok(Self {
             functions,
             methods,
@@ -325,25 +412,58 @@ impl ProgramLowerer {
             host_methods,
             host_contract: host.clone(),
             expression_ids,
+            pattern_ids,
             typeck_results: analysis.typeck_results.clone(),
             def_map: analysis.def_map.clone(),
             declaration_types,
             resolved_definitions,
             trait_callables,
             shared_projections: analysis.generic_shared_projections.clone(),
+            has_module_graph: graph.is_some(),
         })
     }
 
-    fn lower<'a>(
+    fn lower<'p>(
         self,
-        units: &[ProgramUnit<'_>],
-        initializers: impl IntoIterator<Item = (&'a str, &'a Program)>,
+        units: &[ProgramUnit<'p>],
+        initializers: impl IntoIterator<Item = (&'p str, &'p Program)>,
         sources: Vec<SourceFile>,
         entry: Option<rils_frontend::DefId>,
     ) -> Result<HirProgram, CompileError> {
-        for unit in units {
-            reject_unchecked_callable_bounds(&unit.program.statements)?;
-        }
+        let initializers = initializers.into_iter().collect::<Vec<_>>();
+        let (functions, data, module_slots, iterators, trait_implementations) =
+            self.lower_bodies(units, &initializers, entry)?;
+        Ok(HirProgram {
+            data,
+            module_slots,
+            sources,
+            functions,
+            types: self.type_definitions,
+            iterators,
+            trait_implementations,
+            entry: 0,
+        })
+    }
+
+    #[allow(
+        clippy::type_complexity,
+        reason = "private helper separating the borrowed lowering phase from moving `type_definitions`"
+    )]
+    fn lower_bodies<'a>(
+        &'a self,
+        units: &[ProgramUnit<'a>],
+        initializers: &[(&'a str, &'a Program)],
+        entry: Option<rils_frontend::DefId>,
+    ) -> Result<
+        (
+            Vec<HirFunction>,
+            Vec<rils_frontend::constant_data::DataSlot>,
+            HashMap<rils_frontend::DefId, usize>,
+            HashMap<String, HirIteratorMethods>,
+            Vec<HirTraitImplementation>,
+        ),
+        CompileError,
+    > {
         let mut declarations = Vec::new();
         for unit in units {
             declarations.extend(unit.program.statements.iter().filter_map(|statement| {
@@ -367,7 +487,7 @@ impl ProgramLowerer {
         }
         declarations.sort_by_key(|(id, _)| *id);
         let module_bindings =
-            module_bindings::ModuleBindings::new(&self.declaration_types, &self.def_map);
+            module_bindings::ModuleBindings::new(&self.declaration_types, &self.def_map, &[]);
         let generated = GeneratedFunctions {
             module_bindings: Rc::new(RefCell::new(module_bindings)),
             concrete_types: Rc::new(RefCell::new(HashSet::new())),
@@ -376,7 +496,10 @@ impl ProgramLowerer {
             templates: Rc::new(
                 declarations
                     .iter()
-                    .filter(|(_, declaration)| !declaration.generic_parameters.is_empty())
+                    .filter(|(_, declaration)| {
+                        !declaration.generic_parameters.is_empty()
+                            || declaration.name.starts_with("@impl_")
+                    })
                     .map(|(id, declaration)| (*id, declaration.clone()))
                     .collect(),
             ),
@@ -384,6 +507,8 @@ impl ProgramLowerer {
             instances: Rc::new(RefCell::new(HashMap::new())),
             native_instances: Rc::new(RefCell::new(HashMap::new())),
             import_instances: Rc::new(RefCell::new(HashMap::new())),
+            import_records: Rc::new(RefCell::new(HashMap::new())),
+            observer: Rc::new(RefCell::new(None)),
             instance_depth: Rc::new(Cell::new(0)),
             next_id: Rc::new(Cell::new(
                 self.methods
@@ -405,6 +530,7 @@ impl ProgramLowerer {
             &self.host_methods,
             &self.host_contract,
             &self.expression_ids,
+            &self.pattern_ids,
             &self.typeck_results,
             &self.def_map,
             &self.declaration_types,
@@ -412,7 +538,7 @@ impl ProgramLowerer {
             &self.trait_callables,
             generated.clone(),
         )
-        .lower_entry(initializers)?;
+        .lower_entry(initializers.iter().copied(), self.has_module_graph)?;
         if let Some(entry) = entry {
             let function = self
                 .resolved_definitions
@@ -433,11 +559,22 @@ impl ProgramLowerer {
                 terminated: false,
                 span: Span::default(),
             });
+            if let Some(Type::Function { return_type, .. }) = self
+                .def_map
+                .definition(entry)
+                .and_then(|definition| definition.inferred_type.as_ref())
+            {
+                let resolved = self.declaration_types.resolve_canonical(return_type);
+                if resolved.is_concrete_type() {
+                    entry_function.return_type = resolved;
+                }
+            }
         }
         lowered.push((0, entry_function));
 
         for (id, declaration) in declarations {
-            if !declaration.generic_parameters.is_empty() {
+            if !declaration.generic_parameters.is_empty() || declaration.name.starts_with("@impl_")
+            {
                 continue;
             }
             lowered.push((
@@ -450,6 +587,7 @@ impl ProgramLowerer {
                     &self.host_methods,
                     &self.host_contract,
                     &self.expression_ids,
+                    &self.pattern_ids,
                     &self.typeck_results,
                     &self.def_map,
                     &self.declaration_types,
@@ -494,6 +632,7 @@ impl ProgramLowerer {
             &self.host_methods,
             &self.host_contract,
             &self.expression_ids,
+            &self.pattern_ids,
             &self.typeck_results,
             &self.def_map,
             &self.declaration_types,
@@ -507,73 +646,13 @@ impl ProgramLowerer {
         lowered.extend(generated_functions.drain(..));
         let lowered = function_ids::compact(lowered, &mut iterators, &mut trait_implementations)?;
         let data = std::mem::take(&mut generated.module_bindings.borrow_mut().data);
-        Ok(HirProgram {
+        let module_slots = std::mem::take(&mut generated.module_bindings.borrow_mut().slots);
+        Ok((
+            lowered,
             data,
-            module_slots: std::mem::take(&mut generated.module_bindings.borrow_mut().slots),
-            sources,
-            functions: lowered,
-            types: self.type_definitions,
+            module_slots,
             iterators,
             trait_implementations,
-            entry: 0,
-        })
+        ))
     }
-}
-
-fn reject_unchecked_callable_bounds(statements: &[Stmt]) -> Result<(), CompileError> {
-    for statement in statements {
-        match statement {
-            Stmt::Function { body, .. } => {
-                reject_unchecked_callable_bounds(&body.statements)?;
-            }
-            Stmt::Impl {
-                generic_parameters,
-                methods,
-                ..
-            } => {
-                reject_callable_parameters(generic_parameters)?;
-                for method in methods {
-                    reject_unchecked_callable_bounds(&method.body.statements)?;
-                }
-            }
-            Stmt::Struct {
-                generic_parameters, ..
-            }
-            | Stmt::Enum {
-                generic_parameters, ..
-            }
-            | Stmt::TypeAlias {
-                generic_parameters, ..
-            } => {
-                reject_callable_parameters(generic_parameters)?;
-            }
-            Stmt::Module {
-                statements: Some(children),
-                ..
-            } => {
-                reject_unchecked_callable_bounds(children)?;
-            }
-            Stmt::While { body, .. } | Stmt::Loop { body, .. } | Stmt::For { body, .. } => {
-                reject_unchecked_callable_bounds(&body.statements)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn reject_callable_parameters(
-    parameters: &[rils_frontend::ast::GenericParameter],
-) -> Result<(), CompileError> {
-    for parameter in parameters {
-        if parameter.bounds.iter().any(|bound| {
-            matches!(bound, Type::Named { name, .. } if rils_stdlib::stdlib::ops::callable_trait_kind(name).is_some())
-        }) {
-            return Err(CompileError::unsupported(
-                "callable bounds on type declarations and impl parameters are not supported by the bytecode backend yet",
-                parameter.span,
-            ));
-        }
-    }
-    Ok(())
 }

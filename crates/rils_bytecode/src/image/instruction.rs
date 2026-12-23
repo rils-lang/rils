@@ -4,11 +4,6 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) enum Instruction {
-    ApplyStorage {
-        destination: usize,
-        source: usize,
-        expected: Type,
-    },
     LoadConstant {
         destination: usize,
         constant: usize,
@@ -28,6 +23,15 @@ pub(super) enum Instruction {
         mutable: bool,
     },
     Reborrow {
+        destination: usize,
+        source: usize,
+        mutable: bool,
+    },
+    CoerceStr {
+        destination: usize,
+        source: usize,
+    },
+    CoerceSlice {
         destination: usize,
         source: usize,
         mutable: bool,
@@ -57,10 +61,12 @@ pub(super) enum Instruction {
         module_slot: Option<usize>,
         local: usize,
         source: usize,
-        type_annotation: Option<Type>,
     },
     DropLocal {
         local: usize,
+    },
+    DropRegister {
+        register: usize,
     },
     BorrowLocal {
         destination: usize,
@@ -92,18 +98,21 @@ pub(super) enum Instruction {
         destination: usize,
         source: usize,
     },
-    Move {
-        destination: usize,
-        source: usize,
-    },
     Unary {
         destination: usize,
         operator: UnaryOp,
         operand: usize,
     },
+    NumericUnary {
+        destination: usize,
+        operator: UnaryOp,
+        operand: usize,
+        kind: MirNumericUnaryKind,
+    },
     Cast {
         destination: usize,
         source: usize,
+        from: IntegerType,
         target: IntegerType,
     },
     Binary {
@@ -118,6 +127,13 @@ pub(super) enum Instruction {
         operator: BinaryOp,
         right: usize,
         integer: IntegerType,
+    },
+    FloatBinary {
+        destination: usize,
+        left: usize,
+        operator: BinaryOp,
+        right: usize,
+        float: FloatType,
     },
     Call {
         destination: usize,
@@ -191,15 +207,24 @@ pub(super) enum Instruction {
         destination: usize,
         source: usize,
     },
-    MatchPattern {
-        bind: bool,
+    ReadTag {
         destination: usize,
         source: usize,
-        pattern: Rc<HirPattern>,
+        type_id: usize,
     },
-    BindPattern {
+    ProjectField {
+        destination: usize,
         source: usize,
-        pattern: Rc<HirPattern>,
+        type_id: usize,
+        variant: Option<usize>,
+        field: usize,
+        access: MirFieldAccess,
+    },
+    ProjectElement {
+        destination: usize,
+        source: usize,
+        index: usize,
+        access: MirFieldAccess,
     },
     Jump {
         target: usize,
@@ -208,6 +233,11 @@ pub(super) enum Instruction {
         condition: usize,
         then_target: usize,
         else_target: usize,
+    },
+    SwitchTag {
+        tag: usize,
+        targets: Vec<(u32, usize)>,
+        default: usize,
     },
     IteratorNext {
         iterator: usize,
@@ -219,4 +249,249 @@ pub(super) enum Instruction {
         source: usize,
     },
     MatchFail,
+}
+
+impl Instruction {
+    /// Invokes `f` for every register index referenced by this instruction except `DropRegister`.
+    pub(in crate::image) fn visit_non_drop_registers(&self, mut f: impl FnMut(usize)) {
+        fn visit_place(place: &BytecodePlace, f: &mut impl FnMut(usize)) {
+            for projection in &place.projections {
+                if let BytecodeProjection::Index(reg) = projection {
+                    f(*reg);
+                }
+            }
+        }
+        match self {
+            Self::LoadConstant { destination, .. }
+            | Self::LoadFunction { destination, .. }
+            | Self::CreateClosure { destination, .. }
+            | Self::TakeLocal { destination, .. }
+            | Self::BorrowLocal { destination, .. }
+            | Self::BuildOptionNone { destination, .. } => f(*destination),
+            Self::BindMethod {
+                destination,
+                receiver,
+                ..
+            } => {
+                f(*destination);
+                f(*receiver);
+            }
+            Self::BorrowTemporary {
+                destination,
+                source,
+                ..
+            }
+            | Self::Reborrow {
+                destination,
+                source,
+                ..
+            }
+            | Self::CoerceStr {
+                destination,
+                source,
+            }
+            | Self::CoerceSlice {
+                destination,
+                source,
+                ..
+            }
+            | Self::Dereference {
+                destination,
+                source,
+            }
+            | Self::FollowReference {
+                destination,
+                source,
+            }
+            | Self::IntoIterator {
+                destination,
+                source,
+            }
+            | Self::Cast {
+                destination,
+                source,
+                ..
+            }
+            | Self::BuildOptionSome {
+                destination,
+                source,
+                ..
+            }
+            | Self::BuildResultOk {
+                destination,
+                source,
+                ..
+            }
+            | Self::BuildResultErr {
+                destination,
+                source,
+                ..
+            }
+            | Self::TryResult {
+                destination,
+                source,
+            }
+            | Self::ReadTag {
+                destination,
+                source,
+                ..
+            }
+            | Self::ProjectField {
+                destination,
+                source,
+                ..
+            }
+            | Self::ProjectElement {
+                destination,
+                source,
+                ..
+            } => {
+                f(*destination);
+                f(*source);
+            }
+            Self::TakePlace { destination, place }
+            | Self::BorrowPlace {
+                destination, place, ..
+            } => {
+                f(*destination);
+                visit_place(place, &mut f);
+            }
+            Self::StoreLocal { source, .. }
+            | Self::InitLocal { source, .. }
+            | Self::Return { source } => f(*source),
+            Self::StorePlace { place, source } => {
+                visit_place(place, &mut f);
+                f(*source);
+            }
+            Self::StoreDereference { reference, source } => {
+                f(*reference);
+                f(*source);
+            }
+            Self::Unary {
+                destination,
+                operand,
+                ..
+            }
+            | Self::NumericUnary {
+                destination,
+                operand,
+                ..
+            } => {
+                f(*destination);
+                f(*operand);
+            }
+            Self::Binary {
+                destination,
+                left,
+                right,
+                ..
+            }
+            | Self::IntegerBinary {
+                destination,
+                left,
+                right,
+                ..
+            }
+            | Self::FloatBinary {
+                destination,
+                left,
+                right,
+                ..
+            } => {
+                f(*destination);
+                f(*left);
+                f(*right);
+            }
+            Self::Call {
+                destination,
+                arguments,
+                ..
+            }
+            | Self::CallImport {
+                destination,
+                arguments,
+                ..
+            }
+            | Self::CallNative {
+                destination,
+                arguments,
+                ..
+            } => {
+                f(*destination);
+                for &arg in arguments {
+                    f(arg);
+                }
+            }
+            Self::CallValue {
+                destination,
+                callee,
+                arguments,
+            } => {
+                f(*destination);
+                f(*callee);
+                for &arg in arguments {
+                    f(arg);
+                }
+            }
+            Self::Construct {
+                destination,
+                fields,
+                ..
+            } => {
+                f(*destination);
+                for &field in fields {
+                    f(field);
+                }
+            }
+            Self::BuildTuple {
+                destination,
+                elements,
+                ..
+            }
+            | Self::BuildArray {
+                destination,
+                elements,
+                ..
+            } => {
+                f(*destination);
+                for &elem in elements {
+                    f(elem);
+                }
+            }
+            Self::BuildRepeatArray {
+                destination,
+                value,
+                count,
+                ..
+            } => {
+                f(*destination);
+                f(*value);
+                f(*count);
+            }
+            Self::BuildRange {
+                destination,
+                start,
+                end,
+            } => {
+                f(*destination);
+                f(*start);
+                f(*end);
+            }
+            Self::Branch { condition, .. } => f(*condition),
+            Self::SwitchTag { tag, .. } => f(*tag),
+            Self::IteratorNext {
+                iterator,
+                destination,
+                ..
+            } => {
+                f(*iterator);
+                f(*destination);
+            }
+            Self::BindModuleLocal { .. }
+            | Self::DropLocal { .. }
+            | Self::DropRegister { .. }
+            | Self::Jump { .. }
+            | Self::MatchFail => {}
+        }
+    }
 }

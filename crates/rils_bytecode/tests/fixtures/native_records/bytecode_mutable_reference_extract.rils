@@ -2,7 +2,7 @@ let mut item = 1;
 {
     let mut inner = &mut item;
     let view = &mut inner;
-    let alias = *view;
+    let alias: &mut i32 = *view;
     *alias = 42;
 }
 item

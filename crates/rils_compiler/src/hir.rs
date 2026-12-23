@@ -15,19 +15,23 @@ use crate::{
 mod bound_calls;
 mod builtin_impls;
 mod call_expression;
+mod captures;
 mod construction;
 mod defaults;
+mod deref;
 mod expression;
 mod function;
 mod function_ids;
 mod function_values;
 mod helpers;
 mod import_values;
+mod incremental_lower;
 mod instance_obligations;
 mod instance_traits;
 mod instances;
 mod ir;
 mod literals;
+mod local_functions;
 mod module_bindings;
 mod native_values;
 mod paths;
@@ -39,7 +43,9 @@ mod trait_defaults;
 
 pub use ir::*;
 use literals::*;
-pub(crate) use program::{lower_project_with_host, lower_with_host};
+pub(crate) use program::{
+    lower_project_to_mir_with_cache, lower_project_with_host, lower_with_host,
+};
 use symbols::*;
 
 fn overload_score(host: &HostContract, expected: &[Type], actual: &[Type]) -> Option<usize> {
@@ -103,13 +109,15 @@ fn format_host_candidates(candidates: &[HostFunctionDeclaration]) -> String {
 fn collect_host_use_aliases(
     statements: &[Stmt],
     prefix: &mut Vec<String>,
+    declarations: &rils_frontend::semantic::DeclarationTypeResolver,
     functions: &mut HashMap<String, Vec<HostFunctionDeclaration>>,
 ) {
     for statement in statements {
         match statement {
             Stmt::Use { imports, .. } => {
                 for import in imports {
-                    let candidates = use_resolution_candidates(prefix, &import.path);
+                    let pkg_root = declarations.package_root_for(prefix, import.span.source);
+                    let candidates = use_resolution_candidates(prefix, &pkg_root, &import.path);
                     if import.kind == crate::ast::UseImportKind::Glob {
                         let declarations = functions
                             .iter()
@@ -143,13 +151,15 @@ fn collect_host_use_aliases(
                 ..
             } => {
                 prefix.push(name.clone());
-                collect_host_use_aliases(module_statements, prefix, functions);
+                collect_host_use_aliases(module_statements, prefix, declarations, functions);
                 prefix.pop();
             }
             _ => {}
         }
     }
 }
+
+type ImportRecordMap = HashMap<FunctionId, (String, FunctionSignature, String, Type)>;
 
 #[derive(Clone)]
 struct GeneratedFunctions<'a> {
@@ -163,15 +173,45 @@ struct GeneratedFunctions<'a> {
     instances: Rc<RefCell<instances::FunctionInstances>>,
     native_instances: Rc<RefCell<native_values::NativeFunctionInstances>>,
     import_instances: Rc<RefCell<import_values::ImportFunctionInstances>>,
+    import_records: Rc<RefCell<ImportRecordMap>>,
+    observer: Rc<RefCell<Option<crate::incremental::FunctionSideEffects>>>,
     instance_depth: Rc<Cell<usize>>,
     next_id: Rc<Cell<FunctionId>>,
     functions: Rc<RefCell<Vec<(FunctionId, HirFunction)>>>,
+}
+
+impl GeneratedFunctions<'_> {
+    fn observe_concrete_type(&self, ty: &Type) {
+        if let Some(observer) = self.observer.borrow_mut().as_mut() {
+            observer.concrete_types.push(ty.clone());
+        }
+    }
+
+    fn observe_callback(&self, req: &(String, String, Vec<Type>)) {
+        if let Some(observer) = self.observer.borrow_mut().as_mut() {
+            observer.callbacks.push(req.clone());
+        }
+    }
+
+    fn observe_trait_instance(&self, pair: &(Type, Type)) {
+        if let Some(observer) = self.observer.borrow_mut().as_mut() {
+            observer.trait_instances.push(pair.clone());
+        }
+    }
 }
 
 #[derive(Default)]
 struct TypeSymbols {
     names: HashMap<String, TypeId>,
     declarations: HashMap<Span, TypeId>,
+}
+
+#[derive(Clone)]
+enum ScopedBinding<'a> {
+    Local(LocalId),
+    GuardRef(LocalId),
+    DirectFunction(FunctionId),
+    GenericTemplate(Rc<local_functions::LocalGenericTemplate<'a>>),
 }
 
 struct FunctionLowerer<'a> {
@@ -182,6 +222,7 @@ struct FunctionLowerer<'a> {
     host_methods: &'a HashMap<String, Vec<HostFunctionDeclaration>>,
     host_contract: &'a HostContract,
     expression_ids: &'a rils_frontend::semantic::ExpressionIdentityMap,
+    pattern_ids: &'a rils_frontend::semantic::PatternIdentityMap,
     typeck_results: &'a rils_frontend::semantic::TypeckResults,
     def_map: &'a rils_frontend::semantic::DefMap,
     declaration_types: &'a rils_frontend::semantic::DeclarationTypeResolver,
@@ -190,13 +231,16 @@ struct FunctionLowerer<'a> {
     namespace: String,
     self_type: Option<Type>,
     return_type: Option<Type>,
-    scopes: Vec<HashMap<String, LocalId>>,
+    scopes: Vec<HashMap<String, ScopedBinding<'a>>>,
     mutable: Vec<bool>,
+    local_types: Vec<Type>,
     in_function: bool,
+    has_module_graph: bool,
     capture_count: usize,
     generated: GeneratedFunctions<'a>,
     type_bindings: HashMap<String, Type>,
     type_bounds: HashMap<String, Vec<Type>>,
     captured: HashSet<LocalId>,
     module_locals: HashMap<usize, LocalId>,
+    local_by_def_span: HashMap<Span, LocalId>,
 }

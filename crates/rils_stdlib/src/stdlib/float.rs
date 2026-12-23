@@ -2,11 +2,14 @@
 
 use rils_stdlib_macros::decl_rils;
 
+use super::num::{ParseFloatError, parse_float};
+
 mod format;
 pub use format::{NativeFormat, requirements as format_requirements};
 
 #[decl_rils(core::float)]
 mod native {
+    use super::{ParseFloatError, parse_float};
     #[rils_impl(Clone, Copy, PartialEq, PartialOrd)]
     primitive_float_family!(f32, f64);
 
@@ -85,6 +88,11 @@ mod native {
                 Multiply => ArithmeticResult::Number(<Self as ::core::ops::Mul>::mul(self, right)),
                 Divide => ArithmeticResult::Number(self.__rils_try_Div_div(right)?),
                 Remainder => ArithmeticResult::Number(self.__rils_try_Rem_rem(right)?),
+                BitAnd | BitOr | BitXor | ShiftLeft | ShiftRight => {
+                    return Err(
+                        "bitwise operators are not supported on floating-point values".into(),
+                    );
+                }
                 Greater => ArithmeticResult::Bool(::core::cmp::PartialOrd::gt(&self.0, &right.0)),
                 GreaterEqual => {
                     ArithmeticResult::Bool(::core::cmp::PartialOrd::ge(&self.0, &right.0))
@@ -102,6 +110,16 @@ mod native {
         /// Returns positive zero with this floating-point type's precision.
         fn default() -> Self {
             Self(TNum::default())
+        }
+    }
+
+    #[rils_impl]
+    impl<TNum> ::core::str::FromStr for Number<TNum> {
+        type Err = ParseFloatError;
+
+        /// Parses a floating-point number from a string slice.
+        fn from_str(s: &str) -> std::result::Result<Self, ParseFloatError> {
+            parse_float::<TNum>(s).map(Self)
         }
     }
 
@@ -187,6 +205,41 @@ mod native {
         pub fn recip(self) -> Self {
             Self(self.0.recip())
         }
+        /// Returns the natural logarithm of the value.
+        #[export_rils]
+        pub fn ln(self) -> Self {
+            Self(self.0.ln())
+        }
+        /// Returns the base 2 logarithm of the value.
+        #[export_rils]
+        pub fn log2(self) -> Self {
+            Self(self.0.log2())
+        }
+        /// Returns the base 10 logarithm of the value.
+        #[export_rils]
+        pub fn log10(self) -> Self {
+            Self(self.0.log10())
+        }
+        /// Returns `e^(self)`, the exponential function.
+        #[export_rils]
+        pub fn exp(self) -> Self {
+            Self(self.0.exp())
+        }
+        /// Returns `2^(self)`.
+        #[export_rils]
+        pub fn exp2(self) -> Self {
+            Self(self.0.exp2())
+        }
+        /// Raises the value to a floating-point power.
+        #[export_rils]
+        pub fn powf(self, n: Self) -> Self {
+            Self(self.0.powf(n.0))
+        }
+        /// Raises the value to an integer power.
+        #[export_rils]
+        pub fn powi(self, n: i32) -> Self {
+            Self(self.0.powi(n))
+        }
         /// Returns the minimum, ignoring NaN when exactly one operand is NaN.
         #[export_rils]
         pub fn min(self, other: Self) -> Self {
@@ -209,6 +262,18 @@ mod native {
         #[export_rils]
         pub fn mul_add(self, multiplier: Self, addend: Self) -> Self {
             Self(self.0.mul_add(multiplier.0, addend.0))
+        }
+        /// Converts to f32, allowing IEEE-754 precision rounding.
+        #[export_rils]
+        #[allow(clippy::unnecessary_cast)]
+        pub fn to_f32(self) -> f32 {
+            self.0 as f32
+        }
+        /// Converts to f64 without precision loss.
+        #[export_rils]
+        #[allow(clippy::unnecessary_cast)]
+        pub fn to_f64(self) -> f64 {
+            self.0 as f64
         }
 
         /// The smallest finite value.
@@ -252,6 +317,36 @@ mod native {
         #[constant]
         pub fn NEG_INFINITY() -> Self {
             Self(TNum::NEG_INFINITY)
+        }
+    }
+
+    #[rils_instances(f32)]
+    impl<TNum> Number<TNum> {
+        /// Returns the raw IEEE-754 bit pattern of this f32.
+        #[export_rils]
+        pub fn to_bits(self) -> u32 {
+            self.0.to_bits()
+        }
+
+        /// Creates an f32 from its raw IEEE-754 bit pattern.
+        #[export_rils]
+        pub fn from_bits(bits: u32) -> Self {
+            Self(TNum::from_bits(bits))
+        }
+    }
+
+    #[rils_instances(f64)]
+    impl<TNum> Number<TNum> {
+        /// Returns the raw IEEE-754 bit pattern of this f64.
+        #[export_rils]
+        pub fn to_bits(self) -> u64 {
+            self.0.to_bits()
+        }
+
+        /// Creates an f64 from its raw IEEE-754 bit pattern.
+        #[export_rils]
+        pub fn from_bits(bits: u64) -> Self {
+            Self(TNum::from_bits(bits))
         }
     }
 }

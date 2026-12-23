@@ -15,22 +15,64 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
     let cli = Cli::try_parse_from(std::iter::once("rils".to_owned()).chain(arguments))
         .unwrap_or_else(|error| error.exit());
     let limits = cli.execution_limits();
-    match cli.into_command().unwrap_or_else(|error| error.exit()) {
+    match cli.command {
         CliCommand::Run(options) => match execution::run(options, limits) {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(execution::RunOutcome::Completed) => ExitCode::SUCCESS,
+            Ok(execution::RunOutcome::Exit(code)) => ExitCode::from(code as u8),
             Err(error) => {
                 eprintln!("{error}");
                 ExitCode::FAILURE
             }
         },
         CliCommand::Repl => crate::repl::run(limits),
-        CliCommand::Compile { output, strip } => {
-            compile_file(&output.input, output.output.as_deref(), strip)
+        CliCommand::Compile {
+            input,
+            output,
+            strip,
+            cache_dir,
+            prune,
+            prune_library,
+            keep_exports,
+            keep_traits,
+        } => {
+            let prune_options = if prune {
+                Some(
+                    rils::PruneOptions::executable()
+                        .with_keep_exports(keep_exports)
+                        .with_keep_traits(keep_traits),
+                )
+            } else if prune_library {
+                Some(rils::PruneOptions::library().with_keep_traits(keep_traits))
+            } else if !keep_traits.is_empty() {
+                eprintln!("`--keep-trait` requires `--prune` or `--prune-library`");
+                return ExitCode::FAILURE;
+            } else {
+                None
+            };
+            compile_file(
+                &input,
+                output.as_deref(),
+                strip,
+                cache_dir.as_deref(),
+                prune_options.as_ref(),
+            )
         }
         CliCommand::Verify { path } => verify_bytecode(&path),
         CliCommand::Library { command } => match command {
-            LibraryCommand::Compile(command) => {
-                compile_library(&command.input, command.output.as_deref())
+            LibraryCommand::Compile {
+                output,
+                cache_dir,
+                prune,
+                keep_traits,
+            } => {
+                let prune_options =
+                    prune.then(|| rils::PruneOptions::library().with_keep_traits(keep_traits));
+                compile_library(
+                    &output.input,
+                    output.output.as_deref(),
+                    cache_dir.as_deref(),
+                    prune_options.as_ref(),
+                )
             }
             LibraryCommand::Verify { path } => verify_library(&path),
         },
@@ -46,13 +88,32 @@ pub(crate) fn run(arguments: Vec<String>) -> ExitCode {
     }
 }
 
-fn compile_library(input: &str, output: Option<&str>) -> ExitCode {
-    let library = match rils::compile_library(input) {
+fn compile_library(
+    input: &str,
+    output: Option<&str>,
+    cache_dir: Option<&Path>,
+    prune: Option<&rils::PruneOptions>,
+) -> ExitCode {
+    let library = match cache_dir {
+        Some(dir) => rils::compile_library_cached(input, dir).map(|out| out.library),
+        None => rils::compile_library(input),
+    };
+    let library = match library {
         Ok(library) => library,
         Err(error) => {
             eprintln!("{error}");
             return ExitCode::FAILURE;
         }
+    };
+    let library = match prune {
+        Some(options) => match library.prune(options) {
+            Ok(pruned) => pruned,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => library,
     };
     let output = output.map(PathBuf::from).unwrap_or_else(|| {
         let input = Path::new(input);
@@ -63,6 +124,16 @@ fn compile_library(input: &str, output: Option<&str>) -> ExitCode {
         };
         directory.join(format!("{}.rilslib", library.name()))
     });
+    if cache_dir.is_some() {
+        let bytes = match library.to_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        return write_output_if_changed(&output, &bytes);
+    }
     match library.write_file(&output) {
         Ok(()) => {
             println!("wrote {}", output.display());
@@ -120,7 +191,7 @@ fn link_host_manifests(input: &str, output: &str) -> ExitCode {
         }
     };
     if paths.is_empty() {
-        eprintln!("no .rilhm fragments found for `{}`", input.display());
+        eprintln!("no .rilshm fragments found for `{}`", input.display());
         return ExitCode::FAILURE;
     }
     let mut linked: Option<HostContract> = None;
@@ -196,7 +267,7 @@ fn compile_host_manifest(input: &str, output: Option<&str>) -> ExitCode {
         }
     };
     let output = output.map_or_else(
-        || PathBuf::from(input).with_extension("rilhm"),
+        || PathBuf::from(input).with_extension("rilshm"),
         PathBuf::from,
     );
     match fs::write(&output, manifest) {
@@ -249,25 +320,89 @@ fn export_host_manifest_json(input: &str, output: Option<&str>) -> ExitCode {
     }
 }
 
-fn compile_file(input: &str, output: Option<&str>, strip: bool) -> ExitCode {
-    let source = match fs::read_to_string(input) {
+fn compile_file(
+    input: &str,
+    output: Option<&str>,
+    strip: bool,
+    cache_dir: Option<&Path>,
+    prune: Option<&rils::PruneOptions>,
+) -> ExitCode {
+    let input_path = Path::new(input);
+    let (entry_path, default_output) = if input_path.is_dir() {
+        let (entry, project_name) = match execution::project_entry(input_path) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let default_name = project_name.unwrap_or_else(|| "main".to_owned());
+        (entry, input_path.join(format!("{default_name}.rilsbc")))
+    } else if input_path.is_file()
+        && input_path
+            .file_name()
+            .is_some_and(|name| name == "rils.toml")
+    {
+        let directory = input_path.parent().unwrap_or_else(|| Path::new("."));
+        let (entry, project_name) = match execution::project_entry(directory) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let default_name = project_name.unwrap_or_else(|| "main".to_owned());
+        (entry, directory.join(format!("{default_name}.rilsbc")))
+    } else {
+        (
+            input_path.to_path_buf(),
+            input_path.with_extension("rilsbc"),
+        )
+    };
+    let source = match fs::read_to_string(&entry_path) {
         Ok(source) => source,
         Err(error) => {
-            eprintln!("failed to read `{input}`: {error}");
+            eprintln!("failed to read `{}`: {error}", entry_path.display());
             return ExitCode::FAILURE;
         }
     };
-    let module = match rils::compile_file(input) {
+    let module = match cache_dir {
+        Some(dir) => rils::compile_file_cached(&entry_path, dir).map(|out| out.module),
+        None => rils::compile_file(&entry_path),
+    };
+    let module = match module {
         Ok(module) => module,
         Err(error) => {
-            eprintln!("{}", error.render(input, &source));
+            eprintln!("{}", error.render(&entry_path.to_string_lossy(), &source));
             return ExitCode::FAILURE;
         }
     };
-    let output = output.map_or_else(
-        || PathBuf::from(input).with_extension("rilbc"),
-        PathBuf::from,
-    );
+    let module = match prune {
+        Some(options) => match module.prune(options) {
+            Ok(pruned) => pruned,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => module,
+    };
+    let output = output.map_or(default_output, PathBuf::from);
+    if cache_dir.is_some() {
+        let bytes = if strip {
+            module.to_stripped_bytes()
+        } else {
+            module.to_bytes()
+        };
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        return write_output_if_changed(&output, &bytes);
+    }
     let result = if strip {
         module.write_stripped_file(&output)
     } else {
@@ -280,6 +415,30 @@ fn compile_file(input: &str, output: Option<&str>, strip: bool) -> ExitCode {
         }
         Err(error) => {
             eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn write_output_if_changed(output: &Path, bytes: &[u8]) -> ExitCode {
+    if fs::read(output).ok().as_deref() == Some(bytes) {
+        println!("up-to-date {}", output.display());
+        return ExitCode::SUCCESS;
+    }
+    if let Some(parent) = output.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(error) = fs::create_dir_all(parent)
+    {
+        eprintln!("failed to create `{}`: {error}", parent.display());
+        return ExitCode::FAILURE;
+    }
+    match fs::write(output, bytes) {
+        Ok(()) => {
+            println!("wrote {}", output.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("failed to write `{}`: {error}", output.display());
             ExitCode::FAILURE
         }
     }

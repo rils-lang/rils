@@ -1,0 +1,6 @@
+[project]
+name = "ext_bad"
+src = "."
+
+[host]
+manifests = ["../escape.rilshm"]

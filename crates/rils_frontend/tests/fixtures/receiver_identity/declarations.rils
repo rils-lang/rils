@@ -21,7 +21,7 @@ impl<T: OwnedTag> Consume for Wrapper<T> {
 }
 // next receiver
 impl<T: MutableTag> Change for Wrapper<T> {
-    fn action(&mut self) -> i32 { self.text = "changed"; 3 }
+    fn action(&mut self) -> i32 { self.text = "changed".to_string(); 3 }
 }
 // receiver uses
 __CASE__

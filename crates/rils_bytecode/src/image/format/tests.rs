@@ -15,6 +15,7 @@ fn replace_image_section(original: &[u8], section: u16, bytes: &[u8]) -> Vec<u8>
         [
             SECTION_MODULE,
             SECTION_IMPORTS,
+            SECTION_CANONICAL_TYPES,
             SECTION_NATIVE_IMPORTS,
             SECTION_TYPES,
             SECTION_ITERATORS,
@@ -194,10 +195,11 @@ fn retired_opcodes_require_recompilation() {
         span: Span::default(),
     };
     let mut writer = Writer::default();
-    write_instruction(&mut writer, &instruction).unwrap();
+    let mut canonical = CanonicalTypeTable::default();
+    write_instruction(&mut writer, &mut canonical, &instruction).unwrap();
     let mut bytes = writer.finish();
     // A serialized span occupies 20 bytes before the instruction opcode.
-    for opcode in [23, 24, 25, 43, 45] {
+    for opcode in [17, 23, 24, 25, 35, 36, 43, 45, 47, 52] {
         bytes[20] = opcode;
         let error = read_instruction(&mut Reader::new(&bytes), &[])
             .err()
@@ -210,6 +212,9 @@ fn retired_opcodes_require_recompilation() {
 fn rejects_excessive_register_allocation_before_execution() {
     let module = crate::image::compile("1 + 2").expect("source compiles");
     let mut bytes = module.to_bytes().expect("module serializes");
+    let (sections, _) = decode_container(&bytes).unwrap();
+    let canonical =
+        read_canonical_types(&mut Reader::new(sections[&SECTION_CANONICAL_TYPES])).unwrap();
     let section_count = u16::from_le_bytes(bytes[22..24].try_into().unwrap()) as usize;
     let directory_end = HEADER_LEN + section_count * DIRECTORY_ENTRY_LEN;
     let functions_entry = (0..section_count)
@@ -230,7 +235,7 @@ fn rejects_excessive_register_allocation_before_execution() {
     let _exported = reader.bool().unwrap();
     let _constants = reader.collection(read_constant).unwrap();
     let _instructions = reader
-        .collection(|r| read_instruction(r, &module.types))
+        .collection(|r| read_instruction(r, &canonical))
         .unwrap();
     let register_count_offset = functions_offset + reader.position;
     bytes[register_count_offset..register_count_offset + 4]
@@ -242,4 +247,39 @@ fn rejects_excessive_register_allocation_before_execution() {
         .err()
         .expect("excessive register allocation rejected");
     assert!(error.message.contains("register count"));
+}
+
+#[test]
+fn canonical_type_table_rejects_cycles_unknown_ids_and_exponential_dag_expansion() {
+    // 1. Forward / self-referential child index (cycle) is rejected.
+    let mut cyclic = Writer::default();
+    cyclic.len(1, "canonical type table").unwrap();
+    cyclic.u8(11); // Option(id = 0) -> self-reference!
+    cyclic.index(0, "child").unwrap();
+    let error = read_canonical_types(&mut Reader::new(&cyclic.finish())).unwrap_err();
+    assert!(error.message.contains("must precede its parent"), "{error}");
+
+    // 2. Billion-laughs DAG expansion (each Tuple duplicates previous node twice -> 2^N nodes).
+    let mut dag = Writer::default();
+    dag.len(20, "canonical type table").unwrap();
+    dag.u8(0); // id 0 = Unit (weight 1)
+    for id in 1..20usize {
+        dag.u8(6); // Tuple([id-1, id-1]) -> weight = 2^id + ...
+        dag.indices(&[id - 1, id - 1]).unwrap();
+    }
+    let error = read_canonical_types(&mut Reader::new(&dag.finish())).unwrap_err();
+    assert!(
+        error.message.contains("expanded size exceeds limit"),
+        "{error}"
+    );
+
+    // 3. Non-concrete types cannot be interned into CanonicalTypeTable.
+    let mut table = CanonicalTypeTable::default();
+    for invalid in [
+        Type::Unknown,
+        Type::Variable("T".into()),
+        Type::IntegerVariable(Span::default()),
+    ] {
+        assert!(table.intern(&invalid).is_err(), "{invalid}");
+    }
 }

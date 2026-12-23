@@ -17,10 +17,42 @@ struct Snapshot {
 }
 
 impl DeclarationIdentities {
-    pub(crate) fn same_bindings(&self, other: &Self) -> bool {
-        self.0.definitions == other.0.definitions
-            && self.0.implementations == other.0.implementations
+    /// Returns sources whose set of persistent `DefId`s or `ImplId`s changed
+    /// (ignoring pure byte-offset shifts when the exact same IDs survive).
+    pub(crate) fn changed_id_sets(&self, other: &Self) -> std::collections::HashSet<SourceId> {
+        let mut old_defs: HashMap<SourceId, std::collections::HashSet<DefId>> = HashMap::new();
+        for (&span, &id) in &self.0.definitions {
+            old_defs.entry(span.source).or_default().insert(id);
+        }
+        let mut new_defs: HashMap<SourceId, std::collections::HashSet<DefId>> = HashMap::new();
+        for (&span, &id) in &other.0.definitions {
+            new_defs.entry(span.source).or_default().insert(id);
+        }
+        let mut old_impls: HashMap<SourceId, std::collections::HashSet<ImplId>> = HashMap::new();
+        for (&span, &id) in &self.0.implementations {
+            old_impls.entry(span.source).or_default().insert(id);
+        }
+        let mut new_impls: HashMap<SourceId, std::collections::HashSet<ImplId>> = HashMap::new();
+        for (&span, &id) in &other.0.implementations {
+            new_impls.entry(span.source).or_default().insert(id);
+        }
+        let mut changed = std::collections::HashSet::new();
+        for source in old_defs
+            .keys()
+            .chain(new_defs.keys())
+            .chain(old_impls.keys())
+            .chain(new_impls.keys())
+            .copied()
+        {
+            if old_defs.get(&source) != new_defs.get(&source)
+                || old_impls.get(&source) != new_impls.get(&source)
+            {
+                changed.insert(source);
+            }
+        }
+        changed
     }
+
     pub(crate) fn definition(&self, span: Span) -> Option<DefId> {
         self.0.definitions.get(&span).copied()
     }

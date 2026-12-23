@@ -1,0 +1,17 @@
+static mut COUNTER: i32 = 10;
+
+pub fn tick(delta: i32) -> i32 {
+    COUNTER = COUNTER + delta;
+    COUNTER
+}
+
+pub fn read_counter() -> i32 {
+    COUNTER
+}
+
+pub fn divide(a: i32, b: i32) -> i32 {
+    a / b
+}
+
+let boot = tick(5);
+boot

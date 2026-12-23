@@ -21,8 +21,78 @@ impl RilsValue {
         Self { value }
     }
 
+    #[doc(hidden)]
+    pub fn as_inner_value(&self) -> &Value {
+        &self.value
+    }
+
+    #[doc(hidden)]
+    pub fn into_inner_value(self) -> Value {
+        self.value
+    }
+
     pub fn is_unit(&self) -> bool {
         self.value.is_unit()
+    }
+
+    /// Returns `true` when this value is a `core::result::Result::Err(_)`.
+    pub fn is_result_err(&self) -> bool {
+        matches!(
+            crate::value::sum::branch(&self.value),
+            Ok(Some(crate::value::borrowed_sum::Branch::Err))
+        )
+    }
+
+    /// If this value is a `core::result::Result::Err(err)`, returns a borrowed
+    /// handle to `err` without consuming or cloning the payload.
+    pub fn result_err(&self) -> Option<Self> {
+        if !self.is_result_err() {
+            return None;
+        }
+        crate::value::sum::borrow_payload(&self.value, crate::value::borrowed_sum::Branch::Err)
+            .ok()
+            .map(Self::new)
+    }
+
+    /// If this value is an owned `core::result::Result<T, E>`, consumes it and
+    /// returns `Ok(Ok(ok))` or `Ok(Err(err))`. Non-`Result` or shared/borrowed
+    /// values are returned unchanged as `Err(Box<Self>)`.
+    pub fn into_result(self) -> Result<Result<Self, Self>, Box<Self>> {
+        if !matches!(
+            &self.value,
+            Value::Dynamic(object)
+                if matches!(object.descriptor().layout().rils_type(), crate::Type::Result(_, _))
+        ) {
+            return Err(Box::new(self));
+        }
+        let branch = match crate::value::sum::branch(&self.value) {
+            Ok(Some(
+                branch @ (crate::value::borrowed_sum::Branch::Ok
+                | crate::value::borrowed_sum::Branch::Err),
+            )) => branch,
+            _ => return Err(Box::new(self)),
+        };
+        let Value::Dynamic(object) = self.value else {
+            return Err(Box::new(self));
+        };
+        let Ok(codec) = crate::value::sum::codec(&object, &[], &[]) else {
+            return Err(Box::new(Self::new(Value::Dynamic(object))));
+        };
+        let owned = match object.into_value() {
+            Ok(owned) => owned,
+            Err(failure) => return Err(Box::new(Self::new(Value::Dynamic(failure.0)))),
+        };
+        let Ok((index, item)) = owned.take_variant() else {
+            unreachable!("validated Result dynamic value must expose its active variant");
+        };
+        let Ok(item) = codec.from_native(item) else {
+            unreachable!("validated Result payload must decode with its retained codec");
+        };
+        match (branch, index) {
+            (crate::value::borrowed_sum::Branch::Ok, 0) => Ok(Ok(Self::new(item))),
+            (crate::value::borrowed_sum::Branch::Err, 1) => Ok(Err(Self::new(item))),
+            _ => unreachable!("validated Result branch must match its variant tag"),
+        }
     }
 
     /// Borrow one field of a script-defined struct by declaration index.
@@ -91,7 +161,7 @@ impl RilsValue {
         }
     }
 
-    pub fn with_ref<T: RilsHostType, R>(
+    pub fn with_ref<T: RilsHostType + ?Sized, R>(
         &self,
         callback: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
@@ -191,7 +261,7 @@ pub(crate) fn with_rust_value<T: 'static, R>(
     }
 }
 
-pub(crate) fn with_host_value<T: RilsHostType, R>(
+pub(crate) fn with_host_value<T: RilsHostType + ?Sized, R>(
     value: &Value,
     callback: impl FnOnce(&T) -> R,
 ) -> Result<R, String> {

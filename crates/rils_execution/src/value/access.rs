@@ -11,7 +11,7 @@ impl Value {
         crate::host_value::with_native_value(self, callback)
     }
 
-    pub fn with_ref<T: RilsHostType, R>(
+    pub fn with_ref<T: RilsHostType + ?Sized, R>(
         &self,
         callback: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {

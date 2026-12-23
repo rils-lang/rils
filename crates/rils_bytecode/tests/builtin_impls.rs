@@ -72,7 +72,9 @@ fn blanket_body_is_an_ordinary_function_registered_for_dynamic_trait_calls() {
     let source = include_str!("fixtures/builtin_impls/calls.rils");
     let declaration = rils_builtins::BUILTIN_IMPLS
         .iter()
-        .find(|declaration| declaration.module == "core::iter")
+        .find(|declaration| {
+            declaration.module == "core::iter" && declaration.id.contains("IntoIterator")
+        })
         .unwrap();
     let name = rils_frontend::builtin_impl_function_name(declaration.id, "into_iter");
     let mir = rils_compiler::compile(source).unwrap();
@@ -82,7 +84,7 @@ fn blanket_body_is_an_ordinary_function_registered_for_dynamic_trait_calls() {
         .enumerate()
         .find(|(_, function)| {
             function.name.contains(&name)
-                && function.parameter_types == [Some(rils_frontend::Type::named("Counter"))]
+                && function.parameter_types == [rils_frontend::Type::named("Counter")]
         })
         .expect("blanket method must instantiate its declaration body for Counter");
     assert!(

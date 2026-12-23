@@ -64,8 +64,12 @@ fn parses_explicit_generic_associated_paths() {
     };
     assert!(matches!(
         callee.as_ref(),
-        Expr::GenericPath { segments, arguments, .. }
-            if segments == &["Rc", "new"] && arguments.len() == 1
+        Expr::GenericPath {
+            segments,
+            owner_arguments,
+            arguments,
+            ..
+        } if segments == &["Rc", "new"] && owner_arguments.len() == 1 && arguments.is_empty()
     ));
 }
 
@@ -235,4 +239,60 @@ fn flattens_grouped_nested_and_glob_use_trees() {
         import.path.len() == import.path_spans.len()
             && import.path_spans.iter().all(|span| span.start < span.end)
     }));
+}
+
+#[test]
+fn parses_inherent_impl_method_visibility_and_rejects_trait_visibility() {
+    let source = r#"
+        struct S;
+        impl S {
+            fn priv_m() {}
+            pub fn pub_m() {}
+            pub(crate) fn crate_m(&self) {}
+            pub(super) fn super_m(&mut self) {}
+            pub(self) fn self_m(self) {}
+            pub(in crate::area) fn restricted_m() {}
+        }
+    "#;
+    let program = parse(lex(source).unwrap()).unwrap();
+    let Stmt::Impl { methods, .. } = &program.statements[1] else {
+        panic!("expected inherent impl");
+    };
+    assert_eq!(methods.len(), 6);
+    use crate::ast::VisibilityScope;
+    assert_eq!(methods[0].visibility, Visibility::Private);
+    assert_eq!(methods[1].visibility, Visibility::Public);
+    assert_eq!(
+        methods[2].visibility,
+        Visibility::Restricted(VisibilityScope::Crate)
+    );
+    assert_eq!(
+        methods[3].visibility,
+        Visibility::Restricted(VisibilityScope::ParentModule)
+    );
+    assert_eq!(
+        methods[4].visibility,
+        Visibility::Restricted(VisibilityScope::SelfModule)
+    );
+    assert!(matches!(
+        &methods[5].visibility,
+        Visibility::Restricted(VisibilityScope::In(path)) if path == &["crate", "area"]
+    ));
+
+    let trait_impl_err =
+        parse(lex("trait T { fn m(&self); } impl T for S { pub fn m(&self) {} }").unwrap())
+            .unwrap_err();
+    assert!(
+        trait_impl_err.message.contains("visibility")
+            && trait_impl_err.message.contains("trait impl"),
+        "unexpected error: {}",
+        trait_impl_err.message
+    );
+
+    let trait_item_err = parse(lex("trait T { pub fn m(&self); }").unwrap()).unwrap_err();
+    assert!(
+        trait_item_err.message.contains("visibility") && trait_item_err.message.contains("trait"),
+        "unexpected error: {}",
+        trait_item_err.message
+    );
 }

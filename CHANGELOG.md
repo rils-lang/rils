@@ -5,6 +5,90 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-23
+
+### Breaking Changes
+
+- **引入 Rust 风格 `&str` 字符串切片，字符串字面量默认类型改为静态 `&str`。**
+  - 新增 unsized 内建类型 `str` 与共享切片引用 `&str`；所有字符串字面量 `"..."` 默认类型为静态 `&str`（`Copy + Clone`，零堆分配，可用于 `const`/`static`、顶层绑定、`match` 模式、函数返回与闭包捕获）。
+  - 拥有型 `string` 不再由裸字面量隐式产生，需通过 `"lit".to_string()`、`string::from("lit")`、`string::new()` 或内置宏 `format!(...)` 构造；`string` 拼接改为 `string + &str`（支持 `&string` 自动解引用强制为 `&str`），并支持 `string` 与 `&str` 的跨类型比较。
+  - 原 `string` 的只读查询、切片与游标方法迁至 `core::str::str`（`string` 通过 `core::ops::Deref<Target = str>` 统一转发）；`std::fs`、`Option::expect`、`Result::expect` / `expect_err` 以及 `HashMap`/`BTreeMap`/`HashSet`/`BTreeSet` 的 `string` 键查询/删除接口改为接收 `&str`（同时兼容 `&string`）；禁止裸 `str`、`&mut str`、`*s` 以及在非泛型 struct/enum 中直接声明 `&str` 字段。
+- **独占可变借用语义（Rust 风格 Aliasing XOR Mutability）。**
+  - `&mut T` 改为独占可变引用且不再实现 `Copy` / `Clone`（`&T` 保持 `Copy + Clone`）；同一 place 在同一存活区间内只能存在任意多个 `&T` 或至多一个 `&mut T`，借用存活期间禁止冲突路径的读、写、移动或再次借用。
+  - 配套引入基于逆向活跃性分析的 NLL 最后使用点释放、隐式/显式 reborrow 与结构体/元组不相交字段拆分借用（数组与集合索引按保守冲突检查）。
+- **显式 `mod` 模块树、包根作用域与外部依赖直接命名。**
+  - 移除 `rils.toml` 项目按目录自动挂接所有文件的隐式规则，子文件须由父模块通过 `mod` / `pub mod` / `pub(crate) mod` / `pub(super) mod` / `pub(in ...) mod` 按 Rust 2018 规则显式声明，模块可见性完全由该声明决定。
+  - `lib.rils`（或 `[lib].path`）与 `main.rils` 直接作为包顶层根作用域，不再生成 `lib`/`main` 子模块；每个路径依赖必须提供 `lib.rils` 且不向消费方暴露其 `main.rils` 或未挂接文件；双目标项目运行 `main.rils` 时自动将自身库挂载为 `<project.name>`。
+  - `crate::` 与 `super::` 严格限定在当前所在包根内；外部依赖改为直接按包名 `<dep>::...` 引用，不再允许 `crate::<dep>::...`。
+  - `rils_project` 移除扁平隐式索引 `ProjectFile`、`Project::{modules, module, module_for_file}`，改为 `Project::{lib_root, bin_root, has_lib, has_bin, source_files, all_source_files, contains_source_file}` 与 `resolve_child_module_file`。
+- **固有 `impl` 方法默认私有，支持 Rust 风格可见性修饰符。**
+  - 固有 `impl` 内的方法与关联函数现支持 `pub`、`pub(crate)`、`pub(super)`、`pub(self)`、`pub(in ...)`；未标注可见性的裸 `fn` 仅在定义模块及其子模块内可见（trait 声明与 trait `impl` 仍禁止书写可见性并继承对应可见性）。
+- **标准库签名与数值转换错误类型收紧。**
+  - `Iterator::{any, all, find, position}` 接收者改为 `&mut self`（与 `next`/`nth`/`find_map` 及 Rust 标准库对齐，短路后可继续消费同一迭代器）。
+  - 12 种整数类型的 `T::try_from(value)` 返回类型由 `Result<T, string>` 改为 `Result<T, core::num::TryFromIntError>`（`Underflow` / `Overflow`，`Copy + Clone + PartialEq + Eq + Display + Debug`）。
+- **CLI 要求显式子命令，并调整生态文件后缀与仓库边界。**
+  - `rils` 移除隐式 `rils <path>` 与裸 `rils` 执行入口，首个位置参数严格作为子命令（`run`、`compile`、`verify`、`repl`、`library`、`host-manifest`）解析，`--print-result` 收拢为 `rils run` 专用选项。
+  - 统一文件后缀与二进制 Magic 头：字节码 `.rilbc` -> `.rilsbc`（`RILSBC\0\0`），Host Manifest `.rilhm` -> `.rilshm`（`RILSHM\0\0`，默认扫描 `.rils/manifest/**/*.rilshm`），增量 MIR 缓存采用 `.rilsmir`（`RILSMIR\0`）。
+  - `.rilsbc` 磁盘格式升级至实验性 **v9**（`BYTECODE_LANGUAGE_VERSION = 0.5.0`），引入必选规范类型表段 `SECTION_CANONICAL_TYPES` 与强类型指令集（移除旧 `ApplyStorage`/`Move`/`MatchPattern`/`BindPattern`）；Host Manifest v5 新增 `&str` 类型编码（tag 19）。所有旧 v8 字节码、`.rilhm`、Unity `.bytes` 与内嵌旧字节码的 `.rilslib` 须重新生成。
+- **收窄 Rust 嵌入公共导出边界，并拆出 `rils-up` 与 `rils-capi`。**
+  - `rils_runtime::value`（及 `rils::value`）不再重导出内部执行子模块，仅保留 18 个标量/字符串构造器；`rils_runtime::analysis` 移除内部语义类型 `DefMap`/`DefinitionData`/`ResolvedCall`/`TypeckResults`；`rils_execution` 移除重复公开的 `declaration` 模块与内部测试辅助项。
+  - 强类型宿主 API `TypedFn` 中 Rust `&str` 现映射为 Rils `&str`（对应 Rils 拥有型 `string` 请使用 `String`）。
+  - 工具链管理器 `rils-up` 与 C API / C# 绑定（`rils_capi` / `Rils.CSharp`）分别迁至独立仓库 [rils-lang/rils-up](https://github.com/rils-lang/rils-up) 与 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)。
+
+### Migration
+
+- **字符串与切片：** 只读参数/返回值/常量/错误消息与 `expect`/`expect_err` 改用 `&str`；需要拥有型 `string` 处改为 `"...".to_string()`、`string::from(...)` 或 `format!(...)`；`"a" + "b"` 改为 `format!("{}{}", a, b)` 或 `"a".to_string() + "b"`，`s1 + s2` 改为 `s1 + &s2`；`TypedFn` 接收 Rils `string` 时将 Rust 参数从 `&str` 改为 `String`。
+- **独占 `&mut` 与 NLL：** 重叠的多个 `&mut` 改为顺序借用、隐式/显式 reborrow（`&mut *r`）或不相交字段拆分借用；不要将 `&mut T` 传入要求 `Copy`/`Clone` 的泛型参数。
+- **模块、包根与可见性：** 在 `main.rils`/`lib.rils` 及父模块中显式补充 `mod`/`pub mod` 声明；为库依赖提供 `lib.rils` 并将消费方 `crate::<dep>::...` 改为 `<dep>::...`（依赖内 `prelude.rils` 改为 `crate::...`）；将跨模块调用的固有 `impl` 方法补充 `pub` 或受限可见性；裁剪 `--keep-export` 若引用旧 `main::fn`/`lib::fn` 请改为顶层 `fn`。
+- **标准库与数值转换：** 在具名不可变迭代器上调用 `any`/`all`/`find`/`position` 时改为 `let mut it`，UFCS 调用改为传递 `&mut it`；整数 `try_from` 错误分支由 `string` 迁至 `core::num::TryFromIntError`。
+- **CLI、产物与嵌入 API：** 将 `rils <path>` / 裸 `rils` 改为 `rils run`；重新编译所有 `.rilsbc`、`.bytes`、含字节码的 `.rilslib` 与 `.rilshm` 并更新路径引用；依赖旧 `rils::value::*` 或 `rils::analysis` 内部类型的宿主工具迁移至公开 `RilsValue` / `TypedFn` / `DocumentAnalysis` API 或直接依赖内部 crate。
+
+### Added
+
+- **语言语法、闭包与模式匹配：**
+  - **匿名闭包与 `move` 捕获**：新增硬关键字 `move` 与 Rust 风格匿名闭包表达式（`|| expr`、`|x| expr`、`|a, b,| expr`、`|mut x| { ... }`、`|x: T| -> R { ... }`、`move |...| ...`），支持 `let` 与函数/方法回调处上下文推导参数与返回类型、按实际自由变量检查局部引用限制，以及 `move` 对非 `Copy` 移入和 `Copy` 独立快照/循环隔离。
+  - **模式匹配与解构**：`match` 新增 `if` 守卫、`|` 或模式、`@` 绑定、完整 `..` 剩余模式、元组 `(a, b)` 与定长数组 `[a, b]` 模式及 `const` 常量展开与 Maranget 穷尽检查；新增 `if let`（含 `else if let`）、`while let`、`let ... else`、`let`/`for` 不可反驳解构与全模式位置 `mut` 绑定。
+  - **运算符、字面量与语法便利性**：支持同作用域局部 `let` 变量重绑定/遮蔽（可改变类型与可变性，覆盖局部 `let`、解构 `let` 与函数/闭包参数，并保留被遮蔽绑定的活跃借用与 NLL 追踪）；新增位运算符 `&`、`|`、`^`、`<<`、`>>` 与 `core::ops::{BitAnd, BitOr, BitXor, Shl, Shr}`（覆盖全 12 种整数检查式移位与 `bool` 位运算）；新增 `0b`/`0o`/`0x` 进制整数字面量、`_` 数字分隔符、原始字符串 `r"..."` / `r#"..."#` 及 `\xNN`/`\u{...}`/八进制 `\0`～`\177`/行尾 `\` 续行转义；新增结构体/枚举记录字面量字段简写 `Point { x, y }`、参数列表尾随逗号、裸 `match` 控制流分支（`return`/`break`/`continue`）、块尾 `break expr` 推导；`?` 运算符补齐 `Option<T>?` 传播、载体一致性静态校验与 `core::convert::From` 自动错误转换。
+  - **宏系统扩展**：宏调用与匹配器支持 `(...)`/`[...]`/`{...}` 分隔符，新增内置宏 `format!`、`eprint!`、`eprintln!`、`vec!`、`matches!`、`assert_eq!` 与 `assert_ne!`。
+  - **泛型与 Trait 系统**：新增关联类型等式约束（如 `Iterator<Item = T>`、`Deref<Target = str>`）、方法级与双组显式 turbofish（`Owner::<T>::method::<U>`）、`struct`/`enum`/`type`/`impl` 级别 `Fn`/`FnMut`/`FnOnce` callable bound、标准转换 trait `core::convert::{From, Into, TryFrom, TryInto}`（含内置 blanket impl）、`core::ops::{Deref, DerefMut}`（为 `Box<T>`、`string`、`PathBuf` 与用户类型提供自动解引用与成员解析），以及局部泛型函数在字节码后端的完整单态化。
+- **基础类型、集合与迭代器：**
+  - **切片与区间子切片**：新增零拷贝子切片索引 `&xs[start..end]` / `&mut xs[start..end]`（支持 `Vec`、`[T; N]`、`&[T]`/`&mut [T]` 与 `Deref`/`DerefMut` 包装类型），为 `[T]`/`Vec`/`[T; N]` 新增 `as_slice`/`as_mut_slice`/`subslice`/`subslice_mut`/`split_first`/`split_last`/`split_at`/`get`/`get_mut`/`first*`/`last*`/`to_vec`/`join`，并导出 `Range::end`。
+  - **字符串与数值**：新增 `core::str::FromStr` / `str::parse` 与结构化解析错误（`ParseIntError`/`ParseFloatError`/`ParseBoolError`/`ParseCharError`）、`core::num::TryFromFloatError`、整数 `try_from_f32`/`try_from_f64`、浮点 `to_bits`/`from_bits` 及超越数学方法（`ln`/`log2`/`log10`/`exp`/`exp2`/`powf`/`powi`）；`str` 补齐 `as_bytes`/`split_whitespace`/`rsplit*`/`char_indices`/`match_indices`/`*char_boundary`；`string` 补齐 `with_capacity`/`capacity`/`reserve`/`shrink_to_fit`/`pop`/`truncate`/`insert*`/`remove`/`split_off`/`retain`/`from_utf8`/`from_utf8_lossy`。
+  - **集合、`Option`/`Result` 与哈希**：`Vec`/`HashMap`/`BTreeMap`/`HashSet`/`BTreeSet`/`BinaryHeap` 补齐 `Clone`/`PartialEq`/`Eq`/`Hash`/`Debug`、容量与原地方法（`with_capacity`/`capacity`/`reserve`/`swap`/`reverse`/`sort`/`sort_by`/`retain`/`dedup`/`resize`/`pop_first`/`pop_last`/`peek`）、借用查询（`get`/`get_mut`/`get_key_value`）、`HashMap`/`BTreeMap` 完整下标索引 place `map[&k]`、集合引用级 `IntoIterator`（`for x in &col` / `&mut col`）与 `iter`/`iter_mut`/`keys`/`values`/`values_mut`；`Option`/`Result` 补齐 `as_ref`/`as_mut`/`unwrap_or_else`/`unwrap_or_default`/`map_or*`/`ok_or*`/`zip`/`is_*_and`/`copied`/`cloned`/`flatten`/`transpose`；`core::hash::Hasher` 补齐 14 个 Rust 风格默认写入方法。
+  - **惰性迭代器生态**：全部 `Iterator` 适配器升级为按需惰性拉取，新增 `zip`/`chain`/`flat_map`/`flatten`/`take_while`/`skip_while`/`copied`/`cloned`、`core::iter::{FromIterator, Extend, Sum}` 与消费方法 `collect`/`sum`/`reduce`/`find_map`/`partition`/`min`/`max`。
+- **标准库系统模块与统一权限控制：**
+  - 新增 `std::env`（`args`/`var`/`vars`/`current_dir`/`current_exe`/`temp_dir`/`VarError` 及主机无关运行期平台查询 `os`/`family`/`arch`/`exe_suffix`/`dll_*`）、`std::process`（`id`/`exit`/`abort`/`Stdio`/`ExitStatus`/`Output`/`Command`/`Child`）、`core::time`/`std::time`（主机无关 `Duration`、宿主 `Instant`/`SystemTime`/`SystemTimeError`/`sleep`）、`core::path`/`std::path`（跨平台词法 `PathBuf` 与运行期分隔符函数）以及 `std::fs::{read, copy, remove_dir_all, is_file, is_dir, canonicalize}`。
+  - 新增统一的 `std::*` 权限模型（覆盖 `std::io`/`std::fs`/`std::env`/`std::process`/`std::time` 及短名 `io`/`fs`/`env`/`process`/`time`）：`rils.toml` 新增 `[permissions]`（`allow` 白名单或 `deny` 黑名单，缺省全部开放），CLI `rils run` 支持 `--allow-std <LIST>`（含 `none`）与 `--deny-std <LIST>` 覆盖配置；`Engine` 与 `BytecodeHost` 支持独立 stderr 回调（`set_error_output_handler`）、作用域隔离的 `args`/`env_vars` 与 `apply_std_permissions`。
+  - 预留分层宿主扩展包边界：`rils.toml` `[host]` 支持声明 `capabilities = [...]`，依赖包可贡献 `.rilshm` Host Manifest 与所需能力元数据。
+- **编译器、增量构建、字节码裁剪与强类型 Rust 宿主 API：**
+  - **可复用 VM 与强类型宿主 API**：新增 `BytecodeModule::link(&host)`、`LinkedBytecode`、`VmInstance`、`FunctionHandle`、零 `Value` 装箱的 `TypedFn<Args, Ret>`、`RilsType`/`IntoRilsSlot`/`FromRilsSlot`/`FromRilsRef`/`RefStr`/`BytecodeHost::register_typed*`/`register_raw_host_function`，以及可选派生宏 crate `rils_host_macros`（`rils` `derive` feature）。
+  - **三层增量编译与字节码裁剪**：新增 `IncrementalCompiler`、`compile_file_cached`、`compile_library_cached`、`FunctionUnitCache` 与 CLI `--cache-dir <DIR>`；新增 `BytecodeModule::prune*`/`RilsLibrary::prune*` 与 CLI `--prune`/`--prune-library`/`--keep-export`/`--keep-trait`。
+  - **CLI 增强**：`rils run [PATH] -- <args...>` 支持透传命令行参数；`rils compile` 支持直接传入项目目录或 `rils.toml`。
+- **`rils-analyzer` 与 VS Code 插件：**
+  - 新增 `workspace/symbol` 工作区符号检索、`textDocument/prepareRename`/`rename` 跨文件语义重命名，以及 Rust 风格 Markdown 文档注释（`///`、`//!`、Rustdoc 内联文档链接解析与代码块高亮），全量接入 Hover、补全与签名帮助。
+  - 实时支持显式 `mod` 树（`mod foo;` 跳转定义、`<dep>::` 包根补全与未挂接文件告警）、匿名闭包参数 inlay hints、记录字面量简写重命名展开及编辑态容错恢复。
+
+### Changed
+
+- **字节码 VM 架构升级与性能大幅提升：**
+  - 字节码 VM 全面切换为统一零-`Value` 线性栈帧执行引擎与三层静态原生标准库 ABI（`CallNativeRaw`），退役旧版 `ScalarPlan` 旁路与 `Value` 寄存器 VM，并配套引入 16 B 紧凑 `VmOp` 与链接期超指令融合、基本块批量计步、快路径函数/闭包调用、内联 `CaptureCell` 与栈内联零分配游标、24 B SSO `VmString`、128 位折叠哈希及 `for x in start..end` 内联计数循环。
+  - 大幅优化多文件项目前端分析、AST 解释器与 `rils-analyzer` 响应性能：引入声明/trait O(1) 索引与缓存、按需成员补全、`ModuleCache` 细粒度依赖失效与解释器布局/AST 共享，消除编辑与执行期的冗余全项目重算与深拷贝。
+- **CLI 默认字节码执行与 Rust 风格 `Result` 退出报告：**
+  - `rils run` 对 `.rils` 源码与项目目录默认改经字节码编译与 VM 执行（新增 `--interpreter` 保留 AST 参考解释器入口）。
+  - 入口 `fn main() -> Result<T, E>` 返回 `Err(err)` 时按 `Debug` 向 stderr 输出 `Error: <err>` 并以非零码退出（同步新增 `RilsValue::{is_result_err, result_err, into_result}` 与 `format_debug`）。
+- **内置标准库自包含与工具链精简：**
+  - 将标准库模块树、prelude 与宏声明全部迁入 `rils_builtins` 静态 Rust 表，移除磁盘 `crates/rils_builtins/stdlib` 与 `rils_builtins_macros`；工具链环境包与 VS Code VSIX 不再需要携带独立 `packages/rils_stdlib` 或配置 `RILS_SYSROOT`。
+  - 仓库内部维护脚本（`benchmark`、`generate-test-suites`、`release-rils`、`release-vscode`）统一迁至纯 Rils 项目 `tools/rils-scripts`。
+
+### Fixed
+
+- 修复无显式返回类型标注的辅助函数或固有 `impl` 方法在声明前调用、同 `impl` 内调用或跨文件调用时返回类型停留在 `Unknown` 导致漏报类型不匹配的问题。
+- 修复有符号整数最小值负字面量（如 `-128i8`、`-2147483648i32`、`-9223372036854775808i64` 等）在表达式、`const` 与 `match` 模式中被误报溢出的问题。
+- 修复多文件项目中跨文件固有 `impl` 方法/构造器解析、`Self { ... }` / `Self::` 构造与关联路径解析、以及同一类型多个 `#[derive(...)]` 共享合成 `Span` 导致签名混淆的问题。
+- 修复 AST 解释器在临时值与结构体字段 place 上调用 `&self`/`&mut self` 方法时未自动借用、以及跨文件/多路径下 `rils_driver` 分配重复 `SourceId` 的问题。
+- 修复泛型方法与容器路径上的共享引用权限检查遗漏，以及 `#[derive(Debug)]` 在用户遮蔽同名 `Debug`/`Formatter`/`FormatError` 时的误匹配问题。
+- 修复 `rils-analyzer` 中模块路径悬停、`use` 别名补全与跨文件重导出符号归属的若干问题。
+
 ## 0.4.0 - 2026-12-01
 
 ### Breaking Changes

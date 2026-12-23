@@ -2,7 +2,9 @@
 mod construction;
 mod contiguous;
 mod mutation;
-pub use construction::{ArrayInput, OwnedSequence, SequenceFromArray, SequenceNew};
+pub use construction::{
+    ArrayInput, OwnedSequence, SequenceFromArray, SequenceNew, SequenceWithCapacity,
+};
 pub use contiguous::{Contiguous, SequenceStorage};
 pub use mutation::SequenceMutation;
 
@@ -10,7 +12,7 @@ mod sum;
 pub use sum::SumBranch;
 
 mod slot;
-pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotNew, SlotReplace};
+pub use slot::{PendingSlotOutput, SlotBorrow, SlotCopy, SlotIntoInner, SlotNew, SlotReplace};
 
 mod access;
 mod structural;
@@ -19,7 +21,9 @@ mod collections;
 mod collections_native;
 mod collections_rust;
 pub mod hashed;
+pub mod lookup;
 pub mod ordered;
+pub mod retain;
 pub mod sequence_context;
 pub use access::{EntrySchema, EntryShape, MutableAccess, NativeServices, SharedAccess};
 pub use collections::*;
@@ -54,6 +58,40 @@ impl SequenceRead for rils_value::IndexedView<'_> {
     }
 }
 
+/// Read-only capacity reporting for growable contiguous sequences.
+pub trait SequenceCapacity {
+    fn capacity(&self) -> usize;
+}
+impl<T> SequenceCapacity for std::vec::Vec<T> {
+    fn capacity(&self) -> usize {
+        std::vec::Vec::capacity(self)
+    }
+}
+
+/// Reserve capacity for at least `additional` more elements.
+pub trait SequenceReserve {
+    type ReserveOutput;
+    fn reserve(&mut self, additional: usize) -> Self::ReserveOutput;
+}
+impl<T> SequenceReserve for std::vec::Vec<T> {
+    type ReserveOutput = ();
+    fn reserve(&mut self, additional: usize) {
+        std::vec::Vec::reserve(self, additional);
+    }
+}
+
+/// In-place swap of two sequence elements by index without moving out.
+pub trait SequenceSwap {
+    type SwapOutput;
+    fn swap(&mut self, a: usize, b: usize) -> Self::SwapOutput;
+}
+impl<T> SequenceSwap for std::vec::Vec<T> {
+    type SwapOutput = ();
+    fn swap(&mut self, a: usize, b: usize) {
+        self.as_mut_slice().swap(a, b);
+    }
+}
+
 /// Discard a sequence suffix without exposing its element representation.
 /// Backends retain their own mutation failure model.
 pub trait SequenceTruncate {
@@ -83,7 +121,7 @@ mod extend;
 pub use extend::SequenceExtend;
 
 mod iteration;
-pub use iteration::{SequenceIntoIter, SequenceIter};
+pub use iteration::{SequenceIntoIter, SequenceIter, SequenceIterMut};
 
 mod deque;
 pub use deque::SequenceDeque;

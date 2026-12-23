@@ -28,7 +28,7 @@ fn make_counter() -> fn() -> i32 {
 }
 
 fn make_consumer() -> fn() -> string {
-    let text = "ok";
+    let text = "ok".to_string();
     fn take() -> string { text }
     take
 }

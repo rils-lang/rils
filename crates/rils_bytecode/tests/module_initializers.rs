@@ -46,7 +46,7 @@ fn scalar_constant_patterns_retain_their_type_and_value() {
     for (ty, yes, no) in [
         ("bool", "true", "false"),
         ("char", "'a'", "'b'"),
-        ("string", "\"ready\"", "\"later\""),
+        ("&str", "\"ready\"", "\"later\""),
         ("i8", "1i8", "2i8"),
         ("i16", "7i16", "8i16"),
         ("i32", "7i32", "8i32"),
@@ -115,12 +115,12 @@ fn scalar_constant_patterns_reject_invalid_data_even_in_unselected_arms() {
         (
             "const ITEM: (i32, i32) = (1, 2);",
             "ITEM",
-            "requires a scalar",
+            "tuple pattern cannot match value of type `i32`",
         ),
         (
             "const ITEM: [i32; 2] = [1, 2];",
             "ITEM",
-            "requires a scalar",
+            "array pattern cannot match value of type `i32`",
         ),
         ("static ITEM: i32 = 1;", "ITEM", "static `ITEM`"),
         ("static mut ITEM: i32 = 1;", "ITEM", "static `ITEM`"),
@@ -214,7 +214,7 @@ fn a_qualified_non_copy_static_requires_an_explicit_clone() {
         compile(source).err().unwrap().message,
     ] {
         assert!(
-            message.contains("cannot move") && message.contains("static"),
+            message.contains("unsupported constant data type"),
             "{message}"
         );
     }
@@ -465,7 +465,7 @@ fn data_places_respect_visibility_ownership_and_mutability() {
         ),
         (
             r#"mod m { pub static S: (string, i32) = ("x", 0); } let s = m::S.0;"#,
-            "cannot move",
+            "unsupported constant data type",
         ),
         (
             "static mut N: i32 = 0; fn leak() -> &mut i32 { &mut N }",

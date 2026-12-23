@@ -1,4 +1,4 @@
-use rils_stdlib::stdlib::{fs, io::Error, result::Result, string::String};
+use rils_stdlib::stdlib::{fs, io::Error, result::Result};
 
 fn ok<T>(result: Result<T, Error>) -> T {
     match result {
@@ -12,12 +12,13 @@ fn filesystem_functions_use_rust_bodies() {
     let root = std::env::temp_dir().join(format!("rils-stdlib-fs-{}", std::process::id()));
     let nested = root.join("nested");
     let file = nested.join("note.txt");
-    let path =
-        |value: &std::path::Path| String::from(value.to_str().expect("UTF-8 test path").to_owned());
+    fn path(value: &std::path::Path) -> &str {
+        value.to_str().expect("UTF-8 test path")
+    }
 
     ok(fs::create_dir_all(path(&nested)));
-    ok(fs::write(path(&file), String::from("hello".to_owned())));
-    ok(fs::append(path(&file), String::from(" world".to_owned())));
+    ok(fs::write(path(&file), "hello"));
+    ok(fs::append(path(&file), " world"));
     let contents: std::string::String = ok(fs::read_to_string(path(&file))).into();
     assert_eq!(contents, "hello world");
     assert!(ok(fs::try_exists(path(&file))));

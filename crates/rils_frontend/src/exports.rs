@@ -13,9 +13,12 @@ mod variants;
 pub(crate) use types::extend_builtin_types;
 mod visibility;
 pub use external::extend_external_declarations;
-pub(crate) use resolution::resolve_package_reexports;
 pub use resolution::{
     import_declarations, module_candidates, resolve_export, resolve_module_path, resolve_reexports,
+};
+pub(crate) use resolution::{
+    import_declarations_in_package, module_candidates_in_package, resolve_export_in_package,
+    resolve_module_path_in_package, resolve_package_reexports,
 };
 pub use surface::{is_public_module_path, public_exports};
 pub use visibility::ExportVisibility;
@@ -61,7 +64,7 @@ pub(crate) fn collect_package_exports(
                 canonical_path: target.clone(),
                 visibility: ExportVisibility::Public,
                 declaration_visibility: ExportVisibility::Public,
-                name: name.clone(),
+                name: name.to_owned(),
                 target_module: Some(target.clone()),
                 span: Some(crate::Span::in_source(
                     if index + 1 == module_path.len() {
@@ -79,6 +82,7 @@ pub(crate) fn collect_package_exports(
                 detail: Some(format!("module {target}")),
                 module_path: parent.clone(),
                 fields: Vec::new(),
+                is_prelude: false,
             });
         }
         parent = target;
@@ -191,7 +195,7 @@ pub(crate) fn collect_package_statements(
                     canonical_path: join_path(&owner, name),
                     visibility: packages.binding(visibility, module_path, span.source),
                     declaration_visibility: packages.binding(visibility, module_path, span.source),
-                    name: name.clone(),
+                    name: name.to_owned(),
                     target_module: None,
                     span: Some(span),
                     external_function: None,
@@ -212,6 +216,7 @@ pub(crate) fn collect_package_statements(
                             .collect(),
                         _ => Vec::new(),
                     },
+                    is_prelude: module_path.is_empty() && packages.is_prelude_source(span.source),
                 });
             }
         }
@@ -237,17 +242,19 @@ fn declaration_export(
     let (name, span, kind, inferred_type, fields) = match statement {
         Stmt::Let {
             kind: crate::ast::BindingKind::Const(_) | crate::ast::BindingKind::Static(_),
-            name,
-            name_span,
+            pattern,
             type_annotation,
             ..
-        } => (
-            name,
-            *name_span,
-            SymbolKind::Variable,
-            type_annotation.clone(),
-            Vec::new(),
-        ),
+        } => {
+            let (name, name_span, _) = pattern.simple_binding()?;
+            (
+                name,
+                name_span,
+                SymbolKind::Variable,
+                type_annotation.clone(),
+                Vec::new(),
+            )
+        }
         Stmt::Function {
             name,
             name_span,
@@ -255,7 +262,7 @@ fn declaration_export(
             return_type,
             ..
         } => (
-            name,
+            name.as_str(),
             *name_span,
             SymbolKind::Function,
             Some(Type::function(
@@ -273,7 +280,7 @@ fn declaration_export(
             fields,
             ..
         } => (
-            name,
+            name.as_str(),
             *name_span,
             SymbolKind::Type,
             None,
@@ -292,13 +299,31 @@ fn declaration_export(
         }
         | Stmt::TypeAlias {
             name, name_span, ..
-        } => (name, *name_span, SymbolKind::Type, None, Vec::new()),
+        } => (
+            name.as_str(),
+            *name_span,
+            SymbolKind::Type,
+            None,
+            Vec::new(),
+        ),
         Stmt::Trait {
             name, name_span, ..
-        } => (name, *name_span, SymbolKind::Trait, None, Vec::new()),
+        } => (
+            name.as_str(),
+            *name_span,
+            SymbolKind::Trait,
+            None,
+            Vec::new(),
+        ),
         Stmt::Module {
             name, name_span, ..
-        } => (name, *name_span, SymbolKind::Module, None, Vec::new()),
+        } => (
+            name.as_str(),
+            *name_span,
+            SymbolKind::Module,
+            None,
+            Vec::new(),
+        ),
         _ => return None,
     };
     let symbol = analysis.and_then(|analysis| {
@@ -321,7 +346,7 @@ fn declaration_export(
         },
         visibility: visibility.clone(),
         declaration_visibility: visibility,
-        name: name.clone(),
+        name: name.to_owned(),
         target_module: (kind == SymbolKind::Module || matches!(statement, Stmt::Enum { .. }))
             .then(|| join_path(module_path, name)),
         span: Some(span),
@@ -334,5 +359,6 @@ fn declaration_export(
         detail: symbol.and_then(|symbol| symbol.detail.clone()),
         module_path: module_path.to_owned(),
         fields,
+        is_prelude: module_path.is_empty() && packages.is_prelude_source(span.source),
     })
 }

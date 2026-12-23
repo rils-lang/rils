@@ -1,0 +1,22 @@
+fn inspect(
+    mut vec: Vec<i32>,
+    mut deque: VecDeque<i32>,
+    mut heap: BinaryHeap<i32>,
+    mut map: HashMap<i32, i32>,
+    mut bmap: BTreeMap<i32, i32>,
+    mut hset: HashSet<i32>,
+    mut bset: BTreeSet<i32>,
+    mut arr: [i32; 2],
+    slice_mut: &mut [i32]
+) {
+    vec.iter_mut();
+    deque.iter();
+    deque.iter_mut();
+    heap.iter();
+    map.iter_mut();
+    bmap.iter_mut();
+    hset.iter();
+    bset.iter();
+    arr.iter_mut();
+    slice_mut.iter_mut();
+}

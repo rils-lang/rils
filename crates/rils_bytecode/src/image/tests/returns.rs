@@ -12,11 +12,19 @@ fn signature_metadata_round_trips_and_is_verified() {
         .unwrap();
     assert_eq!(
         loaded.functions[index].parameter_types,
-        vec![Some(Type::Integer(IntegerType::I32))]
+        vec![Type::Integer(IntegerType::I32)]
     );
     assert_eq!(
         loaded.functions[index].return_type,
-        Some(Type::Option(Box::new(Type::Integer(IntegerType::I32))))
+        Type::Option(Box::new(Type::Integer(IntegerType::I32)))
+    );
+    assert_eq!(
+        loaded.functions[index].local_types.len(),
+        loaded.functions[index].local_count
+    );
+    assert_eq!(
+        loaded.functions[index].register_types.len(),
+        loaded.functions[index].register_count
     );
 
     let mut invalid = loaded.clone();
@@ -24,14 +32,14 @@ fn signature_metadata_round_trips_and_is_verified() {
     assert!(invalid.verify().is_err());
 
     let mut invalid = loaded;
-    invalid.functions[index].return_type = Some(Type::BoundVariable {
+    invalid.functions[index].return_type = Type::BoundVariable {
         name: "T".into(),
         bounds: vec![Type::Slice(Box::new(Type::IntegerVariable(Span {
             source: SourceId::new(u32::MAX - 1),
             start: 0,
             end: 0,
         })))],
-    });
+    };
     assert!(invalid.verify().is_err());
     assert!(invalid.to_bytes().is_err());
 }

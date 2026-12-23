@@ -13,16 +13,18 @@ pub(crate) mod cursor;
 mod enum_call;
 pub use context_call::{
     NativeServices, TraitCallback, call as call_native_context_symbol,
+    call_owned_with_callbacks as call_native_context_owned_symbol_with_callbacks,
     call_owned_with_declarations as call_native_context_owned_symbol,
     call_with_declarations as call_native_context_symbol_with_declarations,
-    call_with_services as call_native_context_symbol_with_services, compare_script, publish_native,
-    read_native, receiver_reference, same_trait, test_comparison, test_partial_equal,
-    test_partial_order,
+    call_with_services as call_native_context_symbol_with_services, clone_with_callbacks,
+    compare_script, lookup_map_slot, publish_native, read_native, receiver_reference, same_trait,
+    test_comparison, test_partial_equal,
 };
 mod opaque;
 pub use context::NativeOwnedContext;
 pub(crate) use context::resolve_layout;
 mod indexed_iter;
+pub mod lazy_adapters;
 mod linked;
 mod member_site;
 pub use linked::{LinkedNative, NativeCallbacks};
@@ -65,7 +67,11 @@ pub fn call_native_symbol(symbol: &str, arguments: &[Value]) -> Option<Result<Va
                 Some(rils_builtins::ReceiverMode::Shared | rils_builtins::ReceiverMode::Mutable)
             ) && member.signature.is_some_and(|signature| {
                 signature.parameters.iter().all(|parameter| {
-                    matches!(parameter, rils_builtins::TypePattern::Reference { .. })
+                    matches!(
+                        parameter,
+                        rils_builtins::TypePattern::Reference { .. }
+                            | rils_builtins::TypePattern::KeyRef(_)
+                    )
                 })
             })
         });
@@ -134,6 +140,16 @@ pub fn call_native_owned_symbol(
     if is_native_constructor_symbol(symbol) {
         return call_native_constructor_symbol(symbol, arguments, context, None);
     }
+    if lazy_adapters::is_lazy_adapter_symbol(symbol) {
+        return Some(lazy_adapters::construct_lazy_adapter(
+            symbol, arguments, context, None, None,
+        ));
+    }
+    if lazy_adapters::is_iterator_consumer_symbol(symbol) {
+        return Some(lazy_adapters::eval_iterator_consumer_noop(
+            symbol, arguments, context,
+        ));
+    }
     if native::is_context_owned_symbol(symbol) {
         return call_native_context_owned_symbol(symbol, arguments, context, &mut |_, _, _, _| {
             Ok::<Option<Value>, String>(None)
@@ -149,6 +165,8 @@ pub fn call_native_owned_symbol(
 
 pub fn requires_owned_native_call(symbol: &str) -> bool {
     is_native_constructor_symbol(symbol)
+        || lazy_adapters::is_lazy_adapter_symbol(symbol)
+        || lazy_adapters::is_iterator_consumer_symbol(symbol)
         || native::is_context_owned_symbol(symbol)
         || native::is_owned_symbol(symbol)
         || requires_native_callback(symbol)
@@ -206,6 +224,11 @@ pub fn call_native_symbol_with_callback<E>(
     if is_native_constructor_symbol(symbol) {
         call_native_constructor_symbol(symbol, arguments, context, expected)
             .map(|result| result.map_err(Into::into))
+    } else if lazy_adapters::is_lazy_adapter_symbol(symbol) {
+        Some(
+            lazy_adapters::construct_lazy_adapter(symbol, arguments, context, expected, None)
+                .map_err(Into::into),
+        )
     } else if requires_native_callback(symbol) {
         let contract = rils_builtins::native_signature(symbol)?;
         if let Err(message) = callback::check_arguments(symbol, contract, &arguments) {

@@ -83,12 +83,28 @@ fn compare_partial<C: NativeCallContext>(
         });
     }
     context.read_pair(left, right, |left, right| {
+        if let Some(order) = compare_str_reads(&left, &right)? {
+            return Ok(Some(order));
+        }
         with_leaf(left, |left| {
             with_leaf(right, |right| {
                 crate::native::registry().partial_compare_leaf(left, right)
             })
         })
     })
+}
+
+fn compare_str_reads(
+    left: &NativeRead<'_>,
+    right: &NativeRead<'_>,
+) -> Result<Option<Ordering>, String> {
+    if left.as_str().is_none() && right.as_str().is_none() {
+        return Ok(None);
+    }
+    crate::stdlib::str_slice::context::with_text(left, |a| {
+        crate::stdlib::str_slice::context::with_text(right, |b| a.cmp(b))
+    })?
+    .map(Some)
 }
 
 fn with_leaf<R>(
@@ -98,6 +114,7 @@ fn with_leaf<R>(
     match read {
         NativeRead::View(view) => callback(&view.leaf()?),
         NativeRead::Leaf(leaf) => callback(&leaf),
+        NativeRead::Str(_) => Err("str comparison requires string operand".into()),
         NativeRead::Host(ty) => Err(format!("{ty} has no registered comparison implementation")),
     }
 }
@@ -117,7 +134,9 @@ pub fn test_partial_equal<C: NativeCallContext>(
         return context.read(&result, |value| match value {
             NativeRead::View(view) => view.with_rust::<bool, _>(|value| *value),
             NativeRead::Leaf(leaf) => leaf.with_rust::<bool, _>(|value| *value),
-            NativeRead::Host(_) => Err("PartialEq method must return bool".into()),
+            NativeRead::Str(_) | NativeRead::Host(_) => {
+                Err("PartialEq method must return bool".into())
+            }
         });
     }
     let result = super::equality::equal(context, left, right)?;
@@ -182,7 +201,9 @@ pub fn test_partial_order<C: NativeCallContext>(
         return context.read(&result, |value| match value {
             NativeRead::View(view) => view.with_rust::<bool, _>(|value| *value),
             NativeRead::Leaf(leaf) => leaf.with_rust::<bool, _>(|value| *value),
-            NativeRead::Host(_) => Err("PartialOrd method must return bool".into()),
+            NativeRead::Str(_) | NativeRead::Host(_) => {
+                Err("PartialOrd method must return bool".into())
+            }
         });
     }
     let result = compare_partial(context, left, right)?;
@@ -251,6 +272,9 @@ pub fn compare<C: NativeCallContext>(
     }
 
     context.read_pair(left, right, |left, right| {
+        if let Some(order) = compare_str_reads(&left, &right)? {
+            return Ok(order);
+        }
         with_leaf(left, |left| {
             with_leaf(right, |right| {
                 crate::native::registry()
@@ -269,6 +293,7 @@ fn comparison_instance<C: NativeCallContext>(
     let rhs = context.read(right, |value| match value {
         NativeRead::View(view) => Ok(view.layout()?.rils_type().clone()),
         NativeRead::Leaf(leaf) => Ok(leaf.rils_type().clone()),
+        NativeRead::Str(_) => Ok(Type::Str),
         NativeRead::Host(ty) => Ok(ty),
     })?;
     Ok(Type::Named {
@@ -301,11 +326,17 @@ fn check_types<C: NativeCallContext>(
     let read_type = |value: NativeRead<'_>| match value {
         NativeRead::View(view) => Ok(view.layout()?.rils_type().clone()),
         NativeRead::Leaf(leaf) => Ok(leaf.rils_type().clone()),
+        NativeRead::Str(_) => Ok(Type::Str),
         NativeRead::Host(ty) => Ok(ty),
     };
     let left_type = context.read(left, read_type)?;
     let right_type = context.read(right, read_type)?;
-    if left_type != right_type {
+    let compatible = left_type == right_type
+        || matches!(
+            (&left_type, &right_type),
+            (Type::String, Type::Str) | (Type::Str, Type::String)
+        );
+    if !compatible {
         return Err(format!("cannot compare {left_type} and {right_type}").into());
     }
     Ok(())

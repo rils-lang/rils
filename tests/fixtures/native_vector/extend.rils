@@ -1,14 +1,14 @@
 struct Item { name: string }
 struct Holder { values: Vec<Item> }
 let mut holder = Holder { values: Vec::new() };
-holder.values.push(Item { name: "a" });
+holder.values.push(Item { name: "a".to_string() });
 let mut source: Vec<Item> = Vec::new();
-source.push(Item { name: "b" });
-source.push(Item { name: "c" });
+source.push(Item { name: "b".to_string() });
+source.push(Item { name: "c".to_string() });
 holder.values.extend(source);
 let empty: Vec<Item> = Vec::new();
 holder.values.extend(empty);
 let first = holder.values.remove(0);
 let second = holder.values.remove(0);
 let third = holder.values.pop().unwrap();
-first.name + second.name + third.name
+first.name + second.name.as_str() + third.name.as_str()

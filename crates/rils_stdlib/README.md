@@ -1,6 +1,6 @@
 # rils_stdlib
 
-`rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins_macros` generates the remaining module and prelude catalog. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
+`rils_stdlib_macros` owns the declaration procedural macros; `rils_builtins` collects the generated declarations alongside its static module tree and prelude table. Native layout and element-read registrations are defined beside their Rust types as public `NATIVE_LAYOUT[_NAME]` and `NATIVE_ELEMENT[_NAME]` constants. `native_registry!("src/stdlib")` collects them into `src/native.rs` through the `rils_native` protocol.
 
 Box/Rc/Weak select their Rust instances with `#[rils_native(opaque, RustTypePath)]`.
 Generated layouts instantiate each language parameter as `DynamicValue` and do not resolve
@@ -290,9 +290,7 @@ Iterator::next 的通用执行入口仍保留独立适配。
 未标记的方法保留为普通 Rust 辅助方法，不进入 Rils 的元信息或运行时绑定。
 内部定义可通过 `stdlib::prelude` 引用其他已定义的 Rust 标准库类型；这个模块只服务于 Rust 实现，不改变 Rils 侧的 prelude。
 运行时适配器把 Rils 值转换为该 Rust 类型，然后调用真实的方法；解释器的回调适配器使用同一方法的可失败辅助实现。
-`rils_builtins` 直接使用这些 Rust 定义生成
-Option、Result、整数、浮点数和 string API 的静态元信息，不再从对应的 `.rils` 文件重新解析元信息。
-Analyzer 目前仍加载未迁移的 `.rils` 语言包；已迁移的类型不再生成并提交重复源码。
+`rils_builtins` 直接使用这些 Rust 定义生成静态元信息，不再保留旧的 `stdlib/*.rils` 声明目录。
 导出宏可按需从 Rust 定义生成声明文本供解析测试使用，但不保存 `RILS_SOURCE` 常量。
 
 整数类型使用 `primitive_integer_family!(i8, i16, i32, ..., usize)`
@@ -350,8 +348,8 @@ Rust 包装类型通过 `Deref` / `DerefMut` 访问底层容器或句柄；拥�
 `src/stdlib/fmt/derive.rs`，通过 `core::fmt` 的 `#[rils_derive(Debug)]` 登记，语法层不再特殊识别它。
 生成器可使用 `rils_syntax::rils_quote! { ... }` 写 Rils 语法，使用
 `rils_quote_tokens!` 组装片段，支持 `#name` 插值与 `#(#items),*` 列表展开；
-派生展开时自动将解析错误定位到被派生的声明。当前 `Debug`、`Clone` 支持泛型 struct 和 enum，
-`Copy` 支持泛型 struct 和 enum，`Eq`、`Hash` 当前支持非泛型 struct 和 enum，`Default` 支持 struct；条件 impl 按具体参数的约束检查。
+派生展开时自动将解析错误定位到被派生的声明。当前 `Debug`、`Clone`、`Copy`、`PartialEq`、`Eq`、`Hash`
+均支持泛型 struct 和 enum，`Default` 支持 struct；条件 impl 按具体参数的约束检查。
 `BitFlags` 只由宿主 flags enum 自动实现，不提供脚本侧 derive。
 `rils_syntax_macros` 在构建时从标准库定义模块收集带 `#[rils_derive(TraitName)]` 的函数，生成静态注册表；
 新增 trait 派生不需要再维护一份独立的名称列表。

@@ -16,4 +16,4 @@ fn read(message: Message<i32>) -> i32 {
 let empty: Message<string> = Absent;
 let another: Message<i32> = Absent;
 let constructor: fn(i32) -> Message<i32> = Data;
-size(empty) + size(Data("hello")) + size(Named { value: "world" }) + read(another) + read(constructor(32))
+size(empty) + size(Data("hello".to_string())) + size(Named { value: "world".to_string() }) + read(another) + read(constructor(32))

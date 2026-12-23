@@ -1,5 +1,0 @@
-// Prelude values are enum variants, not free functions.
-pub use Option::Some;
-pub use Option::None;
-pub use Result::Ok;
-pub use Result::Err;

@@ -57,12 +57,41 @@ mod native {
             self.0.front_cloned()
         }
     }
+    #[rils_source_impl]
+    impl<T> BinaryHeap<T> {
+        /// Borrows the highest-priority element without removing it.
+        fn peek(&self) -> core::option::Option<&T> {
+            let mut it = self.iter();
+            it.next()
+        }
+    }
     impl<T, S: rils_stdlib::storage::SequenceClear> BinaryHeap<T, S> {
         /// Removes all elements.
         #[export_rils]
         #[rils_return(())]
         pub fn clear(&mut self) -> S::ClearOutput {
             self.0.clear()
+        }
+    }
+    impl<T, S> BinaryHeap<T, S> {
+        /// Retains only the elements specified by the predicate and restores max-heap order.
+        #[export_rils]
+        #[rils_where(T: Ord, F: core::ops::FnMut<(&T,), bool>)]
+        #[rils_sequence_context(rils_stdlib::storage::retain::heap_retain)]
+        #[rils_return(())]
+        pub fn retain<F>(&mut self, predicate: F) -> S::RetainOutput
+        where
+            S: rils_stdlib::storage::SequenceRetain<F>,
+        {
+            self.0.retain(predicate)
+        }
+    }
+    impl<T, S: rils_stdlib::storage::SequenceIter> BinaryHeap<T, S> {
+        /// Borrows each element in storage order without consuming the heap.
+        #[export_rils]
+        #[rils_return(Iter<&T>)]
+        pub fn iter(&self) -> S::IterOutput<'_> {
+            self.0.iter()
         }
     }
     #[rils_impl]
@@ -90,5 +119,40 @@ mod native {
             Self::new()
         }
     }
+    #[rils_impl]
+    impl<T: Clone, S: Clone> Clone for BinaryHeap<T, S> {
+        /// Clones every element into a new BinaryHeap.
+        #[rils_context(rils_stdlib::stdlib::clone::context::clone)]
+        fn clone(&self) -> Self {
+            Self::with_storage(self.0.clone())
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T> core::iter::IntoIterator for &core::collections::BinaryHeap<T> {
+        type Item = &T;
+        type IntoIter = core::iter::Iter<&T>;
+        /// Borrows each element of the heap as an iterator.
+        fn into_iter(self) -> core::iter::Iter<&T> {
+            self.iter()
+        }
+    }
 }
 pub use native::BinaryHeap;
+
+pub const NATIVE_FORMAT_BINARYHEAP: rils_native::FormatRegistration =
+    rils_native::FormatRegistration::view(
+        |layout| binary_heap_layout::matches(layout.rils_type()) && layout.is_sequence(),
+        super::format::format_list_view,
+    )
+    .with_capability(|ty, kind| {
+        use rils_syntax::{Type, format::FormatKind};
+        match ty {
+            Type::Named { name, arguments }
+                if name == "BinaryHeap" && arguments.len() == 1 && kind == FormatKind::Debug =>
+            {
+                Some(arguments.clone())
+            }
+            _ => None,
+        }
+    });

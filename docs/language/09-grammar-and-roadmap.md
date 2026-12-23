@@ -41,11 +41,14 @@ macroRepeat = "$(" macroMatcher* ")" TOKEN? ("*" | "+") ;
 genericParams = "<" genericParam ("," genericParam)* ","? ">" ;
 genericParam = "const" IDENT ":" "usize"
              | IDENT (":" traitBounds)? ("=" type)? ;
-traitBounds = type ("+" type)* ;
+traitBounds = traitBound ("+" traitBound)* ;
+traitBound  = path ("<" traitBoundArg ("," traitBoundArg)* ","? ">")? ;
+traitBoundArg = IDENT "=" type | type ;
 parameters  = parameter ("," parameter)* ","? ;
 parameter   = receiver | "mut"? IDENT (":" type)? ;
 receiver    = "self" | "mut" "self" | "&" "self" | "&" "mut" "self" ;
-type        = "&" "mut"? (type | "[" type "]")
+type        = "&" "str"
+            | "&" "mut"? (type | "[" type "]")
             | "()" | "bool" | "char" | integerType | floatType | "string"
             | "function"
             | "(" type "," (type ",")* ")"

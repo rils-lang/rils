@@ -4,7 +4,7 @@ impl<T> Record<T> {
     fn take(self) -> T { self.entry }
 }
 
-fn describe(value: i32) -> string { "item" }
+fn describe(value: i32) -> string { "item".to_string() }
 fn call_field(handler: Record<fn(i32) -> i32>) -> i32 { handler.entry(3) }
 
 fn inspect(pair: &(bool, string, i32), record: Record<i32>) {

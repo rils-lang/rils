@@ -204,12 +204,17 @@ pub(crate) fn trait_method_detail(method: &TraitMethod) -> String {
 }
 
 pub(crate) fn impl_method_detail(method: &ImplMethod) -> String {
-    function_detail(
+    let signature = function_detail(
         &method.name,
         &method.generic_parameters,
         &method.parameters,
         method.return_type.as_ref(),
-    )
+    );
+    if method.visibility == crate::ast::Visibility::Private {
+        signature
+    } else {
+        format!("{} {signature}", method.visibility)
+    }
 }
 
 pub(crate) fn trait_detail(

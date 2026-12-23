@@ -362,13 +362,19 @@ impl<'a> Resolver<'a> {
                 self.module_path.pop();
             }
             Stmt::Let {
+                pattern,
                 type_annotation,
                 initializer,
+                else_branch,
                 span,
                 ..
             } => {
+                self.resolve_pattern(pattern);
                 self.resolve_optional_type(type_annotation.as_ref(), *span);
                 self.resolve_expression(initializer);
+                if let Some(else_branch) = else_branch {
+                    self.resolve_block(else_branch);
+                }
             }
             Stmt::Function {
                 parameters,
@@ -452,8 +458,24 @@ impl<'a> Resolver<'a> {
                 self.resolve_expression(condition);
                 self.resolve_block(body);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.resolve_pattern(pattern);
+                self.resolve_expression(value);
+                self.resolve_block(body);
+            }
             Stmt::Loop { body, .. } => self.resolve_block(body),
-            Stmt::For { iterable, body, .. } => {
+            Stmt::For {
+                pattern,
+                iterable,
+                body,
+                ..
+            } => {
+                self.resolve_pattern(pattern);
                 self.resolve_expression(iterable);
                 self.resolve_block(body);
             }
@@ -621,13 +643,31 @@ impl<'a> Resolver<'a> {
                     self.resolve_expression(else_branch);
                 }
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.resolve_pattern(pattern);
+                self.resolve_expression(value);
+                self.resolve_block(then_branch);
+                if let Some(else_branch) = else_branch {
+                    self.resolve_expression(else_branch);
+                }
+            }
             Expr::Match { value, arms, .. } => {
                 self.resolve_expression(value);
                 for arm in arms {
                     self.resolve_pattern(&arm.pattern);
+                    if let Some(guard) = &arm.guard {
+                        self.resolve_expression(guard);
+                    }
                     self.resolve_expression(&arm.expression);
                 }
             }
+            Expr::Closure { body, .. } => self.resolve_block(body),
             Expr::Block(block) => self.resolve_block(block),
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
                 if let Some(path) = self.resolve_path(segments, *span) {
@@ -655,9 +695,27 @@ impl<'a> Resolver<'a> {
                     self.results.pattern_paths.insert(id, path);
                 }
             }
-            Pattern::Wildcard { .. } | Pattern::Binding { .. } | Pattern::Literal { .. } => {}
+            Pattern::Wildcard { .. }
+            | Pattern::Rest { .. }
+            | Pattern::Binding { .. }
+            | Pattern::At { .. }
+            | Pattern::Or { .. }
+            | Pattern::Literal { .. }
+            | Pattern::Tuple { .. }
+            | Pattern::Array { .. } => {}
         }
         match pattern {
+            Pattern::At { pattern, .. } => self.resolve_pattern(pattern),
+            Pattern::Or { patterns, .. } => {
+                for item in patterns {
+                    self.resolve_pattern(item);
+                }
+            }
+            Pattern::Tuple { elements, .. } | Pattern::Array { elements, .. } => {
+                for element in elements {
+                    self.resolve_pattern(element);
+                }
+            }
             Pattern::TupleVariant { fields, .. } => {
                 for field in fields {
                     self.resolve_pattern(field);

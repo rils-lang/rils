@@ -61,9 +61,11 @@ impl Analyzer {
         for statement in statements {
             if let Stmt::Use { imports, .. } = statement {
                 for import in imports {
-                    let targets = crate::exports::import_declarations(
+                    let targets = crate::exports::import_declarations_in_package(
                         &self.module_exports,
+                        &self.declaration_types.packages,
                         &self.module_path,
+                        import.span.source,
                         import,
                     )
                     .into_iter()
@@ -102,7 +104,16 @@ impl Analyzer {
                 span,
                 ..
             } => {
+                if self.module_path.is_empty()
+                    && self.declaration_types.packages.is_dependency(name)
+                {
+                    self.resolution_error(
+                        format!("module `{name}` conflicts with dependency package `{name}`"),
+                        *name_span,
+                    );
+                }
                 self.define(name, *name_span, SymbolKind::Module);
+                self.set_last_detail(format!("mod {name}"));
                 if let Some(statements) = statements {
                     self.module_path.push(name.clone());
                     self.with_scope(*span, |analyzer| analyzer.module_statements(statements));
@@ -111,33 +122,51 @@ impl Analyzer {
             }
             Stmt::Use { imports, .. } => imports::analyze(self, imports),
             Stmt::Let {
-                name,
-                name_span,
+                pattern,
                 initializer,
+                else_branch,
                 kind,
-                mutable,
                 type_annotation,
                 ..
             } => {
-                if let Some((_, item)) = self.declaration_types.data_path(name, &self.module_path)
-                    && item.span == *name_span
-                    && let Err(error) = &item.value
-                {
-                    self.result.data_diagnostics.push(error.clone());
-                    self.result.diagnostics.push(error.clone());
-                }
-                self.expression(initializer);
-                self.define(name, *name_span, SymbolKind::Variable);
-                if let Some(ty) = type_annotation
-                    && *kind != crate::ast::BindingKind::Local
-                {
-                    let keyword = match kind {
-                        crate::ast::BindingKind::Const(_) => "const",
-                        _ if *mutable => "static mut",
-                        _ => "static",
-                    };
-                    self.set_last_container(SymbolContainer::Module(self.module_path.join("::")));
-                    self.set_last_detail(format!("{keyword} {name}: {ty}"));
+                if *kind != crate::ast::BindingKind::Local {
+                    if let Some((name, name_span, mutable)) = pattern.simple_binding() {
+                        if let Some((_, item)) =
+                            self.declaration_types.data_path(name, &self.module_path)
+                            && item.span == name_span
+                            && let Err(error) = &item.value
+                        {
+                            self.result.data_diagnostics.push(error.clone());
+                            self.result.diagnostics.push(error.clone());
+                        }
+                        self.expression(initializer);
+                        self.define(name, name_span, SymbolKind::Variable);
+                        if let Some(ty) = type_annotation {
+                            let keyword = match kind {
+                                crate::ast::BindingKind::Const(_) => "const",
+                                _ if mutable => "static mut",
+                                _ => "static",
+                            };
+                            self.set_last_container(SymbolContainer::Module(
+                                self.module_path.join("::"),
+                            ));
+                            self.set_last_detail(format!("{keyword} {name}: {ty}"));
+                        }
+                    } else {
+                        self.expression(initializer);
+                    }
+                } else {
+                    self.expression(initializer);
+                    if let Some(else_branch) = else_branch {
+                        self.block(else_branch);
+                    }
+                    if let Some(resolved) = self.pattern(pattern) {
+                        let id = self.pattern_ids.id(pattern);
+                        self.result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
                 }
             }
             Stmt::Function {
@@ -296,6 +325,7 @@ impl Analyzer {
             }
             Stmt::Impl {
                 generic_parameters,
+                trait_name,
                 target,
                 associated_types,
                 methods,
@@ -329,6 +359,14 @@ impl Analyzer {
                             &method.name,
                             method.name_span,
                             SymbolKind::Method,
+                        );
+                        analyzer.owner_ids.record_method(
+                            crate::semantic::SourceMethodId::new(
+                                *span,
+                                trait_name.as_deref().unwrap_or_default(),
+                                &method.name,
+                            ),
+                            definition,
                         );
                         analyzer.owner_ids.record_body(definition, method.body.span);
                         analyzer.set_last_detail(impl_method_detail(method));
@@ -397,17 +435,42 @@ impl Analyzer {
                 self.expression(condition);
                 self.block(body);
             }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                self.expression(value);
+                self.with_scope(body.span, |analyzer| {
+                    if let Some(resolved) = analyzer.pattern(pattern) {
+                        let id = analyzer.pattern_ids.id(pattern);
+                        analyzer
+                            .result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
+                    analyzer.block_contents(body);
+                });
+            }
             Stmt::Loop { body, .. } => self.block(body),
             Stmt::For {
-                binding,
-                binding_span,
+                pattern,
                 iterable,
                 body,
                 ..
             } => {
                 self.expression(iterable);
                 self.with_scope(body.span, |analyzer| {
-                    analyzer.define(binding, *binding_span, SymbolKind::Variable);
+                    if let Some(resolved) = analyzer.pattern(pattern) {
+                        let id = analyzer.pattern_ids.id(pattern);
+                        analyzer
+                            .result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
                     analyzer.block_contents(body);
                 });
             }
@@ -427,12 +490,9 @@ impl Analyzer {
         if let Some(visibility) = visibility
             && let Some(symbol) = self.result.symbols.get_mut(first_symbol)
             && symbol.is_definition
+            && let Some(detail) = &mut symbol.detail
         {
-            if let Some(detail) = &mut symbol.detail {
-                *detail = format!("{visibility} {detail}");
-            } else if symbol.kind == SymbolKind::Module {
-                symbol.detail = Some(format!("{visibility} mod {}", symbol.name));
-            }
+            *detail = format!("{visibility} {detail}");
         }
     }
 
@@ -440,7 +500,7 @@ impl Analyzer {
         match expression {
             Expr::Literal { .. } => {}
             Expr::Variable { name, span } => {
-                if !name.starts_with("#rils_native_") {
+                if !name.starts_with("#rils_") {
                     self.reference(name, *span);
                 }
             }
@@ -466,8 +526,13 @@ impl Analyzer {
                     return;
                 }
                 if let Some((_, item)) = self.declaration_types.data_path(&path, &self.module_path)
-                    && imports::path_export(&self.module_exports, &self.module_path, segments)
-                        .is_none()
+                    && imports::path_export(
+                        &self.module_exports,
+                        &self.declaration_types.packages,
+                        &self.module_path,
+                        segments,
+                    )
+                    .is_none()
                 {
                     let name = segments.last().unwrap();
                     self.result.symbols.push(SymbolOccurrence {
@@ -557,22 +622,23 @@ impl Analyzer {
                     );
                 }
                 if segments.len() > 1
-                    && let Some(export) =
-                        imports::path_export(&self.module_exports, &self.module_path, segments)
+                    && let Some(export) = imports::path_export(
+                        &self.module_exports,
+                        &self.declaration_types.packages,
+                        &self.module_path,
+                        segments,
+                    )
                 {
                     let member = segments.last().expect("non-empty path");
-                    let path_end = if matches!(expression, Expr::GenericPath { .. }) {
-                        span.start
-                            + segments.iter().map(String::len).sum::<usize>()
-                            + (segments.len() - 1) * 2
-                    } else {
-                        span.end
+                    let symbol_span = match expression {
+                        Expr::GenericPath { member_span, .. } => *member_span,
+                        _ => member_name_span(*span, member),
                     };
                     self.result.symbols.push(SymbolOccurrence {
                         is_derive_generated: self.inside_derive,
                         external_function: export.external_function,
                         name: member.clone(),
-                        span: Span::in_source(span.source, path_end - member.len(), path_end),
+                        span: symbol_span,
                         definition_span: export.span,
                         symbol_id: None,
                         definition_id: export.definition_id,
@@ -620,12 +686,16 @@ impl Analyzer {
                     segments.split_last().filter(|(_, owner)| !owner.is_empty())
                 {
                     let trait_name = owner.join("::");
-                    let arguments = match expression {
-                        Expr::GenericPath { arguments, .. } => arguments.clone(),
-                        _ => Vec::new(),
+                    let (arguments, symbol_span) = match expression {
+                        Expr::GenericPath {
+                            owner_arguments,
+                            member_span,
+                            ..
+                        } => (owner_arguments.clone(), *member_span),
+                        _ => (Vec::new(), member_name_span(*span, member)),
                     };
                     if let Some((kind, definition_span)) = self.record_trait_path(
-                        *span,
+                        symbol_span,
                         Type::Named {
                             name: trait_name.clone(),
                             arguments,
@@ -637,7 +707,7 @@ impl Analyzer {
                             is_derive_generated: self.inside_derive,
                             external_function: None,
                             name: member.clone(),
-                            span: member_name_span(*span, member),
+                            span: symbol_span,
                             definition_span,
                             symbol_id: None,
                             definition_id: None,
@@ -649,31 +719,53 @@ impl Analyzer {
                         });
                     }
                 }
-                if let [type_name, member] = semantic_segments {
-                    let owner = if type_name == "Self" {
+                if let Some((member, owner_segments)) = semantic_segments
+                    .split_last()
+                    .filter(|(_, owner)| !owner.is_empty())
+                {
+                    let owner = if owner_segments == ["Self"] {
                         self.self_types.last().and_then(Clone::clone)
                     } else {
-                        Some(type_name.clone())
+                        Some(owner_segments.join("::"))
                     };
-                    if let Some(method) = owner.and_then(|owner| {
+                    let (owner_arguments, symbol_span) = match expression {
+                        Expr::GenericPath {
+                            owner_arguments,
+                            member_span,
+                            ..
+                        } => (owner_arguments.as_slice(), *member_span),
+                        _ => (&[][..], member_name_span(*span, member)),
+                    };
+                    let resolved_method = owner.and_then(|owner| {
                         self.inherent_methods
                             .get(member)
                             .and_then(|methods| methods.iter().find(|method| method.owner == owner))
-                            .cloned()
-                    }) {
+                            .map(|method| {
+                                (method.span, method.detail.clone(), method.owner.clone())
+                            })
+                            .or_else(|| {
+                                self.declaration_types.associated_inherent_method_info(
+                                    &owner,
+                                    owner_arguments,
+                                    &self.module_path,
+                                    member,
+                                )
+                            })
+                    });
+                    if let Some((definition_span, detail, owner_name)) = resolved_method {
                         self.result.symbols.push(SymbolOccurrence {
                             is_derive_generated: self.inside_derive,
                             external_function: None,
                             name: member.clone(),
-                            span: member_name_span(*span, member),
-                            definition_span: Some(method.span),
+                            span: symbol_span,
+                            definition_span: Some(definition_span),
                             symbol_id: None,
                             definition_id: None,
                             kind: SymbolKind::Method,
                             is_definition: false,
                             inferred_type: None,
-                            detail: Some(method.detail),
-                            container: Some(SymbolContainer::Type(method.owner)),
+                            detail: Some(detail),
+                            container: Some(SymbolContainer::Type(owner_name)),
                         });
                     }
                 }
@@ -715,7 +807,9 @@ impl Analyzer {
                     container: None,
                 });
             }
-            Expr::Member { object, name, span } => {
+            Expr::Member {
+                object, name, span, ..
+            } => {
                 self.expression(object);
                 if let Some(receiver) = self.expression_ids.get(object) {
                     self.member_receivers
@@ -762,10 +856,24 @@ impl Analyzer {
                         Span::in_source(span.source, span.start, span.start + name.len()),
                     );
                 }
-                self.variant_symbol_for_path(semantic_path, *span, false);
-                let owner = semantic_path.join("::");
+                let self_expanded;
+                let resolved_path = if semantic_path.first().map(String::as_str) == Some("Self")
+                    && let Some(self_type) = self.self_types.last().and_then(Option::as_deref)
+                {
+                    let mut expanded: Vec<String> =
+                        self_type.split("::").map(str::to_owned).collect();
+                    expanded.extend(semantic_path[1..].iter().cloned());
+                    self_expanded = expanded;
+                    self_expanded.as_slice()
+                } else {
+                    semantic_path
+                };
+                self.variant_symbol_for_path(resolved_path, *span, false);
+                let owner = resolved_path.join("::");
                 for field in fields {
-                    self.record_field_symbol(&owner, &field.name, field.name_span);
+                    if field.value.span() != field.name_span {
+                        self.record_field_symbol(&owner, &field.name, field.name_span);
+                    }
                     self.expression(&field.value);
                 }
             }
@@ -789,7 +897,10 @@ impl Analyzer {
             Expr::Call {
                 callee, arguments, ..
             } => {
-                if let Expr::Member { object, name, span } = callee.as_ref() {
+                if let Expr::Member {
+                    object, name, span, ..
+                } = callee.as_ref()
+                {
                     self.expression(object);
                     if let Some(receiver) = self.expression_ids.get(object) {
                         self.member_receivers
@@ -817,21 +928,57 @@ impl Analyzer {
                     self.expression(else_branch);
                 }
             }
+            Expr::IfLet {
+                pattern,
+                value,
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                self.expression(value);
+                self.with_scope(then_branch.span, |analyzer| {
+                    if let Some(resolved) = analyzer.pattern(pattern) {
+                        let id = analyzer.pattern_ids.id(pattern);
+                        analyzer
+                            .result
+                            .typeck_results
+                            .resolved_patterns
+                            .insert(id, resolved.into());
+                    }
+                    analyzer.block_contents(then_branch);
+                });
+                if let Some(else_branch) = else_branch {
+                    self.expression(else_branch);
+                }
+            }
             Expr::Match { value, arms, .. } => {
                 self.expression(value);
                 for arm in arms {
                     self.with_scope(arm.expression.span(), |analyzer| {
                         if let Some(pattern) = analyzer.pattern(&arm.pattern) {
-                            let id = analyzer.expression_ids.id(&arm.expression);
+                            let id = analyzer.pattern_ids.id(&arm.pattern);
                             analyzer
                                 .result
                                 .typeck_results
                                 .resolved_patterns
                                 .insert(id, pattern.into());
                         }
+                        if let Some(guard) = &arm.guard {
+                            analyzer.expression(guard);
+                        }
                         analyzer.expression(&arm.expression);
                     });
                 }
+            }
+            Expr::Closure {
+                parameters, body, ..
+            } => {
+                self.with_scope(body.span, |analyzer| {
+                    for parameter in parameters {
+                        analyzer.define(&parameter.name, parameter.span, SymbolKind::Parameter);
+                    }
+                    analyzer.block_contents(body);
+                });
             }
             Expr::Block(block) => self.block(block),
         }

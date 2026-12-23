@@ -36,7 +36,7 @@ impl DeclarationTypeResolver {
             .is_some_and(|method| method.receiver.is_some())
     }
 
-    pub(crate) fn trait_parameters(&self, name: &str) -> Option<Vec<crate::ast::GenericParameter>> {
+    pub fn trait_parameters(&self, name: &str) -> Option<Vec<crate::ast::GenericParameter>> {
         self.traits
             .get(name)
             .map(|declaration| declaration.parameters.clone())
@@ -113,8 +113,14 @@ impl DeclarationTypeResolver {
     /// Complete omitted trait arguments from their declaration, substituting Self
     /// and any earlier type parameters in each default.
     pub fn trait_instance(&self, target: &Type, required: &Type) -> Option<Type> {
-        let Type::Named { name, arguments } = self.resolve_canonical(required) else {
-            return None;
+        let (name, arguments, bindings) = match self.resolve_canonical(required) {
+            Type::Named { name, arguments } => (name, arguments, None),
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => (name, arguments, Some(bindings)),
+            _ => return None,
         };
         let parameters = if let Some(declaration) = self.traits.get(&name) {
             declaration.parameters.clone()
@@ -129,9 +135,16 @@ impl DeclarationTypeResolver {
         if result.len() != parameters.len() {
             return None;
         }
-        Some(Type::Named {
-            name,
-            arguments: result,
+        Some(match bindings {
+            Some(bindings) => Type::ConstrainedTrait {
+                name,
+                arguments: result,
+                bindings,
+            },
+            None => Type::Named {
+                name,
+                arguments: result,
+            },
         })
     }
 
@@ -150,12 +163,12 @@ impl DeclarationTypeResolver {
         member: &str,
         method_bindings: &HashMap<String, Type>,
     ) -> Option<Type> {
-        let Type::Named {
-            name: trait_name,
-            arguments,
-        } = required
-        else {
-            return None;
+        let (trait_name, arguments) = match required {
+            Type::Named { name, arguments }
+            | Type::ConstrainedTrait {
+                name, arguments, ..
+            } => (name, arguments),
+            _ => return None,
         };
         if let Some(declaration) = self.traits.get(trait_name) {
             if declaration.parameters.len() != arguments.len() {
@@ -227,8 +240,9 @@ impl DeclarationTypeResolver {
         let declaration = rils_builtins::builtin(name)?;
         let method = declaration.member(member)?;
         let signature = method.signature?;
-        let Type::Named { arguments, .. } = self.trait_instance(target, required)? else {
-            return None;
+        let arguments = match self.trait_instance(target, required)? {
+            Type::Named { arguments, .. } | Type::ConstrainedTrait { arguments, .. } => arguments,
+            _ => return None,
         };
         let mut generics = declaration
             .type_parameters
@@ -245,6 +259,14 @@ impl DeclarationTypeResolver {
                     .unwrap_or_else(|| Type::Variable((*name).into())),
             )
         }));
+        if name == "Iterator"
+            && matches!(member, "copied" | "cloned")
+            && !method_bindings.contains_key("T")
+            && let Some(inner) =
+                crate::standard_library::iterator_copied_or_cloned_item(self, target, member)
+        {
+            generics.insert("T", inner);
+        }
         let resolve =
             |pattern| crate::standard_library::resolve_member_pattern(pattern, target, &generics);
         Some(self.resolve_canonical(&Type::function(

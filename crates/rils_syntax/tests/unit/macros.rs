@@ -1,11 +1,12 @@
 use crate::{lexer, token::TokenKind};
 
-use super::{NativeMacroDefinition, expand};
+use super::{BuiltinMacroKind, NativeMacroDefinition, expand};
 
 const TEST_NATIVE_MACROS: &[NativeMacroDefinition] = &[
     NativeMacroDefinition {
         name: "check",
         target: "#test_check",
+        kind: BuiltinMacroKind::Forward,
         min_arity: 1,
         max_arity: 2,
         format: None,
@@ -13,6 +14,7 @@ const TEST_NATIVE_MACROS: &[NativeMacroDefinition] = &[
     NativeMacroDefinition {
         name: "emit",
         target: "#test_emit",
+        kind: BuiltinMacroKind::Forward,
         min_arity: 0,
         max_arity: usize::MAX,
         format: Some(0),

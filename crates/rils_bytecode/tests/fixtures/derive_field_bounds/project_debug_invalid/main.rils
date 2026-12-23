@@ -1,0 +1,9 @@
+mod model;
+use model::Secret;
+
+#[derive(Debug)]
+struct Envelope {
+    item: Secret,
+}
+
+true

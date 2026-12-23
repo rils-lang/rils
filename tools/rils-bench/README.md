@@ -6,13 +6,40 @@ not add benchmark-only hooks to the runtime. Its Rils workloads live as editable
 function argument. `cases/rils.toml` also declares the directory as an independent Rils project,
 so workspace-wide Analyzer scans do not treat benchmark scripts as modules of the repository root.
 
-Run it from the repository root through the stable Python entry point:
+Run it from the repository root through the `rils-scripts` entry point:
 
 ```console
-python tools/benchmark.py vm-integer-loop
+rils run tools/rils-scripts -- benchmark vm-integer-loop
+rils run tools/rils-scripts -- benchmark --list-scenarios
+rils run tools/rils-scripts -- benchmark --suite 0.5-core --output target/benchmarks/baseline-0.5.json
+rils run tools/rils-scripts -- benchmark --compare target/benchmarks/base.json target/benchmarks/head.json
 ```
 
-`python tools/benchmark.py vm-hash-map-counts --work 1000` runs 1000 read/update pairs
+### 0.5 Benchmark Matrix & Suites
+
+`rils-bench` emits Schema v2 JSON (`min_ns`, `median_ns`, `p95_ns`, `max_ns`, `mean_ns`,
+heap allocation counts/bytes, `median_peak_live_bytes`, OS process `rss_bytes`/`peak_rss_bytes`,
+optional `storage` metrics, and per-phase `phases` for cold-start probes).
+
+Curated suites (`--suite smoke`, `--suite 0.5-core`, `--suite 0.5-full`) cover:
+- **Float arithmetic**: `vm-float-loop`, `vm-float-dot` (`--float-type f32|f64`)
+- **Recursion & deep stacks**: `vm-fib-recursive`, `vm-deep-recursion`
+- **Closures & higher-order callbacks**: `vm-closure-capture`, `vm-hof-callback`, `vm-native-callback`
+- **Collections**: `vm-hash-map-counts`, `vm-hash-map-strings`, `vm-btree-map-ints`,
+  `vm-btree-map-strings`, `vm-btree-set-ints`, `vm-vec-deque`, `vm-binary-heap`, `vm-vec-push`,
+  `vm-record-vec-push`
+- **Recursive tree resident memory**: `vm-recursive-tree` (reports retained heap bytes and traversal time)
+- **Lifecycle & cold start**: `compile-small`, `compile-medium`, `load-record-fields`, `link-host`,
+  `cold-start-probe` (runs fresh subprocesses in suites via `--cold-subprocess` / `--image-file`)
+- **Rust host boundary**: `vm-host-call-scalars`, `vm-host-call-strings`, `host-call-script-loop`
+
+For Analyzer latency and resident memory on multi-module workspaces:
+
+```console
+python tools/benchmark-analyzer.py --executable target/release/rils-analyzer --label baseline --include-large --large-modules 60
+```
+
+`rils run tools/rils-scripts -- benchmark vm-hash-map-counts --work 1000` runs 1000 read/update pairs
 over 100 integer keys, then checks the weighted counts (49500). Timed executions reuse
 the compiled module and build a fresh map on every iteration.
 
@@ -26,7 +53,7 @@ from 741.3 to 14.7 ms. These are medians of five executions of the same stripped
 image after one warmup. Doubling the record count from 1,000 to 2,000 increased
 time 2.2 times in the updated VM, compared with 3.9 times at the baseline.
 
-`python tools/benchmark.py vm-record-borrows --work 2000` calls a script function
+`rils run tools/rils-scripts -- benchmark vm-record-borrows --work 2000` calls a script function
 with `&mut Counter<i32>` and `&i32` on each iteration and checks the final field
 value. It runs a stripped image. Use `vm-hash-map-counts` and
 `vm-native-iterator-returns` to measure reference creation during standard-library calls.
@@ -44,7 +71,7 @@ per binary in alternating batches. Allocation counts were measured separately.
 count workloads expect 5 items per round and the length workloads expect 26 bytes.
 
 ```console
-python tools/benchmark.py vm-string-split --split-operation for-len --work 10000
+rils run tools/rils-scripts -- benchmark vm-string-split --split-operation for-len --work 10000
 ```
 
 On Windows x64, two release VMs ran identical stripped images with 10,000
@@ -65,7 +92,7 @@ polls can reuse three empty declaration maps and each of the 50,000 yielded item
 out of its Option without a temporary move-state table. The explicit count
 loop only tests the tag with `Some(_)`.
 
-The external `string_split.rilbc` runs the loop at script scope. Its median
+The external `string_split.rilsbc` runs the loop at script scope. Its median
 fell from 130.59 to 102.23 ms and cumulative allocated bytes from 232.48 to
 166.68 MB. All runs returned 260,000. Peak live allocation rose by less than
 1 KiB in the create and count controls and fell by about 1 KiB in the length controls.
@@ -84,17 +111,17 @@ samples. These inclusive stack counts overlap.
 Measure the fixed public bytecode-call cost before evaluating loop changes:
 
 ```console
-python tools/benchmark.py vm-empty-call
+rils run tools/rils-scripts -- benchmark vm-empty-call
 ```
 
 Compare the supported counter integer types with the same workload:
 
 ```console
-python tools/benchmark.py vm-counter-loop --integer-type i32
-python tools/benchmark.py vm-counter-loop --integer-type u32
-python tools/benchmark.py vm-counter-loop --integer-type i64
-python tools/benchmark.py vm-counter-loop --integer-type u64
-python tools/benchmark.py vm-counter-loop --integer-type usize
+rils run tools/rils-scripts -- benchmark vm-counter-loop --integer-type i32
+rils run tools/rils-scripts -- benchmark vm-counter-loop --integer-type u32
+rils run tools/rils-scripts -- benchmark vm-counter-loop --integer-type i64
+rils run tools/rils-scripts -- benchmark vm-counter-loop --integer-type u64
+rils run tools/rils-scripts -- benchmark vm-counter-loop --integer-type usize
 ```
 
 The tool emits one JSON record containing wall-clock and allocation metrics. The Python wrapper
@@ -122,17 +149,17 @@ in `i8`. `vm-mixed-family-loop` runs the same loop with a user-defined record an
 the function and reads both at the end. Each sample checks its result against Rust.
 
 ```console
-python tools/benchmark.py vm-family-loop --integer-type i8 --work 1000000
-python tools/benchmark.py vm-mixed-family-loop --integer-type i8 --work 1000000
+rils run tools/rils-scripts -- benchmark vm-family-loop --integer-type i8 --work 1000000
+rils run tools/rils-scripts -- benchmark vm-mixed-family-loop --integer-type i8 --work 1000000
 ```
 
 ### Record construction, field reads and symbol stripping
 
 ```console
-python tools/benchmark.py vm-record-fields --work 10000 --warmups 3 --iterations 9
-python tools/benchmark.py vm-record-fields-stripped --work 10000 --warmups 3 --iterations 9
-python tools/benchmark.py load-record-fields --work 10000 --warmups 3 --iterations 9
-python tools/benchmark.py load-record-fields-stripped --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark vm-record-fields --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark vm-record-fields-stripped --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark load-record-fields --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark load-record-fields-stripped --work 10000 --warmups 3 --iterations 9
 ```
 
 Each loop iteration reads two fields from the previous `Point`, constructs its replacement
@@ -154,8 +181,8 @@ struct. Each iteration rejects one arm on a literal, then reads a field bound
 out of declaration order in the next arm. Both check the sum against the loop count.
 
 ```console
-python tools/benchmark.py ast-record-match --work 10000 --warmups 3 --iterations 9
-python tools/benchmark.py vm-record-match --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark ast-record-match --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark vm-record-match --work 10000 --warmups 3 --iterations 9
 ```
 
 The variant-pattern workload matches a borrowed `Option<Event>`. Each iteration tries a unit
@@ -164,9 +191,9 @@ check that the returned sum equals the iteration count. VM runs load the full or
 image before timing, and report its serialized size in `image_bytes`.
 
 ```console
-python tools/benchmark.py ast-variant-match --work 10000 --warmups 3 --iterations 9
-python tools/benchmark.py vm-variant-match --work 10000 --warmups 3 --iterations 9
-python tools/benchmark.py vm-variant-match-stripped --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark ast-variant-match --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark vm-variant-match --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark vm-variant-match-stripped --work 10000 --warmups 3 --iterations 9
 ```
 
 The 2026-11-26 Windows x86-64 release comparison used the same workload on `34f29b92`
@@ -185,7 +212,7 @@ first field with zero and takes the fallback arm. `vm-variant-bind` binds and re
 Each function checks that the final sum equals the requested work.
 
 ```console
-python tools/benchmark.py vm-variant-miss --work 10000 --warmups 2 --iterations 7
+rils run tools/rils-scripts -- benchmark vm-variant-miss --work 10000 --warmups 2 --iterations 7
 ```
 
 The read-only probe comparison used the runtime at `17dc1083` as its baseline on Windows x86-64.
@@ -220,8 +247,8 @@ initialization and process startup are outside the measurement; the public bytec
 verification, linking and frame setup remain included.
 
 ```console
-python tools/benchmark.py vm-modular-loop --work 10000 --warmups 3 --iterations 11
-python tools/benchmark.py vm-modular-loop --work 1000000 --warmups 3 --iterations 11
+rils run tools/rils-scripts -- benchmark vm-modular-loop --work 10000 --warmups 3 --iterations 11
+rils run tools/rils-scripts -- benchmark vm-modular-loop --work 1000000 --warmups 3 --iterations 11
 ```
 
 Compare allocation counts as well as time. Numeric codec selection is generated from the
@@ -230,14 +257,13 @@ numbers should not allocate per iteration. Run both `--work 1000` and `--work 10
 distinguish fixed call allocations from loop-dependent allocations. Keep a separate subprocess
 benchmark when evaluating CLI startup; its total elapsed time is not pure VM execution time.
 
-Numeric operations bind their native result constructors from the stdlib family declaration.
-Exact Rust payloads use a checked direct read; composed or projected operands retain the
-general input mapping. This avoids the per-result output-plan lookup and DynamicValue
-round trip. Verified integers use slots of their own width, booleans use one byte and unit
-requires no payload. Slots used by references, projected objects and native calls can coexist
-with compact arithmetic. Both paths call the same stdlib arithmetic implementation.
+In 0.5.0, the bytecode VM executes on a unified zero-`Value` linear slab stack frame with
+16-byte compact `VmOp` instructions, superinstruction fusion, 24-byte SSO `VmString`, and
+3-tier `CallNativeRaw` static native stubs (no `DynamicValue` round-trip in hot paths).
 Use `vm-modular-loop` for the original i32 workload, `vm-record-read` for field reads in the
 loop, and `vm-native-len` for repeated native calls.
+
+Historical pre-0.5 (v8 compact-frame) reference observations:
 
 On 2026-11-27 the Windows release CLI ran the same million-iteration v8 image in
 747.9 ms on `5004246b` and 56.9 ms with compact frames. These are medians of seven
@@ -297,8 +323,8 @@ and frame setup from per-iteration execution cost.
 Measure a single borrowed native method with the same image in both phases.
 
 ```console
-python tools/benchmark.py vm-native-len --work 10000 --warmups 3 --iterations 9
-python tools/benchmark.py load-native-len --work 10 --warmups 3 --iterations 21
+rils run tools/rils-scripts -- benchmark vm-native-len --work 10000 --warmups 3 --iterations 9
+rils run tools/rils-scripts -- benchmark load-native-len --work 10 --warmups 3 --iterations 21
 ```
 
 `vm-native-len` loads the image once and checks `"x".len()` on every loop iteration.
@@ -315,9 +341,9 @@ prelinked build, with three warmups and nine execution or 31 load samples per ba
 Native method return conversion has three VM workloads:
 
 ```console
-python tools/benchmark.py vm-native-number-returns --work 1000
-python tools/benchmark.py vm-native-string-returns --work 1000
-python tools/benchmark.py vm-native-iterator-returns --work 1000
+rils run tools/rils-scripts -- benchmark vm-native-number-returns --work 1000
+rils run tools/rils-scripts -- benchmark vm-native-string-returns --work 1000
+rils run tools/rils-scripts -- benchmark vm-native-iterator-returns --work 1000
 ```
 
 The number case calls `overflowing_add` and `checked_add`, exercising a tuple,
@@ -331,9 +357,9 @@ including loop/control overhead, rather than isolated converter timings.
 The complete iterator path also has an explicit source/call matrix:
 
 ```console
-python tools/benchmark.py vm-iterator-next --iterator-source borrowed-vec --iterator-call next --work 1000
-python tools/benchmark.py vm-iterator-next --iterator-source borrowed-map --iterator-call for --work 1000
-python tools/benchmark.py ast-iterator-next --iterator-source borrowed-vec --iterator-call for --work 100
+rils run tools/rils-scripts -- benchmark vm-iterator-next --iterator-source borrowed-vec --iterator-call next --work 1000
+rils run tools/rils-scripts -- benchmark vm-iterator-next --iterator-source borrowed-map --iterator-call for --work 1000
+rils run tools/rils-scripts -- benchmark ast-iterator-next --iterator-source borrowed-vec --iterator-call for --work 100
 ```
 
 `--iterator-source` accepts `owned-vec`, `borrowed-vec`, `borrowed-map`,
@@ -456,10 +482,10 @@ performance thresholds. Raw JSON and hashes are in ignored
 Native continuous storage can be measured independently of script dispatch:
 
 ```console
-python tools/benchmark.py sequence-build --work 10000
-python tools/benchmark.py sequence-index --work 10000
-python tools/benchmark.py sequence-mutate --work 10000
-python tools/benchmark.py sequence-into-iter --work 10000
+rils run tools/rils-scripts -- benchmark sequence-build --work 10000
+rils run tools/rils-scripts -- benchmark sequence-index --work 10000
+rils run tools/rils-scripts -- benchmark sequence-mutate --work 10000
+rils run tools/rils-scripts -- benchmark sequence-into-iter --work 10000
 ```
 
 These scenarios use `i32`; `--work` is the number of elements. Build includes construction
@@ -484,10 +510,10 @@ not a performance release threshold. Avoid running tests/builds during timed sam
 The fixed cost of empty containers has a separate workload:
 
 ```console
-python tools/benchmark.py sequence-empty-headers --work 10000
-python tools/benchmark.py sequence-build --work 1
-python tools/benchmark.py sequence-build --work 4
-python tools/benchmark.py sequence-build --work 17
+rils run tools/rils-scripts -- benchmark sequence-empty-headers --work 10000
+rils run tools/rils-scripts -- benchmark sequence-build --work 1
+rils run tools/rils-scripts -- benchmark sequence-build --work 4
+rils run tools/rils-scripts -- benchmark sequence-build --work 17
 ```
 
 `sequence-empty-headers` builds an inline array of empty sequence headers. Its work count is
@@ -504,9 +530,9 @@ base commit does not identify the two different working-tree implementations.
 Borrowed reads and writes can be compared across arrays, sequences and nested record fields:
 
 ```console
-python tools/benchmark.py storage-projection-read --work 10000 --projection-storage sequence --projection-depth 0
-python tools/benchmark.py storage-projection-write --work 10000 --projection-storage sequence --projection-depth 3
-python tools/benchmark.py storage-projection-read --work 10000 --projection-storage array --projection-depth 8
+rils run tools/rils-scripts -- benchmark storage-projection-read --work 10000 --projection-storage sequence --projection-depth 0
+rils run tools/rils-scripts -- benchmark storage-projection-write --work 10000 --projection-storage sequence --projection-depth 3
+rils run tools/rils-scripts -- benchmark storage-projection-read --work 10000 --projection-storage array --projection-depth 8
 ```
 
 Both projection scenarios prepare storage outside the timed samples. `--projection-depth`

@@ -9,17 +9,25 @@ pub(crate) fn block(block: &mut Block, bindings: &HashMap<String, Type>) {
             Stmt::Let {
                 type_annotation,
                 initializer,
+                else_branch,
                 ..
             } => {
                 if let Some(ty) = type_annotation {
                     *ty = ty.substitute(bindings);
                 }
                 expression(initializer, bindings);
+                if let Some(else_branch) = else_branch {
+                    self::block(else_branch, bindings);
+                }
             }
             Stmt::While {
                 condition, body, ..
             } => {
                 expression(condition, bindings);
+                self::block(body, bindings);
+            }
+            Stmt::WhileLet { value, body, .. } => {
+                expression(value, bindings);
                 self::block(body, bindings);
             }
             Stmt::For { iterable, body, .. } => {
@@ -53,7 +61,14 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
                 *ty = ty.substitute(bindings);
             }
         }
-        Expr::GenericPath { arguments, .. } => {
+        Expr::GenericPath {
+            owner_arguments,
+            arguments,
+            ..
+        } => {
+            for ty in owner_arguments {
+                *ty = ty.substitute(bindings);
+            }
             for ty in arguments {
                 *ty = ty.substitute(bindings);
             }
@@ -64,8 +79,15 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
             *target = target.substitute(bindings);
             expression(operand, bindings);
         }
-        Expr::Member { object, .. }
-        | Expr::Try {
+        Expr::Member {
+            object, arguments, ..
+        } => {
+            expression(object, bindings);
+            for ty in arguments {
+                *ty = ty.substitute(bindings);
+            }
+        }
+        Expr::Try {
             operand: object, ..
         }
         | Expr::Borrow { target: object, .. }
@@ -132,11 +154,42 @@ fn expression(expr: &mut Expr, bindings: &HashMap<String, Type>) {
                 expression(branch, bindings);
             }
         }
+        Expr::IfLet {
+            value,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            expression(value, bindings);
+            block(then_branch, bindings);
+            if let Some(branch) = else_branch {
+                expression(branch, bindings);
+            }
+        }
         Expr::Match { value, arms, .. } => {
             expression(value, bindings);
             for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    expression(guard, bindings);
+                }
                 expression(&mut arm.expression, bindings);
             }
+        }
+        Expr::Closure {
+            parameters,
+            return_type,
+            body,
+            ..
+        } => {
+            for parameter in parameters {
+                if let Some(ty) = &mut parameter.type_annotation {
+                    *ty = ty.substitute(bindings);
+                }
+            }
+            if let Some(ret) = return_type {
+                *ret = ret.substitute(bindings);
+            }
+            block(body, bindings);
         }
         Expr::Block(body) => block(body, bindings),
         Expr::Literal { .. } | Expr::Variable { .. } | Expr::Path { .. } => {}

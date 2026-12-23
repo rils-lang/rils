@@ -21,7 +21,7 @@ fn run() -> bool {
     let qualified: Option<i32> = Option::Some(8);
     let imported: Option<i32> = Present(9);
     let success: Result<i32, string> = Success(10);
-    let failure: Result<i32, string> = Failure("error");
+    let failure: Result<i32, string> = Failure("error".to_string());
     let absent: Option<i32> = Absent;
     let qualified_absent: Option<()> = Option::None;
     let unit_present: Option<()> = Some(());

@@ -12,6 +12,12 @@ enum ClonePlan {
     Some(Rc<DynamicLayout>, Rc<DynamicLayout>),
     Variant(Rc<DynamicLayout>, usize, Rc<DynamicLayout>),
     Record(Rc<DynamicLayout>, Vec<Rc<DynamicLayout>>),
+    Sequence(
+        Rc<DynamicLayout>,
+        usize,
+        Rc<DynamicLayout>,
+        rils_value::SequenceIteratorLease,
+    ),
 }
 
 /// Context implementation of the standard `Clone::clone` declaration.
@@ -33,8 +39,16 @@ pub fn clone_value<C: NativeCallContext>(
     let receiver = context.shared_reference_once(value)?;
     let is_reference = context.read_once(&receiver, |read| {
         Ok(match read {
-            NativeRead::View(view) => matches!(view.layout()?.rils_type(), Type::Reference { .. }),
-            NativeRead::Leaf(leaf) => matches!(leaf.rils_type(), Type::Reference { .. }),
+            NativeRead::View(view) => {
+                matches!(
+                    view.layout()?.rils_type(),
+                    Type::Reference { mutable: false, .. }
+                )
+            }
+            NativeRead::Leaf(leaf) => {
+                matches!(leaf.rils_type(), Type::Reference { mutable: false, .. })
+            }
+            NativeRead::Str(_) => true,
             NativeRead::Host(_) => false,
         })
     })?;
@@ -49,7 +63,7 @@ pub fn clone_value<C: NativeCallContext>(
         return Ok(cloned);
     }
     let plan = context.read_once(&receiver, |read| match read {
-        NativeRead::Leaf(_) | NativeRead::Host(_) => Ok(ClonePlan::Leaf),
+        NativeRead::Leaf(_) | NativeRead::Str(_) | NativeRead::Host(_) => Ok(ClonePlan::Leaf),
         NativeRead::View(view) => {
             let layout = view.layout()?;
             if layout.is_rust_value() {
@@ -84,6 +98,21 @@ pub fn clone_value<C: NativeCallContext>(
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(ClonePlan::Record(layout, fields))
                 }
+                Type::Named { .. } if layout.is_sequence() => {
+                    let item = layout.sequence_item()?.clone();
+                    let len = view.sequence_len()?;
+                    let lease = view.sequence_borrows()?.begin_iteration()?;
+                    Ok(ClonePlan::Sequence(layout, len, item, lease))
+                }
+                Type::Named { .. } if layout.is_variant() && layout.is_copy() => {
+                    let index = view.variant_index()?;
+                    let item = layout
+                        .variant_alternatives()
+                        .and_then(|items| items.get(index).cloned())
+                        .ok_or("variant has no active alternative layout")?
+                        .clone();
+                    Ok(ClonePlan::Variant(layout, index, item))
+                }
                 Type::Named { .. } if layout.record_fields().is_some() || layout.is_variant() => {
                     Err(format!(
                         "{} has no declared Clone implementation",
@@ -117,6 +146,15 @@ pub fn clone_value<C: NativeCallContext>(
                 result.push(context.encode_owned(cloned, field)?);
             }
             context.publish(DynamicValue::record(layout, result)?)
+        }
+        ClonePlan::Sequence(layout, len, item, _lease) => {
+            let mut result = Vec::with_capacity(len);
+            for index in 0..len {
+                let child = context.project(&receiver, DynamicPathStep::Index(index))?;
+                let cloned = clone_value(context, &child)?;
+                result.push(context.encode_owned(cloned, item.clone())?);
+            }
+            context.publish(DynamicValue::sequence(layout, result)?)
         }
     }
 }

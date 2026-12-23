@@ -4,7 +4,7 @@ This extension provides syntax highlighting and language intelligence through
 `rils-analyzer`. Published platform-specific VSIX packages include the matching
 Analyzer executable, so users do not need to install it separately.
 
-Version 0.4 follows the Rils 0.4 language version. Its TextMate grammar covers
+Version 0.5 follows the Rils 0.5 language version. Its TextMate grammar covers
 the implemented declarations, generics and trait bounds, trait implementations,
 nominal types and variants, pattern matching, function types, and function-like
 macro syntax. It also highlights ownership operations and local `&T`/`&mut T`
@@ -28,12 +28,12 @@ Definite semantic failures are errors; unreachable statements and match arms are
 
 ## Host Manifest and completion
 
-Set `rils.hostManifest.path` to a verified binary `.rilhm` file, using either an absolute path or a path relative
+Set `rils.hostManifest.path` to a verified binary `.rilshm` file, using either an absolute path or a path relative
 to the workspace folder. When the setting is empty, the Analyzer reads `[host].manifest` from `rils.toml`, then
 checks conventional names at the project and configured script roots. Settings and manifest changes reload
 the affected host environments without requiring a window reload.
 
-The project convention is `.rils/manifest/**/*.rilhm`. Every fragment is verified and merged into one logical
+The project convention is `.rils/manifest/**/*.rilshm`. Every fragment is verified and merged into one logical
 contract per project; an explicitly configured `rils.hostManifest.path` overrides only the project at that
 workspace folder, not nested or unrelated projects. Nested projects use their own `rils.toml`. Host names and
 signatures can differ between projects. Loose files and the shared standard library do not inherit these contracts.
@@ -54,7 +54,7 @@ Unqualified completion also offers visible local variables and parameters, funct
 enum variants, macros, and language keywords. Receiver completion includes struct and enum fields alongside
 methods, with `:`, `.`, `::`, `#`, `!`, and whitespace trigger characters enabled for the Rils language.
 
-Changes to `.rilhm` and `rils.toml` inside workspace folders, plus explicitly configured external Manifest files,
+Changes to `.rilshm` and `rils.toml` inside workspace folders, plus explicitly configured external Manifest files,
 are watched by the extension. The Analyzer rediscovers manifests and republishes diagnostics. Malformed replacements
 keep that project's previous valid contract and show an error; other projects still update. Files outside the
 workspace referenced only by `rils.toml` require an explicit refresh notification or an Analyzer restart.
@@ -65,7 +65,7 @@ for the scoped LSP configuration and migration from the old global `hostManifest
 Generate the runtime manifest explicitly from a JSON tool input when needed:
 
 ```console
-rils host-manifest compile host-contract.json -o rils-host.rilhm
+rils host-manifest compile host-contract.json -o rils-host.rilshm
 ```
 
 ## Development
@@ -73,7 +73,7 @@ rils host-manifest compile host-contract.json -o rils-host.rilhm
 To validate and package the extension into `dist/` from the repository root:
 
 ```console
-python tools/release-vscode.py
+rils run tools/rils-scripts -- release-vscode
 ```
 
 The script detects the current platform by default. Pass a supported VS Code
@@ -88,7 +88,7 @@ metadata in a temporary directory, does not publish the package, and writes the
 VSIX to `dist/` as usual:
 
 ```console
-python tools/release-vscode.py --allow-dirty --skip-install --preview-version 0.4.0-preview.0
+rils run tools/rils-scripts -- release-vscode --allow-dirty --skip-install --preview-version 0.5.0-preview.0
 ```
 
 Use a numeric preview suffix when publishing several local builds so VS Code can

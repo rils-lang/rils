@@ -128,6 +128,23 @@ impl DeclarationTypeResolver {
                     arguments: children(arguments, visiting),
                 }
             }
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => Type::ConstrainedTrait {
+                name: name.clone(),
+                arguments: children(arguments, visiting),
+                bindings: bindings
+                    .iter()
+                    .map(|(item, ty)| {
+                        (
+                            item.clone(),
+                            self.qualify_projections_inner(ty, bounds, module, visiting),
+                        )
+                    })
+                    .collect(),
+            },
             Type::Option(inner) => Type::Option(child(inner, visiting)),
             Type::Result(ok, error) => Type::Result(child(ok, visiting), child(error, visiting)),
             Type::Tuple(items) => Type::Tuple(children(items, visiting)),

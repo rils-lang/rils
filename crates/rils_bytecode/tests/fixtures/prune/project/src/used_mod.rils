@@ -1,0 +1,46 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LivePoint {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl LivePoint {
+    pub fn sum(&self) -> i32 {
+        self.x + self.y
+    }
+}
+
+pub struct LiveRange {
+    cur: i32,
+    end: i32,
+}
+
+impl LiveRange {
+    pub fn new(start: i32, end: i32) -> LiveRange {
+        LiveRange {
+            cur: start,
+            end: end,
+        }
+    }
+}
+
+impl Iterator for LiveRange {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        if self.cur < self.end {
+            let v = self.cur;
+            self.cur = self.cur + 1;
+            Some(v)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn make_adder(base: i32) -> fn(i32) -> i32 {
+    fn add(v: i32) -> i32 {
+        v + base
+    }
+    add
+}

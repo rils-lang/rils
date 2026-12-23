@@ -46,16 +46,12 @@ pub struct Client {
     next: i32,
 }
 impl Client {
-    pub fn start(params: Value, sysroot: Option<&std::path::Path>) -> Self {
+    pub fn start(params: Value, _unused: Option<&std::path::Path>) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rils-analyzer"));
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        command.env_remove("RILS_SYSROOT");
-        if let Some(root) = sysroot {
-            command.env("RILS_SYSROOT", root);
-        }
         let mut child = command.spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();

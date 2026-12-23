@@ -199,3 +199,133 @@ fn boolean<C: NativeCallContext>(
 map_query!(map_remove, remove, option);
 map_query!(map_contains, contains_key, boolean);
 map_query!(map_get_cloned, get_cloned, option);
+
+pub fn map_get<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| "missing receiver".to_owned())?;
+    let key = arguments.next().ok_or_else(|| "missing key".to_owned())?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_ref(context, &owner, schema, 1, false, slot)
+}
+
+pub fn map_get_mut<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| "missing receiver".to_owned())?;
+    let key = arguments.next().ok_or_else(|| "missing key".to_owned())?;
+    let _ = context.mutable_reference(&owner)?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_ref(context, &owner, schema, 1, true, slot)
+}
+
+pub fn map_get_key_value<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let mut arguments = arguments.into_iter();
+    let owner = arguments
+        .next()
+        .ok_or_else(|| "missing receiver".to_owned())?;
+    let key = arguments.next().ok_or_else(|| "missing key".to_owned())?;
+    let slot = super::lookup_slot(context, &owner, schema, &key)?;
+    super::super::lookup::publish_option_key_value_ref(context, &owner, schema, slot)
+}
+
+const HASH_MAP_SCHEMA: EntrySchema = EntrySchema {
+    target: None,
+    owner: "HashMap",
+    parameters: 2,
+    entry: crate::storage::EntryShape::Tuple(&[
+        crate::storage::EntryShape::Parameter(0),
+        crate::storage::EntryShape::Parameter(1),
+    ]),
+};
+
+impl<C: NativeCallContext> HashAccess<'_, C> {
+    fn map_equal(&self, other: &Self) -> Result<bool, C::Error> {
+        let _left_lease = self.lease()?;
+        let _right_lease = other.lease()?;
+        let (left_len, left_layout) = self.sequence()?;
+        let (right_len, right_layout) = other.sequence()?;
+        if !left_layout.compatible_with(&right_layout) {
+            return Err("map operands have different native layouts"
+                .to_owned()
+                .into());
+        }
+        if left_len != right_len {
+            return Ok(false);
+        }
+        for index in 0..left_len {
+            let key = self.parameter(index, 0)?;
+            let Some(other_slot) = other.position(&key)?.slot else {
+                return Ok(false);
+            };
+            let left_value = self.parameter(index, 1)?;
+            let right_value = other.parameter(other_slot, 1)?;
+            if !crate::stdlib::comparison::context::test_partial_equal(
+                &mut **self.context.borrow_mut(),
+                &left_value,
+                &right_value,
+                false,
+            )? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+pub fn map_equal_values<C: NativeCallContext>(
+    context: &mut C,
+    left: &C::Value,
+    right: &C::Value,
+) -> Result<bool, C::Error> {
+    let shared = Rc::new(RefCell::new(&mut *context));
+    let a = HashAccess {
+        context: shared.clone(),
+        owner: left,
+        schema: &HASH_MAP_SCHEMA,
+    };
+    let b = HashAccess {
+        context: shared.clone(),
+        owner: right,
+        schema: &HASH_MAP_SCHEMA,
+    };
+    a.map_equal(&b)
+}
+
+pub fn map_eq<C: NativeCallContext>(
+    context: &mut C,
+    arguments: Vec<C::Value>,
+    schema: &EntrySchema,
+) -> Result<C::Value, C::Error> {
+    let [left, right]: [C::Value; 2] = arguments
+        .try_into()
+        .map_err(|_| String::from("map equality expects two arguments"))?;
+    let shared = Rc::new(RefCell::new(&mut *context));
+    let a = HashAccess {
+        context: shared.clone(),
+        owner: &left,
+        schema,
+    };
+    let b = HashAccess {
+        context: shared.clone(),
+        owner: &right,
+        schema,
+    };
+    let result = a.map_equal(&b)?;
+    drop(shared);
+    publish_bool(context, result)
+}

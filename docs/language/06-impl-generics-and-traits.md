@@ -80,8 +80,9 @@ println!("{}", point.length_squared());
 - `&self` 和 `&mut self` 由方法调用自动借用，`&mut self` 要求实例绑定可变。
 - 方法不能和 struct 字段或 enum variant 同名。
 - 可以存在多个 `impl Type { ... }`，但不能重复定义方法。
+- 固有 `impl` 中的方法与关联函数支持 Rust 风格可见性修饰符（`pub`、`pub(crate)`、`pub(super)`、`pub(self)`、`pub(in 路径)`）；未写修饰符时默认仅在声明所在模块及其子模块可见。trait 声明与 trait `impl` 内的项禁止添加可见性修饰符，始终继承对应 trait 与目标类型的可见性。
 
-暂不支持关联常量和可见性修饰符。
+暂不支持关联常量。
 
 ## 泛型
 
@@ -152,7 +153,7 @@ enum Choice<T = i32, E = bool> { Value(T), Error(E) }
 type Slots<T = i32> = Vec<Slot<T>>;
 
 let number: Slot = Slot { value: 7 }; // Slot<i32>
-let text = Slot { value: "text" };   // 从字段推断 Slot<string>
+let text = Slot { value: "text" };   // 从字段推断 Slot<&str>
 let selected = Choice::<i32>::Value(8); // Choice<i32, bool>
 ```
 
@@ -181,9 +182,9 @@ assert!(!flag && marker == '\0' && factory() == 0);
 
 字节码编译器按具体类型生成并缓存函数实例，递归调用复用相同实例；未使用的模板不写入字节码。无法推断具体类型或递归不断产生新类型时，编译器报告带源码位置的错误。实例化复用普通函数、直接调用和现有字节码格式，不生成机器码，也不改变值的存储布局。
 
-关联函数支持 `Box::<i32>::new(value)`，也可在 `Box::new(value)` 中由实参推导。用户泛型 impl 的关联函数、receiver 方法、绑定方法值和 UFCS 调用共用实例缓存：impl 参数从 owner、receiver、实参或预期返回类型推导，方法参数从实参和预期返回类型推导。具体绑定建立后，`Self::Item`、`T::Item` 和限定 trait 的关联类型投影由共享声明解析；同名投影不静默选择 trait。
+关联函数支持 `Box::<i32>::new(value)`、`Owner::<T>::method::<U>(...)`、`Owner::method::<U>(...)` 与 `Owner::<T>::method(...)`，实例方法同样支持方法级显式类型实参 turbofish（如 `iter.collect::<Vec<i32>>()`、`value.method::<U>(...)`，拒绝空的 `::<>`），也可在 `Box::new(value)` 或带目标类型标注的 `let v: Vec<i32> = (0..4).collect();` 中由实参和预期返回类型推导；跨模块路径、泛型类型别名、trait 方法、`Self::method::<U>` 与关联函数值均遵循同一规则。用户泛型 impl 的关联函数、receiver 方法、绑定方法值和 UFCS 调用共用实例缓存：impl 参数从 owner、receiver、实参或预期返回类型推导，方法参数从显式类型实参、调用实参和预期返回类型推导。具体绑定建立后，`Self::Item`、`T::Item` 和限定 trait 的关联类型投影由共享声明解析；同名投影不静默选择 trait。
 
-捕获局部环境的泛型函数尚未统一接入这套编译期实例化；`Owner::<T>::method::<U>` 的两组显式参数暂不支持。默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
+局部泛型函数在字节码后端同样支持完整单态化与自由变量捕获分析；函数/impl/方法上的默认类型参数、显式生命周期参数和 `where` 暂不支持；引用生命周期由词法作用域自动推导。
 
 具有原生入口的标准库关联方法可以作为函数值保存、传参和返回，解释器与字节码均支持：
 
@@ -193,16 +194,14 @@ let make = Scores::<string>::new;
 let insert = Scores::<string>::insert;
 let query = Scores::<string>::get_cloned;
 let mut scores = make();
-insert(&mut scores, "score", 42);
-let key = "score";
-assert!(query(&scores, &key).unwrap() == 42);
+insert(&mut scores, "score".to_string(), 42);
+assert!(query(&scores, "score").unwrap() == 42);
 ```
 
 receiver 是函数的显式首参数，保留 `self`、`&self`、`&mut self` 的所有权语义；方法的 trait 约束在取得函数值时检查。
 可用函数类型标注补全泛型，例如 `let make: fn() -> Vec<i32> = Vec::new`，
 以及 `let transform: fn(Option<i32>, fn(i32) -> i32) -> Option<i32> = Option::<i32>::map`。
-没有足够类型信息的 `let make = Vec::new` 不能编译为字节码。返回引用仍受词法作用域约束；
-当前前端保守地拒绝在同一作用域的函数值绑定之后引入引用，暂可在子作用域中接收返回的引用。
+没有足够类型信息的 `let make = Vec::new` 不能编译为字节码；返回引用仍受词法作用域约束。
 
 ### Recursive structures and heap indirection
 
@@ -244,9 +243,8 @@ let value: IntBox = Box { value: 42 };
 ```rust
 type Scores<K> = HashMap<K, i32>;
 let mut scores: Scores<string> = Scores::new();
-Scores::insert(&mut scores, "answer", 42);
-let key = "answer";
-let answer = Scores::get_cloned(&scores, &key).unwrap();
+Scores::insert(&mut scores, "answer".to_string(), 42);
+let answer = Scores::get_cloned(&scores, "answer").unwrap();
 ```
 
 也可写 `Scores::<string>::get_cloned(...)`。调用仍须满足目标方法的 trait 约束；例如
@@ -259,7 +257,7 @@ type Number = i8;
 type Count = Number;
 let maximum: Number = Count::MAX;
 let bits: u32 = Count::BITS;
-let convert: fn(i32) -> Result<Number, string> = Count::try_from;
+let convert: fn(i32) -> Result<Number, core::num::TryFromIntError> = Count::try_from;
 let sum = Count::add(2i8, 3i8);
 assert!(maximum == 127i8 && bits == 8u32 && convert(4).unwrap() == 4i8 && sum == 5i8);
 ```
@@ -274,7 +272,7 @@ Trait 声明一组必须实现的方法签名：
 
 ```rust
 trait Describe {
-    fn describe(self) -> string;
+    fn describe(self) -> &str;
 }
 
 trait Duplicate {
@@ -312,6 +310,32 @@ trait IntoIterator {
     type Item;
     type IntoIter;
     fn into_iter(self) -> Self::IntoIter;
+}
+
+trait From<T> {
+    fn from(value: T) -> Self;
+}
+
+trait Into<T> {
+    fn into(self) -> T;
+}
+
+trait TryFrom<T> {
+    type Error;
+    fn try_from(value: T) -> Result<Self, Self::Error>;
+}
+
+trait TryInto<T> {
+    type Error;
+    fn try_into(self) -> Result<T, Self::Error>;
+}
+
+trait FromIterator<A> {
+    fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Self;
+}
+
+trait Extend<A> {
+    fn extend<I: IntoIterator<Item = A>>(&mut self, iter: I);
 }
 ```
 
@@ -409,11 +433,15 @@ struct 和 enum 可使用 `#[derive(PartialEq, Eq, Hash)]` 作为 `HashMap` 的�
 字段约束；浮点数和引用不能满足 `Eq` / `Hash`。`Hash` 和 `Eq` 必须同时存在才能用作哈希键；
 哈希集合使用用户定义的 `Hash` 与 `PartialEq`；相等的键必须产生相同的哈希。
 `Hash::hash<H: Hasher>(&self, state: &mut H)` 可向哈希状态写入数据；
-`core::hash::Hasher` 目前提供 `write(&mut self, bytes: &[u8])` 和 `finish(&self) -> u64`，
-`core::hash::DefaultHasher::new()` 创建标准哈希状态，用户也可自行实现 `Hasher`。
-派生 Hash 会按字段调用对应实现，枚举还会写入变体标识。组合类型中的用户 `Hash::hash` 也会按具体
-`Hasher` 类型调用对应实现；解释器、VM 和加载后的字节码采用相同语义。不应依赖哈希结果跨版本保持不变。
-组合原生值当前请使用 `<Type as Hash>::hash(&value, &mut state)`；`value.hash(&mut state)` 尚未接通。
+`core::hash::Hasher` 以 `write(&mut self, bytes: &[u8])` 和 `finish(&self) -> u64` 为必需方法，并提供
+14 个与 Rust 标准库对齐的默认方法：`write_u8` / `write_u16` / `write_u32` / `write_u64` / `write_u128` / `write_usize`、
+`write_i8` / `write_i16` / `write_i32` / `write_i64` / `write_i128` / `write_isize`、`write_length_prefix(&mut self, len: usize)`
+与 `write_str(&mut self, s: &str)`（`&string` 可自动强制为 `&str`）。
+`core::hash::DefaultHasher::new()` 创建标准哈希状态，用户也可自行实现 `Hasher`（只需实现 `finish` 与 `write`，其余默认方法均可继承或按需重写：
+`write_u*` 默认按本机字节序调用 `write`，`write_i*` 按二进制补码位模式委托给对应 `write_u*`，
+`write_length_prefix` 委托给 `write_usize`，`write_str` 依次调用 `write(s.as_bytes())` 与 `write_u8(0xff)`）。
+派生 `Hash` 与内建类型的 `Hash::hash` 会按字段及具体 `Hasher` 类型分派到对应 `write_*` 实现，枚举还会写入变体标识；
+支持 `h.write_*`、`Hasher::write_*`、`<T as Hasher>::write_*`、`T::write_*` 与泛型约束 `H::write_*` 调用，解释器、VM 和加载后的字节码采用相同语义。不应依赖哈希结果跨版本保持不变。
 `BitFlags` 只由宿主 manifest 中标记为 flags 的 enum 自动实现；脚本 enum 当前没有位值语义，不能派生或手写实现该 trait。
 整数类型实现 `Clone`、`Copy`、`Default`、`Eq`、`Hash`；浮点类型实现 `Clone`、`Copy`、`Default`，
 但不实现 `Eq`、`Hash`；`string` 实现 `Clone`、`Default`、`Eq`、`Hash`，不实现 `Copy`。
@@ -427,7 +455,7 @@ struct Point {
 }
 
 impl Describe for Point {
-    fn describe(self) -> string {
+    fn describe(self) -> &str {
         "point"
     }
 }
@@ -575,7 +603,7 @@ Left::value(&both);
 泛型参数支持一个或多个 trait bound：
 
 ```rust
-fn describe<T: Describe>(value: T) -> string {
+fn describe<T: Describe>(value: T) -> &str {
     value.describe()
 }
 
@@ -588,7 +616,7 @@ Struct、enum、函数、固有 impl 和方法的泛型参数都可以带 bound�
 
 ```rust
 impl<T> Describe for Wrapper<T> {
-    fn describe(self) -> string {
+    fn describe(self) -> &str {
         "wrapper"
     }
 }
@@ -626,6 +654,34 @@ impl<T: Clone> Clone for Wrapper<T> {
 显式实现 `IntoIterator` 时需声明 `Item` 和 `IntoIter`；`IntoIter` 必须实现 `Iterator`，
 且 `Item` 必须与 `IntoIter` 的 `Iterator::Item` 一致。
 
+### 关联类型等式约束与标准转换 / 收集 Trait
+
+Trait bound 支持关联类型等式约束（如 `I: IntoIterator<Item = T>`、`I: Iterator<Item = i32>`），可用于函数、方法、结构体、枚举及 `impl` 的泛型参数，并参与泛型类型参数反向推导与关联类型投影解析：
+
+```rils
+fn collect_all<T, I: Iterator<Item = T>, B: FromIterator<T>>(iter: I) -> B {
+    iter.collect()
+}
+
+struct Pipe<I: Iterator<Item = i32>> {
+    iter: I,
+}
+```
+
+标准库从 `core::convert`（`std::convert` 与 prelude 重导出）提供 `From<T>`、`Into<T>`、`TryFrom<T>` 与 `TryInto<T>`，并内置三项标准 blanket impl：
+
+- `impl<T> From<T> for T`（反身转换，`from(value)` 原样返回）
+- `impl<T, U: From<T>> Into<U> for T`（实现 `From<T> for U` 自动获得 `T::into() -> U`）
+- `impl<T, U: TryFrom<T>> TryInto<U> for T`（`type Error = <U as TryFrom<T>>::Error`，自动获得 `T::try_into() -> Result<U, Error>`）
+
+用户类型通常只需实现 `From` 或 `TryFrom` 即可自动使用 `.into()`、`.try_into()`（配合 `?`）与 `T: Into<U>` / `T: TryInto<U>` 泛型约束；与标准 blanket impl 重叠的实现（例如手写 `impl From<Local> for Local`，或在已有 `From<T> for U` 时再写 `impl Into<U> for T`）会在静态一致性检查阶段拒绝。无法从目标上下文推断类型时（如裸 `let x = 1i32.into();`、`let x = (0..3).collect();`）会在静态检查报错，需要补充类型标注或方法 turbofish。
+
+`core::iter`（`std::iter` 与 prelude 重导出）同时提供 `FromIterator<A>`、`Extend<A>` 与 `Iterator::collect<B: FromIterator<Self::Item>>(self) -> B`。标准库集合、`string`、`Option<T>`、`Box<T>` 与数值类型均已接入上述 trait；自定义类型实现 `FromIterator` / `Extend` 后同样可接入 `.collect::<MyType>()`、`iter.partition::<MyType, _>(...)` 与泛型 `C: Extend<T>`。`core::iter::Sum<A = Self>`（由 `core::iter` 与 `std::iter` 导出、不自动注入 prelude，与 Rust 标准库保持一致）为 14 种内建数值类型提供拥有型与共享借用求和实现（`Sum<T>` 与 `Sum<&T>`），用户类型亦可通过 `use core::iter::Sum;` 实现自定义 `impl Sum` / `impl Sum<T>` 并直接接入 `Iterator::sum`。
+
+`core::str::FromStr`（由 `core::str` 与 `std::str` 导出，不自动注入 prelude）声明关联错误类型 `type Err;` 与 `fn from_str(s: &str) -> Result<Self, Self::Err>;`；标准库已为全部 12 种整数、2 种浮点、`bool`、`char` 与 `string`（`Err = ()`）实现 `FromStr`，用户类型实现 `FromStr` 后可直接配合 `str::parse`（支持 turbofish、期望返回类型推导与 `?`）及 `FromStr::from_str(...)` 使用。
+
+关联类型值（`type Target = str;`）与 trait 约束中的关联类型等式绑定（如 `T: core::ops::Deref<Target = str>`、`T: Deref<Target = [u8]>`）允许绑定 unsized 切片类型 `str` 与 `[T]`；`string` 通过内置 `impl core::ops::Deref for string { type Target = str; ... }` 将只读字符串方法转发统一纳入标准 `Deref` 协议，支持 `&*s`、`Deref::deref(&s)` 与泛型 `T: Deref<Target = str>`，同时保持禁止在值位置解引用 `*s` 或可变借用 `&mut *s` 的 unsized 约束。
+
 Trait 本身也可以声明类型参数，impl 必须给出相同数量的类型实参，方法签名按这些实参检查：
 
 ```rils
@@ -660,9 +716,8 @@ fn invoke<T, F: Fn<(T,), T>>(value: T, callback: F) -> T {
 但不代表泛型参数可以按值复制。函数签名 `fn(...) -> ...` 不包含捕获能力；未知来源不能证明满足 `Fn` 或 `FnMut`，直接调用时仍由实际函数值检查是否已经消费。
 函数值的能力随赋值、返回和字段投影传播；解释器和 VM 还在调用边界检查能力，并共享一次性调用状态以防止别名重复消费。
 
-泛型自由函数和方法自己的 `Fn*` 参数约束支持解释执行、编译及字节码保存加载，复用现有具体类型实例化。
-显式类型实参（例如 `invoke::<i32, fn(i32) -> i32>`）只确定签名，不会移除参数的调用能力要求；保存成函数值后仍在实际调用时检查。
-类型声明、impl 本身以及局部泛型函数的 `Fn*` 约束尚未接入字节码实例化，会返回带源码范围的 `CompileError`。
+泛型自由函数、方法、类型声明（`struct`、`enum`、`type` 别名）以及固有/trait `impl` 级别的 `Fn*` 约束均支持解释执行、编译及字节码保存加载，复用现有具体类型实例化。
+显式类型实参（例如 `invoke::<i32, fn(i32) -> i32>` 或 `BoxedFn::<fn(i32) -> i32>::twice`）只确定签名，不会移除调用能力要求；类型声明与 `impl` 上的 `Fn*` 约束会在构造、别名标注、模式匹配与调用边界统一检查签名和捕获能力，同时拒绝通过借用调用 `FnOnce` 字段。
 普通 trait bound 使用共享声明查询检查。原生回调桥接同时保留 Rust 声明的调用能力要求：
 `core::ops::apply_twice` 要求 `FnMut`，Option/Result 的现有回调方法要求 `FnOnce`。
 直接调用由共享前端检查，函数别名仍在原生入口检查实际能力；检查发生在方法体执行前，不因当前分支未调用回调而省略。
@@ -712,8 +767,6 @@ impl core::fmt::Display for Point {
 
 当前暂不支持：
 
-- 同一类型对同一泛型 trait 的不同类型实参分别实现
-- 泛型 trait 的限定关联类型与带类型实参的 trait UFCS 路径
 - trait 对象和 `dyn Trait`
 - 关联常量
 - `where` 子句
@@ -753,5 +806,5 @@ let value = first([1, 2, 3]);
 ```
 
 当前 const 参数支持范围是数组签名与调用推导，不包含 const 表达式计算、函数体中的 const
-值读取、默认 const 参数或显式 const 实参。`Vec::from` 的导出签名为
-`from<const N: usize>(values: [T; N]) -> Vec<T>`，不再使用 `_` 放宽输入类型。
+值读取、默认 const 参数或显式 const 实参。`Vec::from` 等数组转集合构造统一通过标准库
+`impl<T, const N: usize> From<[T; N]> for Vec<T>` 提供，不再使用 `_` 放宽输入类型。

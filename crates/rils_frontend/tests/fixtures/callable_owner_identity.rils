@@ -1,7 +1,7 @@
 mod custom {
     pub struct HashMap { value: i32 }
     impl HashMap {
-        fn get_cloned(&self, key: &i32) -> Option<i32> { Some(self.value + *key) }
+        pub fn get_cloned(&self, key: &i32) -> Option<i32> { Some(self.value + *key) }
     }
 }
 let declared = custom::HashMap::get_cloned;

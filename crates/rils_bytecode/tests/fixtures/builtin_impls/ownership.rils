@@ -2,7 +2,7 @@ struct Token { text: string }
 impl Clone for Token {
     fn clone(&self) -> Self {
         assert!(false);
-        Token { text: "unexpected clone" }
+        Token { text: "unexpected clone".to_string() }
     }
 }
 struct Once { token: Option<Token> }
@@ -11,7 +11,7 @@ impl Iterator for Once {
     fn next(&mut self) -> Option<Token> { self.token.take() }
 }
 
-let original = Once { token: Some(Token { text: "moved once" }) };
+let original = Once { token: Some(Token { text: "moved once".to_string() }) };
 let converted = original.into_iter();
 let mut final_iterator = <Once as IntoIterator>::into_iter(converted);
 let token = final_iterator.next().unwrap();

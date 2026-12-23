@@ -2,10 +2,10 @@
 
 use super::*;
 
-impl FunctionLowerer<'_> {
+impl<'a> FunctionLowerer<'a> {
     pub(super) fn builtin_impl_value(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
     ) -> Result<Option<HirExpression>, CompileError> {
         let Some(Type::Function {
             parameters: Some(parameters),
@@ -46,7 +46,9 @@ impl FunctionLowerer<'_> {
                 let owner = self.signature_type(&Type::Named {
                     name: owner.join("::"),
                     arguments: match expression {
-                        Expr::GenericPath { arguments, .. } => arguments.clone(),
+                        Expr::GenericPath {
+                            owner_arguments, ..
+                        } => owner_arguments.clone(),
                         _ => Vec::new(),
                     },
                 });
@@ -64,9 +66,43 @@ impl FunctionLowerer<'_> {
             }
             _ => return Ok(None),
         };
-        let Some((implementation, receiver)) =
-            self.declaration_types
-                .builtin_impl_method(&target, required.as_ref(), member)
+        let Some((implementation, receiver)) = self
+            .declaration_types
+            .builtin_impl_method(&target, required.as_ref(), member)
+            .or_else(|| {
+                let candidates = if object.is_some() {
+                    self.declaration_types
+                        .member_call_candidates_with_result(
+                            &target,
+                            member,
+                            &parameters,
+                            Some(&return_type),
+                        )
+                        .into_iter()
+                        .map(|(trait_ty, _)| (target.clone(), trait_ty))
+                        .collect::<Vec<_>>()
+                } else {
+                    self.declaration_types
+                        .associated_trait_call_candidates(
+                            &target,
+                            member,
+                            &parameters,
+                            Some(&return_type),
+                        )
+                        .into_iter()
+                        .map(|(resolved_target, trait_ty, _)| (resolved_target, trait_ty))
+                        .collect::<Vec<_>>()
+                };
+                if let [(resolved_target, trait_ty)] = candidates.as_slice() {
+                    self.declaration_types.builtin_impl_method(
+                        resolved_target,
+                        Some(trait_ty),
+                        member,
+                    )
+                } else {
+                    None
+                }
+            })
         else {
             return Ok(None);
         };
@@ -78,12 +114,14 @@ impl FunctionLowerer<'_> {
             ));
         };
         let mut actual = parameters;
-        let receiver = match receiver {
+        let receiver = receiver.map(|receiver| match receiver {
             rils_builtins::ReceiverMode::Owned => ReceiverMode::Owned,
             rils_builtins::ReceiverMode::Shared => ReceiverMode::Reference { mutable: false },
             rils_builtins::ReceiverMode::Mutable => ReceiverMode::Reference { mutable: true },
-        };
-        if object.is_some() {
+        });
+        if object.is_some()
+            && let Some(receiver) = receiver
+        {
             actual.insert(
                 0,
                 match receiver {
@@ -95,25 +133,33 @@ impl FunctionLowerer<'_> {
                 },
             );
         }
+        let explicit = match expression {
+            Expr::Member { arguments, .. } | Expr::GenericPath { arguments, .. } => {
+                arguments.as_slice()
+            }
+            _ => &[],
+        };
         let function = self.instantiate_function(
             function,
             &actual,
             Some(&return_type),
-            &[],
+            explicit,
             expression.span(),
         )?;
-        Ok(Some(if let Some(object) = object {
-            HirExpression::BindMethod {
-                function,
-                receiver: Box::new(self.method_receiver(object, receiver)?),
-                span: expression.span(),
-            }
-        } else {
-            HirExpression::Function {
-                function,
-                span: expression.span(),
-            }
-        }))
+        Ok(Some(
+            if let (Some(object), Some(receiver)) = (object, receiver) {
+                HirExpression::BindMethod {
+                    function,
+                    receiver: Box::new(self.method_receiver(object, receiver)?),
+                    span: expression.span(),
+                }
+            } else {
+                HirExpression::Function {
+                    function,
+                    span: expression.span(),
+                }
+            },
+        ))
     }
 
     pub(super) fn instantiate_builtin_impls(
@@ -123,16 +169,46 @@ impl FunctionLowerer<'_> {
         implementations: &mut Vec<HirTraitImplementation>,
     ) -> Result<(), CompileError> {
         for declaration in rils_frontend::builtin_impls() {
+            let Some(impl_trait) = &declaration.trait_type else {
+                continue;
+            };
             let mut bindings = HashMap::new();
-            if crate::types::infer_generic_arguments(&declaration.target, target, &mut bindings)
+            let declared_target = self
+                .declaration_types
+                .resolve(&declaration.target, &declaration.module);
+            if crate::types::infer_generic_arguments(&declared_target, target, &mut bindings)
                 .is_err()
             {
                 continue;
             }
             let required = self
                 .declaration_types
-                .resolve(&declaration.trait_type, &declaration.module)
+                .resolve(impl_trait, &declaration.module)
                 .substitute(&bindings);
+            if !required.is_concrete_type() {
+                continue;
+            }
+            let builtin_trait = match &required {
+                Type::Named { name, .. } => {
+                    rils_frontend::standard_library::builtin_trait_name(name)
+                }
+                _ => None,
+            };
+            if matches!(
+                builtin_trait,
+                Some(
+                    "From"
+                        | "Into"
+                        | "TryFrom"
+                        | "TryInto"
+                        | "FromIterator"
+                        | "Extend"
+                        | "Sum"
+                        | "FromStr"
+                )
+            ) {
+                continue;
+            }
             if implementations.iter().any(|entry| {
                 entry.target == target.to_string() && entry.trait_name == required.to_string()
             }) {
@@ -149,9 +225,12 @@ impl FunctionLowerer<'_> {
                 {
                     continue;
                 }
-                let Some(specialized) =
-                    rils_frontend::specialize_builtin_impl(declaration.id, target, &method.name)
-                else {
+                let Some(specialized) = rils_frontend::specialize_builtin_impl(
+                    declaration.id,
+                    target,
+                    Some(&required),
+                    &method.name,
+                ) else {
                     continue;
                 };
                 let name = rils_frontend::builtin_impl_function_name(declaration.id, &method.name);
@@ -167,22 +246,22 @@ impl FunctionLowerer<'_> {
                     .map(|parameter| {
                         parameter
                             .type_annotation
-                            .clone()
+                            .as_ref()
+                            .map(|ty| self.declaration_types.resolve(ty, &declaration.module))
                             .unwrap_or_else(|| target.clone())
                     })
                     .collect::<Vec<_>>();
+                let expected = specialized
+                    .return_type
+                    .as_ref()
+                    .map(|ty| self.declaration_types.resolve(ty, &declaration.module));
                 let span = self
                     .generated
                     .templates
                     .get(&function)
                     .map_or(method.span, |template| template.name_span);
-                let function = self.instantiate_function(
-                    function,
-                    &arguments,
-                    specialized.return_type.as_ref(),
-                    &[],
-                    span,
-                )?;
+                let function =
+                    self.instantiate_function(function, &arguments, expected.as_ref(), &[], span)?;
                 source = span.source;
                 methods.insert(method.name.clone(), function);
                 let trait_name = match &required {

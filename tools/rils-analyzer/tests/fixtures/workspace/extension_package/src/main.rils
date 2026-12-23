@@ -1,0 +1,5 @@
+use ext_calc::wrapper::add_ten;
+
+fn main() -> i32 {
+    add_ten(32)
+}

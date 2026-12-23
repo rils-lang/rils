@@ -1,0 +1,17 @@
+struct Holder<T> {
+    value: T,
+}
+
+impl<T: Copy> Holder<T> {
+    fn read(&self) -> T {
+        self.value
+    }
+}
+
+{
+    let mut value = 1;
+    let holder = Holder { value: &mut value };
+    let alias = holder.read();
+    *alias = 42;
+    value
+}

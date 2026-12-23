@@ -168,6 +168,7 @@ pub enum Type {
     FloatInference(ExprId),
     Char,
     String,
+    Str,
     Tuple(Vec<Type>),
     Array {
         element: Box<Type>,
@@ -194,6 +195,13 @@ pub enum Type {
     Named {
         name: String,
         arguments: Vec<Type>,
+    },
+    /// A trait bound carrying associated type equality constraints, such as
+    /// `IntoIterator<Item = T>` or `Iterator<Item = i32>`.
+    ConstrainedTrait {
+        name: String,
+        arguments: Vec<Type>,
+        bindings: Vec<(String, Type)>,
     },
     Associated {
         base: Box<Type>,
@@ -235,6 +243,14 @@ impl Type {
     pub const F64: Self = Self::Float(FloatType::F64);
     pub const USIZE: Self = Self::Integer(IntegerType::Usize);
 
+    /// Shared string slice `&str`.
+    pub fn str_ref() -> Self {
+        Self::Reference {
+            mutable: false,
+            inner: Box::new(Self::Str),
+        }
+    }
+
     /// The concrete type denoted by a primitive type name in source code.
     pub fn from_primitive_name(name: &str) -> Option<Self> {
         match name {
@@ -242,6 +258,7 @@ impl Type {
             "bool" => Some(Self::Bool),
             "char" => Some(Self::Char),
             "string" => Some(Self::String),
+            "str" => Some(Self::Str),
             name => IntegerType::from_name(name)
                 .map(Self::Integer)
                 .or_else(|| FloatType::from_name(name).map(Self::Float)),
@@ -293,6 +310,14 @@ impl Type {
                     || return_type.contains_reference()
             }
             Self::Named { arguments, .. } => arguments.iter().any(Self::contains_reference),
+            Self::ConstrainedTrait {
+                arguments,
+                bindings,
+                ..
+            } => {
+                arguments.iter().any(Self::contains_reference)
+                    || bindings.iter().any(|(_, ty)| ty.contains_reference())
+            }
             Self::Associated {
                 base,
                 trait_arguments,
@@ -417,6 +442,21 @@ impl Type {
                     .map(|argument| argument.substitute(substitutions))
                     .collect(),
             },
+            Self::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => Self::ConstrainedTrait {
+                name: name.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| argument.substitute(substitutions))
+                    .collect(),
+                bindings: bindings
+                    .iter()
+                    .map(|(assoc, ty)| (assoc.clone(), ty.substitute(substitutions)))
+                    .collect(),
+            },
             Self::Associated {
                 base,
                 trait_name,
@@ -453,6 +493,20 @@ pub fn merge_type_arguments(expected: &[Type], actual: &[Type]) -> Option<Vec<Ty
         .collect()
 }
 
+/// Returns `true` if `&T` coerces directly to `&str` (`string` and `PathBuf`).
+pub fn is_str_coercible_owner(ty: &Type) -> bool {
+    matches!(ty, Type::String)
+        || matches!(
+            ty,
+            Type::Named { name, arguments }
+                if arguments.is_empty()
+                    && matches!(
+                        name.as_str(),
+                        "PathBuf" | "core::path::PathBuf" | "std::path::PathBuf"
+                    )
+        )
+}
+
 pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
     match (expected, actual) {
         (Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }, actual) => {
@@ -461,6 +515,10 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
         (expected, Type::Unknown | Type::Variable(_) | Type::BoundVariable { .. }) => {
             Some(expected.clone())
         }
+        (Type::IntegerInference(_), fixed @ Type::Integer(_))
+        | (fixed @ Type::Integer(_), Type::IntegerInference(_))
+        | (Type::FloatInference(_), fixed @ Type::Float(_))
+        | (fixed @ Type::Float(_), Type::FloatInference(_)) => Some(fixed.clone()),
         (Type::Option(expected), Type::Option(actual)) => {
             Some(Type::Option(Box::new(merge_types(expected, actual)?)))
         }
@@ -499,12 +557,29 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
             Type::Slice(expected),
             Type::Array {
                 element: actual, ..
+            }
+            | Type::ArrayParameter {
+                element: actual, ..
             },
         ) => Some(Type::Slice(Box::new(merge_types(expected, actual)?))),
         (Type::Slice(expected), Type::Named { name, arguments })
             if name == "Vec" && arguments.len() == 1 =>
         {
             Some(Type::Slice(Box::new(merge_types(expected, &arguments[0])?)))
+        }
+        (
+            Type::Reference {
+                mutable: false,
+                inner: expected_inner,
+            },
+            Type::Reference {
+                inner: actual_inner,
+                ..
+            },
+        ) if matches!(expected_inner.as_ref(), Type::Str)
+            && is_str_coercible_owner(actual_inner) =>
+        {
+            Some(Type::str_ref())
         }
         (
             Type::Reference {
@@ -559,6 +634,30 @@ pub fn merge_types(expected: &Type, actual: &Type) -> Option<Type> {
             name: expected_name.clone(),
             arguments: merge_type_arguments(expected_arguments, actual_arguments)?,
         }),
+        (
+            Type::ConstrainedTrait {
+                name: expected_name,
+                arguments: expected_arguments,
+                bindings: expected_bindings,
+            },
+            Type::ConstrainedTrait {
+                name: actual_name,
+                arguments: actual_arguments,
+                bindings: actual_bindings,
+            },
+        ) if expected_name == actual_name && expected_bindings.len() == actual_bindings.len() => {
+            let arguments = merge_type_arguments(expected_arguments, actual_arguments)?;
+            let mut bindings = Vec::with_capacity(expected_bindings.len());
+            for (name, expected_ty) in expected_bindings {
+                let (_, actual_ty) = actual_bindings.iter().find(|(actual, _)| actual == name)?;
+                bindings.push((name.clone(), merge_types(expected_ty, actual_ty)?));
+            }
+            Some(Type::ConstrainedTrait {
+                name: expected_name.clone(),
+                arguments,
+                bindings,
+            })
+        }
         (expected, actual) if expected == actual => Some(expected.clone()),
         _ => None,
     }

@@ -1,5 +1,5 @@
 {
-    let text = "owned";
+    let text = "owned".to_string();
     let references: Option<&string> = Some(&text);
     let moved = text;
     references

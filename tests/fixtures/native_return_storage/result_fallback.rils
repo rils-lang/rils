@@ -1,5 +1,5 @@
 struct Item { value: i32 }
 fn recover(error: string) -> Result<Item, string> { Ok(Item { value: 31 }) }
-let start: Result<Item, string> = Err("failed");
+let start: Result<Item, string> = Err("failed".to_string());
 let item = start.or_else(recover).unwrap();
 item.value

@@ -53,7 +53,7 @@ fn ownership_receiver_modes_follow_eligible_traits_in_every_declaration_order() 
             ),
             (
                 include_str!("fixtures/receiver_identity/multiple_mutable.rils"),
-                None,
+                Some("more than once at a time"),
             ),
             (
                 include_str!("fixtures/receiver_identity/inherent.rils"),

@@ -1,0 +1,6 @@
+fn check_div(x: &i32) -> bool {
+    (100 / *x) > 0
+}
+let items = vec![10, 20, 0, 30];
+let _: Vec<i32> = items.into_iter().take_while(check_div).collect();
+true

@@ -1,17 +1,5 @@
 use super::*;
 
-pub(super) fn write_optional_type(writer: &mut Writer, value: &Option<Type>) -> Result<()> {
-    writer.bool(value.is_some());
-    if let Some(value) = value {
-        write_type(writer, value, 0)?;
-    }
-    Ok(())
-}
-
-pub(super) fn read_optional_type(reader: &mut Reader<'_>) -> Result<Option<Type>> {
-    reader.bool()?.then(|| read_type(reader)).transpose()
-}
-
 pub(super) fn write_signature(writer: &mut Writer, signature: &FunctionSignature) -> Result<()> {
     writer.bool(signature.parameters.is_some());
     if let Some(parameters) = &signature.parameters {
@@ -66,6 +54,7 @@ pub(super) fn write_type(writer: &mut Writer, value: &Type, depth: usize) -> Res
         }
         Type::Char => writer.u8(6),
         Type::String => writer.u8(7),
+        Type::Str => writer.u8(23),
         Type::Tuple(elements) => {
             writer.u8(8);
             writer.len(elements.len(), "tuple type")?;
@@ -169,6 +158,23 @@ pub(super) fn write_type(writer: &mut Writer, value: &Type, depth: usize) -> Res
                 write_type(writer, bound, next)?;
             }
         }
+        Type::ConstrainedTrait {
+            name,
+            arguments,
+            bindings,
+        } => {
+            writer.u8(24);
+            writer.string(name)?;
+            writer.len(arguments.len(), "trait arguments")?;
+            for argument in arguments {
+                write_type(writer, argument, next)?;
+            }
+            writer.len(bindings.len(), "associated type bindings")?;
+            for (assoc, value) in bindings {
+                writer.string(assoc)?;
+                write_type(writer, value, next)?;
+            }
+        }
         Type::Unknown => writer.u8(17),
     }
     Ok(())
@@ -192,6 +198,7 @@ pub(super) fn read_type(reader: &mut Reader<'_>) -> Result<Type> {
         5 => Ok(Type::FloatVariable(reader.span()?)),
         6 => Ok(Type::Char),
         7 => Ok(Type::String),
+        23 => Ok(Type::Str),
         8 => Ok(Type::Tuple(reader.collection(read_type)?)),
         9 => Ok(Type::Array {
             element: Box::new(read_type(reader)?),
@@ -265,6 +272,15 @@ pub(super) fn read_type(reader: &mut Reader<'_>) -> Result<Type> {
             name: reader.string()?,
             bounds: reader.collection(read_type)?,
         }),
+        24 => Ok(Type::ConstrainedTrait {
+            name: reader.string()?,
+            arguments: reader.collection(read_type)?,
+            bindings: reader.collection(|reader| {
+                let assoc = reader.string()?;
+                let value = read_type(reader)?;
+                Ok((assoc, value))
+            })?,
+        }),
         17 => Ok(Type::Unknown),
         value => Err(BytecodeFormatError::new(format!(
             "invalid type tag {value}"
@@ -305,6 +321,23 @@ pub(super) fn read_integer_type(value: u8) -> Result<IntegerType> {
         11 => Ok(IntegerType::Usize),
         _ => Err(BytecodeFormatError::new(format!(
             "invalid integer type {value}"
+        ))),
+    }
+}
+
+pub(super) fn write_float_type(value: FloatType) -> u8 {
+    match value {
+        FloatType::F32 => 0,
+        FloatType::F64 => 1,
+    }
+}
+
+pub(super) fn read_float_type(value: u8) -> Result<FloatType> {
+    match value {
+        0 => Ok(FloatType::F32),
+        1 => Ok(FloatType::F64),
+        _ => Err(BytecodeFormatError::new(format!(
+            "invalid float type {value}"
         ))),
     }
 }
@@ -475,5 +508,16 @@ mod tests {
         malformed.string("Add").unwrap();
         malformed.len(0, "trait arguments").unwrap();
         assert!(read_type(&mut Reader::new(&malformed.finish())).is_err());
+
+        let constrained = Type::ConstrainedTrait {
+            name: "core::iter::IntoIterator".into(),
+            arguments: Vec::new(),
+            bindings: vec![("Item".into(), Type::I32)],
+        };
+        let mut writer = Writer::default();
+        write_type(&mut writer, &constrained, 0).unwrap();
+        let encoded = writer.finish();
+        assert_eq!(encoded[0], 24);
+        assert_eq!(read_type(&mut Reader::new(&encoded)).unwrap(), constrained);
     }
 }

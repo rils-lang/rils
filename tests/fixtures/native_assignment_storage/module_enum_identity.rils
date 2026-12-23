@@ -1,6 +1,6 @@
 mod left {
     pub enum Item { Value(string) }
-    pub fn make() -> Item { Item::Value("37") }
+    pub fn make() -> Item { Item::Value("37".to_string()) }
 }
 mod right {
     pub enum Item { Value(i32) }

@@ -1,7 +1,7 @@
 use rils_builtins::{
-    BUILTIN_MODULES, BUILTIN_SOURCES, BUILTINS, BuiltinBackend, BuiltinKind, BuiltinMemberKind,
-    BuiltinSourceKind, FLOAT_INTRINSICS, INTEGER_INTRINSICS, IntrinsicKind, TypePattern, builtin,
-    builtin_member, builtin_module_members, native_member,
+    BUILTIN_MODULES, BUILTINS, BuiltinBackend, BuiltinKind, BuiltinMemberKind, FLOAT_INTRINSICS,
+    INTEGER_INTRINSICS, IntrinsicKind, TypePattern, builtin, builtin_member,
+    builtin_module_members, native_member,
 };
 use rils_stdlib_macros::decl_rils_source;
 
@@ -10,30 +10,70 @@ fn context_entries_supply_macro_policies_signatures_and_capabilities() {
     let mut names = std::collections::HashSet::new();
     for definition in rils_builtins::STANDARD_NATIVE_MACROS {
         assert!(names.insert(definition.name));
-        let declaration = rils_builtins::macro_function(definition.target).unwrap();
+        let declaration = rils_builtins::macro_declaration(definition.name).unwrap();
         let entry = declaration.entry.unwrap();
         assert_eq!(entry.macro_definition, Some(*definition));
+        assert!(
+            !entry.macro_signatures.is_empty(),
+            "built-in macro `{}` must declare editor signature help metadata",
+            definition.name
+        );
+        assert!(
+            !declaration.documentation.is_empty(),
+            "built-in macro `{}` must declare documentation",
+            definition.name
+        );
         assert_eq!(
             (entry.min_arity, entry.max_arity),
             (definition.min_arity, definition.max_arity)
         );
         assert_eq!(entry.format, definition.format);
-        assert_eq!(declaration.kind, BuiltinKind::Function);
-        assert!(declaration.signature.is_some());
-        if entry.output {
-            assert!(matches!(declaration.backend, BuiltinBackend::Host(_)));
-            assert!(
-                declaration.native_symbol.is_none(),
-                "output cannot bypass capability linking"
-            );
+        if definition.kind == rils_syntax::macros::BuiltinMacroKind::Forward {
+            assert!(std::ptr::eq(
+                rils_builtins::macro_function(definition.target).unwrap(),
+                declaration
+            ));
+            assert_eq!(declaration.kind, BuiltinKind::Function);
+            assert!(declaration.signature.is_some());
+            if entry.output {
+                assert!(matches!(declaration.backend, BuiltinBackend::Host(_)));
+                assert!(
+                    declaration.native_symbol.is_none(),
+                    "output cannot bypass capability linking"
+                );
+            } else {
+                assert_eq!(declaration.backend, BuiltinBackend::Runtime);
+            }
         } else {
-            assert_eq!(declaration.backend, BuiltinBackend::Runtime);
+            assert!(definition.target.is_empty());
+            assert!(rils_builtins::macro_function(definition.target).is_none());
+            assert_eq!(declaration.kind, BuiltinKind::Macro);
+            assert!(declaration.signature.is_none());
+            assert_eq!(declaration.backend, BuiltinBackend::Metadata);
+            assert!(!entry.output);
         }
     }
     assert_eq!(
         names,
-        std::collections::HashSet::from(["print", "println", "assert"])
+        std::collections::HashSet::from([
+            "print",
+            "println",
+            "eprint",
+            "eprintln",
+            "assert",
+            "assert_eq",
+            "assert_ne",
+            "format",
+            "matches",
+            "vec",
+        ])
     );
+    for method in ["ln", "log2", "log10", "exp", "exp2", "powf", "powi"] {
+        assert!(
+            FLOAT_INTRINSICS.iter().any(|entry| entry.name == method),
+            "missing float intrinsic {method}"
+        );
+    }
     assert!(rils_builtins::builtin_function("type_of").is_none());
 }
 
@@ -71,60 +111,19 @@ fn exported_trait_methods_keep_their_trait_identity() {
 }
 
 #[test]
-fn stdlib_directory_generates_source_and_module_metadata() {
-    let mut discovered = Vec::new();
-    collect_rils_files(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"),
-        &mut discovered,
+fn module_tree_and_catalog_have_no_legacy_stdlib_directory() {
+    assert!(
+        !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("stdlib")
+            .exists(),
+        "legacy crates/rils_builtins/stdlib directory should be removed"
     );
-    discovered.sort();
-    let mut generated = BUILTIN_SOURCES
-        .iter()
-        .map(|source| {
-            source
-                .path
-                .strip_prefix("stdlib/")
-                .unwrap_or(source.path)
-                .to_owned()
-        })
-        .collect::<Vec<_>>();
-    generated.sort();
-    assert_eq!(generated, discovered);
-    assert!(BUILTIN_SOURCES.iter().any(|source| {
-        source.path == "stdlib/modules.rils" && source.kind == BuiltinSourceKind::ModuleTree
-    }));
-    for migrated in [
-        "core/bit_flags/bit_flags.rils",
-        "core/box.rils",
-        "core/clone/clone.rils",
-        "core/clone/copy.rils",
-        "core/cmp/eq.rils",
-        "core/collections/binary_heap.rils",
-        "core/collections/vec_deque.rils",
-        "core/default/default.rils",
-        "core/float.rils",
-        "core/format_error.rils",
-        "core/debug.rils",
-        "core/display.rils",
-        "core/formatter.rils",
-        "core/hash/hash.rils",
-        "core/integer.rils",
-        "core/iter/range.rils",
-        "core/option/option.rils",
-        "core/result/result.rils",
-        "core/rc.rils",
-        "core/weak.rils",
-        "core/cell.rils",
-        "core/string/string.rils",
-        "std/io/error.rils",
-        "std/io/error_kind.rils",
-    ] {
-        let legacy_path = format!("stdlib/{migrated}");
+    let mut seen_paths = std::collections::HashSet::new();
+    for module in BUILTIN_MODULES {
         assert!(
-            BUILTIN_SOURCES
-                .iter()
-                .all(|source| source.path != legacy_path),
-            "migrated source should not remain in the legacy catalog: {migrated}"
+            seen_paths.insert(module.path),
+            "duplicate module path `{}`",
+            module.path
         );
     }
     assert!(BUILTIN_MODULES.iter().any(|module| {
@@ -140,16 +139,16 @@ fn stdlib_directory_generates_source_and_module_metadata() {
                     "VecDeque",
                 ]
     }));
+    for root_module in ["core", "std", "prelude"] {
+        let decl = builtin(root_module).expect("root built-in module declaration");
+        assert_eq!(decl.kind, BuiltinKind::Module);
+        assert_eq!(decl.backend, BuiltinBackend::Metadata);
+    }
 }
 
 #[test]
 fn collection_constructors_use_native_symbols() {
-    for (owner, method) in [
-        ("Vec", "new"),
-        ("Vec", "from"),
-        ("HashMap", "new"),
-        ("HashSet", "new"),
-    ] {
+    for (owner, method) in [("Vec", "new"), ("HashMap", "new"), ("HashSet", "new")] {
         let member = builtin_member(owner, method).expect("collection constructor");
         assert!(member.native_symbol.is_some(), "{owner}::{method}");
     }
@@ -157,8 +156,8 @@ fn collection_constructors_use_native_symbols() {
 
 #[test]
 fn native_symbols_are_unique_and_resolve_to_their_declarations() {
-    let extend = builtin_member("Vec", "extend").expect("Vec::extend is exported");
-    assert_eq!(extend.native_symbol, Some("core::collections::vec::extend"));
+    let vec_push = builtin_member("Vec", "push").expect("Vec::push is exported");
+    assert_eq!(vec_push.native_symbol, Some("core::collections::vec::push"));
     let queue_push =
         builtin_member("VecDeque", "push_back").expect("VecDeque::push_back is exported");
     assert_eq!(
@@ -187,24 +186,6 @@ fn native_symbols_are_unique_and_resolve_to_their_declarations() {
     assert!(!symbols.is_empty());
 }
 
-fn collect_rils_files(directory: &std::path::Path, files: &mut Vec<String>) {
-    for entry in std::fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            collect_rils_files(&path, files);
-        } else if path
-            .extension()
-            .is_some_and(|extension| extension == "rils")
-        {
-            files.push(
-                path.strip_prefix(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"))
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/"),
-            );
-        }
-    }
-}
 use rils_syntax::{FloatType, IntegerType, Type, ast::Stmt, lex, parse};
 
 #[test]
@@ -364,16 +345,8 @@ fn migrated_hash_constructors_export_native_symbols_and_iterators() {
 #[test]
 fn migrated_vec_exports_sequence_methods_without_legacy_ids() {
     let vector = builtin("Vec").expect("native Vec declaration");
-    let from = vector.member("from").expect("array constructor");
-    assert!(from.native_symbol.is_some());
-    assert_eq!(
-        from.signature.unwrap().parameters,
-        &[TypePattern::ArrayParameter {
-            element: &TypePattern::Generic("T"),
-            length: "N"
-        }]
-    );
     for name in [
+        "new",
         "len",
         "is_empty",
         "push",
@@ -383,13 +356,84 @@ fn migrated_vec_exports_sequence_methods_without_legacy_ids() {
         "insert",
         "remove",
         "swap_remove",
-        "extend",
         "into_iter",
     ] {
         let member = vector.member(name).unwrap();
         assert!(member.native_symbol.is_some(), "Vec::{name}");
     }
-    assert!(vector.member("from").is_some());
+    // `Vec::from` and `Vec::extend` are now provided through `From` and `Extend` traits.
+    assert!(vector.member("from").is_none());
+    assert!(vector.member("extend").is_none());
+    assert!(
+        rils_builtins::BUILTIN_IMPLS.iter().any(|implementation| {
+            implementation.module == "core::convert"
+                && implementation
+                    .id
+                    .contains("From<[T;N]>forcore::collections::Vec<T>")
+        }),
+        "BUILTIN_IMPLS: {:?}",
+        rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .map(|i| (i.module, i.id))
+            .collect::<Vec<_>>()
+    );
+    assert!(rils_builtins::BUILTIN_IMPLS.iter().any(|implementation| {
+        implementation.module == "core::iter"
+            && implementation
+                .id
+                .contains("Extend<T>forcore::collections::Vec<T>")
+    }));
+}
+
+#[test]
+fn convert_and_collect_traits_and_numeric_matrices_are_published() {
+    assert_eq!(
+        builtin_module_members("core::convert"),
+        &["From", "Into", "TryFrom", "TryInto"]
+    );
+    for trait_name in [
+        "From",
+        "Into",
+        "TryFrom",
+        "TryInto",
+        "FromIterator",
+        "Extend",
+    ] {
+        let decl = builtin(trait_name).expect("conversion/collection trait must exist");
+        assert_eq!(decl.kind, BuiltinKind::Trait);
+        assert!(
+            builtin_module_members("prelude").contains(&trait_name),
+            "`{trait_name}` must be re-exported by prelude"
+        );
+    }
+    let iterator = builtin("Iterator").expect("Iterator trait");
+    let collect = iterator.member("collect").expect("Iterator::collect");
+    assert!(!collect.required);
+    assert!(!collect.native_bridge);
+    assert_eq!(collect.type_parameters, &["B"]);
+
+    assert!(rils_builtins::numeric_from_supported(
+        &rils_syntax::Type::Integer(IntegerType::I64),
+        &rils_syntax::Type::Integer(IntegerType::I32)
+    ));
+    assert!(!rils_builtins::numeric_from_supported(
+        &rils_syntax::Type::Integer(IntegerType::I32),
+        &rils_syntax::Type::Integer(IntegerType::I64)
+    ));
+    assert_eq!(
+        rils_builtins::numeric_try_from_error(
+            &rils_syntax::Type::Integer(IntegerType::I16),
+            &rils_syntax::Type::Integer(IntegerType::Usize)
+        ),
+        Some("TryFromIntError")
+    );
+    assert_eq!(
+        rils_builtins::numeric_try_from_error(
+            &rils_syntax::Type::Integer(IntegerType::I32),
+            &rils_syntax::Type::Float(rils_syntax::FloatType::F64)
+        ),
+        Some("TryFromFloatError")
+    );
 }
 
 #[test]
@@ -603,21 +647,33 @@ fn rils_standard_library_files_supply_type_member_and_variant_metadata() {
 
     let string = builtin("string").expect("string declaration");
     assert_eq!(string.kind, BuiltinKind::Primitive);
-    assert_eq!(string.documentation, "An owned UTF-8 string.");
-    assert_eq!(
-        string.member("split").expect("string::split").native_symbol,
-        Some("core::string::string::split")
-    );
+    assert_eq!(string.documentation, "An owned, growable UTF-8 string.");
     assert_eq!(
         string
+            .member("push_str")
+            .expect("string::push_str")
+            .native_symbol,
+        Some("core::string::string::push_str")
+    );
+    let str_slice = builtin("str").expect("str declaration");
+    assert_eq!(str_slice.kind, BuiltinKind::Primitive);
+    assert_eq!(
+        str_slice.member("split").expect("str::split").native_symbol,
+        Some("core::str::str::split")
+    );
+    assert_eq!(
+        str_slice
             .member("split")
-            .expect("string::split")
+            .expect("str::split")
             .signature
             .expect("split signature")
             .result,
         TypePattern::Named {
             path: "Iter",
-            arguments: &[TypePattern::String],
+            arguments: &[TypePattern::Reference {
+                mutable: false,
+                inner: &TypePattern::Str,
+            }],
         }
     );
 
@@ -652,6 +708,22 @@ fn rils_standard_library_files_supply_traits_modules_and_free_functions() {
     let map = iterator.member("map").expect("Iterator::map");
     assert_eq!(map.type_parameters, &["U", "F"]);
     assert!(!map.required);
+    assert!(map.native_bridge);
+    assert_eq!(map.native_symbol, Some("Iterator::map"));
+    for adapter in ["take", "skip", "enumerate", "map", "filter", "filter_map"] {
+        let member = iterator
+            .member(adapter)
+            .unwrap_or_else(|| panic!("Iterator::{adapter} should be declared"));
+        assert!(!member.required, "Iterator::{adapter} should be optional");
+        assert!(
+            member.native_bridge,
+            "Iterator::{adapter} should use native bridge"
+        );
+        assert_eq!(
+            member.native_symbol,
+            Some(format!("Iterator::{adapter}").as_str())
+        );
+    }
     let source = iterator.source.expect("Iterator exports its source");
     let program =
         rils_syntax::parser::parse_builtin_declarations(rils_syntax::lex(source).unwrap())
@@ -668,6 +740,14 @@ fn rils_standard_library_files_supply_traits_modules_and_free_functions() {
         methods
             .iter()
             .find(|method| method.name == "map")
+            .unwrap()
+            .body
+            .is_none()
+    );
+    assert!(
+        methods
+            .iter()
+            .find(|method| method.name == "fold")
             .unwrap()
             .body
             .is_some()
@@ -788,6 +868,83 @@ fn rils_numeric_files_supply_intrinsics_constants_and_docs() {
     assert_eq!(
         try_from.documentation,
         "Converts an integer when its value is representable by the target type."
+    );
+    assert_eq!(
+        try_from.signature.result,
+        TypePattern::Result {
+            ok: &TypePattern::SelfType,
+            error: &TypePattern::Named {
+                path: "TryFromIntError",
+                arguments: &[],
+            },
+        }
+    );
+
+    let try_from_f32 = INTEGER_INTRINSICS
+        .iter()
+        .find(|declaration| declaration.name == "try_from_f32")
+        .expect("integer try_from_f32 declaration");
+    assert_eq!(try_from_f32.kind, IntrinsicKind::AssociatedFunction);
+    assert_eq!(try_from_f32.signature.parameters, &[TypePattern::F32]);
+    assert_eq!(
+        try_from_f32.signature.result,
+        TypePattern::Result {
+            ok: &TypePattern::SelfType,
+            error: &TypePattern::Named {
+                path: "TryFromFloatError",
+                arguments: &[],
+            },
+        }
+    );
+
+    let try_from_f64 = INTEGER_INTRINSICS
+        .iter()
+        .find(|declaration| declaration.name == "try_from_f64")
+        .expect("integer try_from_f64 declaration");
+    assert_eq!(try_from_f64.kind, IntrinsicKind::AssociatedFunction);
+    assert_eq!(try_from_f64.signature.parameters, &[TypePattern::F64]);
+
+    assert_eq!(
+        builtin_module_members("core::num"),
+        &[
+            "ParseFloatError",
+            "ParseIntError",
+            "TryFromFloatError",
+            "TryFromIntError"
+        ]
+    );
+    assert!(rils_builtins::native_implements("TryFromIntError", "Copy"));
+    assert!(rils_builtins::native_implements(
+        "TryFromIntError",
+        "PartialEq"
+    ));
+    assert!(rils_builtins::native_implements(
+        "TryFromFloatError",
+        "Copy"
+    ));
+    assert!(rils_builtins::native_implements(
+        "TryFromFloatError",
+        "PartialEq"
+    ));
+
+    let f32_to_bits = builtin_member("f32", "to_bits").expect("f32::to_bits");
+    assert_eq!(f32_to_bits.kind, BuiltinMemberKind::Method);
+    assert_eq!(f32_to_bits.signature.unwrap().result, TypePattern::U32);
+    let f32_from_bits = builtin_member("f32", "from_bits").expect("f32::from_bits");
+    assert_eq!(f32_from_bits.kind, BuiltinMemberKind::AssociatedFunction);
+    assert_eq!(
+        f32_from_bits.signature.unwrap().parameters,
+        &[TypePattern::U32]
+    );
+
+    let f64_to_bits = builtin_member("f64", "to_bits").expect("f64::to_bits");
+    assert_eq!(f64_to_bits.kind, BuiltinMemberKind::Method);
+    assert_eq!(f64_to_bits.signature.unwrap().result, TypePattern::U64);
+    let f64_from_bits = builtin_member("f64", "from_bits").expect("f64::from_bits");
+    assert_eq!(f64_from_bits.kind, BuiltinMemberKind::AssociatedFunction);
+    assert_eq!(
+        f64_from_bits.signature.unwrap().parameters,
+        &[TypePattern::U64]
     );
 
     let overflowing_add = INTEGER_INTRINSICS
@@ -1121,4 +1278,1007 @@ fn native_callback_contracts_follow_declarations() {
             }
         }
     }
+}
+
+#[test]
+fn option_and_result_helper_methods_and_str_expect_are_exported() {
+    use rils_builtins::CallableTraitKind::Once;
+
+    for (owner, method) in [
+        ("Option", "expect"),
+        ("Result", "expect"),
+        ("Result", "expect_err"),
+    ] {
+        let member = builtin_member(owner, method).unwrap();
+        let sig = member.signature.as_ref().unwrap();
+        assert_eq!(
+            sig.parameters,
+            &[TypePattern::Reference {
+                mutable: false,
+                inner: &TypePattern::Str,
+            }],
+            "{owner}::{method} should accept `&str`"
+        );
+        assert!(member.native_bridge);
+        assert!(member.native_symbol.is_some());
+    }
+
+    for (owner, method, caps) in [
+        ("Option", "unwrap_or_else", &[(0, Once)][..]),
+        ("Option", "map_or", &[(1, Once)][..]),
+        ("Option", "map_or_else", &[(0, Once), (1, Once)][..]),
+        ("Option", "ok_or", &[][..]),
+        ("Option", "ok_or_else", &[(0, Once)][..]),
+        ("Option", "zip", &[][..]),
+        ("Option", "is_some_and", &[(0, Once)][..]),
+        ("Result", "unwrap_or_else", &[(0, Once)][..]),
+        ("Result", "map_or", &[(1, Once)][..]),
+        ("Result", "map_or_else", &[(0, Once), (1, Once)][..]),
+        ("Result", "is_ok_and", &[(0, Once)][..]),
+        ("Result", "is_err_and", &[(0, Once)][..]),
+    ] {
+        let member = builtin_member(owner, method).unwrap();
+        assert!(member.native_bridge, "{owner}::{method}");
+        let symbol = member.native_symbol.expect("native symbol");
+        let (signature, receiver) = rils_builtins::native_signature(symbol).unwrap();
+        assert_eq!(receiver, 1, "{owner}::{method}");
+        assert_eq!(signature.parameter_capabilities, caps, "{owner}::{method}");
+    }
+
+    for (module, method) in [
+        ("core::option", "as_ref"),
+        ("core::option", "as_mut"),
+        ("core::option", "unwrap_or_default"),
+        ("core::option", "copied"),
+        ("core::option", "cloned"),
+        ("core::option", "flatten"),
+        ("core::option", "transpose"),
+        ("core::result", "as_ref"),
+        ("core::result", "as_mut"),
+        ("core::result", "unwrap_or_default"),
+        ("core::result", "copied"),
+        ("core::result", "cloned"),
+        ("core::result", "flatten"),
+        ("core::result", "transpose"),
+    ] {
+        let found = rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .filter(|decl| {
+                decl.module == module && decl.method_docs.iter().any(|(m, _)| *m == method)
+            })
+            .count();
+        let expected_min = if matches!(method, "copied" | "cloned") {
+            2
+        } else {
+            1
+        };
+        assert!(
+            found >= expected_min,
+            "expected at least {expected_min} inherent source impls for `{module}::{method}`, found {found}"
+        );
+    }
+}
+
+#[test]
+fn vec_array_and_slice_helper_methods_and_traits_are_exported() {
+    let vec_decl = builtin("Vec").expect("Vec declaration");
+    for trait_name in [
+        "Clone",
+        "Eq",
+        "Hash",
+        "PartialEq",
+        "Default",
+        "IntoIterator",
+    ] {
+        assert!(
+            vec_decl
+                .trait_impls
+                .iter()
+                .any(|imp| imp.trait_name.ends_with(trait_name)),
+            "Vec should declare trait impl `{trait_name}`"
+        );
+    }
+
+    for method in ["with_capacity", "capacity", "reserve", "swap"] {
+        let member =
+            builtin_member("Vec", method).unwrap_or_else(|| panic!("missing native Vec::{method}"));
+        assert!(
+            member.native_symbol.is_some(),
+            "Vec::{method} native symbol"
+        );
+    }
+
+    for (module, method, expected_min) in [
+        ("core::collections", "as_slice", 1),
+        ("core::collections", "as_mut_slice", 1),
+        ("core::collections", "get", 1),
+        ("core::collections", "get_mut", 1),
+        ("core::collections", "first", 1),
+        ("core::collections", "first_mut", 1),
+        ("core::collections", "last", 1),
+        ("core::collections", "last_mut", 1),
+        ("core::collections", "reverse", 1),
+        ("core::collections", "retain", 1),
+        ("core::collections", "sort_by", 1),
+        ("core::collections", "sort", 1),
+        ("core::collections", "dedup", 1),
+        ("core::collections", "resize", 1),
+        ("core::collections", "join", 2),
+        ("core::array", "as_slice", 1),
+        ("core::array", "as_mut_slice", 1),
+        ("core::array", "get", 1),
+        ("core::array", "get_mut", 1),
+        ("core::array", "first", 1),
+        ("core::array", "first_mut", 1),
+        ("core::array", "last", 1),
+        ("core::array", "last_mut", 1),
+        ("core::array", "to_vec", 1),
+        ("core::array", "join", 2),
+        ("core::slice", "get", 1),
+        ("core::slice", "get_mut", 1),
+        ("core::slice", "first", 1),
+        ("core::slice", "first_mut", 1),
+        ("core::slice", "last", 1),
+        ("core::slice", "last_mut", 1),
+        ("core::slice", "to_vec", 1),
+        ("core::slice", "join", 2),
+        ("core::slice", "into_iter", 2),
+    ] {
+        let found = rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .filter(|decl| {
+                decl.module == module && decl.method_docs.iter().any(|(m, _)| *m == method)
+            })
+            .count();
+        assert!(
+            found >= expected_min,
+            "expected at least {expected_min} source impls for `{module}::{method}`, found {found}"
+        );
+    }
+}
+
+#[test]
+fn collection_traits_and_helper_methods_are_exported() {
+    for (collection, expected_traits, forbidden_traits, expected_native_methods) in [
+        (
+            "HashMap",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &["keys", "values", "values_mut", "retain"][..],
+        ),
+        (
+            "BTreeMap",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &[
+                "keys",
+                "values",
+                "values_mut",
+                "pop_first",
+                "pop_last",
+                "retain",
+            ][..],
+        ),
+        (
+            "HashSet",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &["retain"][..],
+        ),
+        (
+            "BTreeSet",
+            &["Clone", "PartialEq", "Eq", "Default", "IntoIterator"][..],
+            &[][..],
+            &["pop_first", "pop_last", "retain"][..],
+        ),
+        (
+            "BinaryHeap",
+            &["Clone", "Default", "IntoIterator"][..],
+            &["PartialEq", "Eq"][..],
+            &["retain"][..],
+        ),
+    ] {
+        let decl = builtin(collection).unwrap_or_else(|| panic!("missing `{collection}`"));
+        for trait_name in expected_traits {
+            assert!(
+                decl.trait_impls
+                    .iter()
+                    .any(|imp| imp.trait_name.ends_with(trait_name)),
+                "{collection} should declare trait impl `{trait_name}`"
+            );
+        }
+        for trait_name in forbidden_traits {
+            assert!(
+                !decl
+                    .trait_impls
+                    .iter()
+                    .any(|imp| imp.trait_name.ends_with(trait_name)),
+                "{collection} should not declare trait impl `{trait_name}`"
+            );
+        }
+        for method in expected_native_methods {
+            let member = builtin_member(collection, method)
+                .unwrap_or_else(|| panic!("missing native {collection}::{method}"));
+            assert!(
+                member.native_symbol.is_some(),
+                "{collection}::{method} should expose a native symbol"
+            );
+        }
+    }
+
+    let heap_peek_count = rils_builtins::BUILTIN_IMPLS
+        .iter()
+        .filter(|decl| {
+            decl.module == "core::collections"
+                && decl.source.contains("BinaryHeap")
+                && decl.method_docs.iter().any(|(m, _)| *m == "peek")
+        })
+        .count();
+    assert_eq!(heap_peek_count, 1, "BinaryHeap::peek source impl");
+
+    let debug_fmt = builtin_member("Debug", "fmt").expect("core::fmt::Debug::fmt");
+    assert!(
+        debug_fmt.native_symbol.is_some(),
+        "Debug::fmt should expose a native context symbol"
+    );
+}
+
+#[test]
+fn iterator_adapters_consumers_sum_and_mut_self_alignment_are_exported() {
+    let iterator = builtin("Iterator").expect("core::iter::Iterator");
+
+    for method in ["any", "all", "find", "find_map", "position", "nth"] {
+        let member = iterator
+            .member(method)
+            .unwrap_or_else(|| panic!("missing Iterator::{method}"));
+        assert_eq!(
+            member.receiver,
+            Some(rils_builtins::ReceiverMode::Mutable),
+            "Iterator::{method} should take &mut self"
+        );
+        assert!(!member.required, "Iterator::{method} should be a default");
+        assert!(
+            !member.native_bridge,
+            "Iterator::{method} should remain a Rils-bodied default"
+        );
+    }
+
+    for method in ["reduce", "partition", "sum"] {
+        let member = iterator
+            .member(method)
+            .unwrap_or_else(|| panic!("missing Iterator::{method}"));
+        assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Owned));
+        assert!(!member.required);
+        assert!(!member.native_bridge);
+    }
+
+    for method in [
+        "take",
+        "skip",
+        "enumerate",
+        "map",
+        "filter",
+        "filter_map",
+        "zip",
+        "chain",
+        "flat_map",
+        "flatten",
+        "take_while",
+        "skip_while",
+        "copied",
+        "cloned",
+        "min",
+        "max",
+    ] {
+        let member = iterator
+            .member(method)
+            .unwrap_or_else(|| panic!("missing native default Iterator::{method}"));
+        assert_eq!(member.receiver, Some(rils_builtins::ReceiverMode::Owned));
+        assert!(!member.required);
+        assert!(member.native_bridge, "Iterator::{method} should be native");
+        assert_eq!(
+            member.native_symbol,
+            Some(format!("Iterator::{method}").as_str()),
+            "Iterator::{method} native symbol"
+        );
+    }
+
+    let sum_trait = builtin("Sum").expect("core::iter::Sum");
+    assert_eq!(sum_trait.kind, BuiltinKind::Trait);
+    assert_eq!(sum_trait.type_parameters, &["A"]);
+    assert!(
+        sum_trait
+            .source
+            .expect("Sum source")
+            .contains("pub trait Sum<A=Self>"),
+        "Sum should default A = Self"
+    );
+    assert!(
+        BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == "core::iter")
+            .expect("core::iter")
+            .members
+            .contains(&"Sum")
+    );
+    assert!(
+        BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == "std::iter")
+            .expect("std::iter")
+            .members
+            .contains(&"Sum")
+    );
+    assert!(
+        !BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == "prelude")
+            .expect("prelude")
+            .members
+            .contains(&"Sum"),
+        "Sum should not be injected into prelude"
+    );
+
+    let sum_impl_count = rils_builtins::BUILTIN_IMPLS
+        .iter()
+        .filter(|decl| decl.module == "core::iter" && decl.id.contains("core::iter::Sum<"))
+        .count();
+    assert_eq!(
+        sum_impl_count, 28,
+        "14 numeric types x (owned + borrowed) Sum impls"
+    );
+}
+
+#[test]
+fn string_parse_methods_and_deref_are_exported() {
+    for module in ["core::str", "std::str"] {
+        let members = BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == module)
+            .unwrap_or_else(|| panic!("missing module `{module}`"))
+            .members;
+        for name in ["FromStr", "ParseBoolError", "ParseCharError"] {
+            assert!(
+                members.contains(&name),
+                "module `{module}` should export `{name}`"
+            );
+        }
+    }
+    for module in ["core::num", "std::num"] {
+        let members = BUILTIN_MODULES
+            .iter()
+            .find(|m| m.path == module)
+            .unwrap_or_else(|| panic!("missing module `{module}`"))
+            .members;
+        for name in [
+            "ParseIntError",
+            "ParseFloatError",
+            "TryFromIntError",
+            "TryFromFloatError",
+        ] {
+            assert!(
+                members.contains(&name),
+                "module `{module}` should export `{name}`"
+            );
+        }
+    }
+    let prelude = BUILTIN_MODULES
+        .iter()
+        .find(|m| m.path == "prelude")
+        .expect("prelude")
+        .members;
+    for not_in_prelude in [
+        "FromStr",
+        "ParseIntError",
+        "ParseFloatError",
+        "ParseBoolError",
+        "ParseCharError",
+    ] {
+        assert!(
+            !prelude.contains(&not_in_prelude),
+            "`{not_in_prelude}` must not be injected into prelude"
+        );
+    }
+
+    let str_decl = builtin("str").expect("str");
+    for (name, recv_only) in [
+        ("as_bytes", true),
+        ("rsplit_once", true),
+        ("rsplit", true),
+        ("split_whitespace", true),
+        ("char_indices", true),
+        ("match_indices", true),
+        ("is_char_boundary", false),
+        ("floor_char_boundary", false),
+        ("ceil_char_boundary", false),
+    ] {
+        let member = str_decl
+            .member(name)
+            .unwrap_or_else(|| panic!("missing str::{name}"));
+        assert_eq!(
+            member.borrows_from_receiver_only, recv_only,
+            "str::{name} borrows_from_receiver_only mismatch"
+        );
+    }
+
+    let string_decl = builtin("string").expect("string");
+    for name in [
+        "with_capacity",
+        "capacity",
+        "reserve",
+        "shrink_to_fit",
+        "pop",
+        "truncate",
+        "insert",
+        "insert_str",
+        "remove",
+        "split_off",
+        "deref",
+    ] {
+        assert!(string_decl.member(name).is_some(), "missing string::{name}");
+    }
+    let deref_impl = string_decl
+        .trait_impls
+        .iter()
+        .find(|impl_| impl_.trait_name == "Deref")
+        .expect("string must implement Deref");
+    assert_eq!(
+        deref_impl.associated_types,
+        &[("Target", rils_builtins::TypePattern::Str)],
+        "string Deref::Target must be str"
+    );
+
+    for numeric in [
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+        "f32", "f64",
+    ] {
+        let decl = builtin(numeric).unwrap_or_else(|| panic!("missing {numeric}"));
+        assert!(
+            decl.trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == "FromStr"),
+            "{numeric} must implement FromStr"
+        );
+        let from_str = decl
+            .member("from_str")
+            .unwrap_or_else(|| panic!("missing {numeric}::from_str"));
+        assert_eq!(from_str.trait_name, Some("FromStr"));
+        assert!(from_str.native_symbol.is_some());
+    }
+
+    assert!(
+        rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .any(|decl| decl.module == "core::str" && decl.id.contains("implstr"))
+    );
+    assert!(
+        rils_builtins::BUILTIN_IMPLS
+            .iter()
+            .any(|decl| decl.module == "core::string" && decl.id.contains("implstring"))
+    );
+    for target in ["forbool", "forchar", "forstring"] {
+        assert!(
+            rils_builtins::BUILTIN_IMPLS
+                .iter()
+                .any(|decl| decl.module == "core::str" && decl.id.contains(target)),
+            "missing FromStr source impl for `{target}`"
+        );
+    }
+}
+
+#[test]
+fn std_env_module_functions_and_var_error_contract() {
+    let std_members = builtin_module_members("std");
+    assert!(
+        std_members.contains(&"env"),
+        "`std` module must expose `env`: {std_members:?}"
+    );
+    assert_eq!(
+        builtin_module_members("std::env"),
+        &[
+            "VarError",
+            "arch",
+            "args",
+            "current_dir",
+            "current_exe",
+            "dll_extension",
+            "dll_prefix",
+            "dll_suffix",
+            "exe_suffix",
+            "family",
+            "os",
+            "temp_dir",
+            "var",
+            "vars",
+        ]
+    );
+    assert!(
+        rils_builtins::builtin_module_documentation("std::env").is_some(),
+        "`std::env` must declare module documentation"
+    );
+    assert!(
+        rils_builtins::standard_host_capabilities().contains(&"std::env"),
+        "standard host capabilities must include `std::env`"
+    );
+
+    for name in [
+        "args",
+        "var",
+        "vars",
+        "current_dir",
+        "current_exe",
+        "temp_dir",
+    ] {
+        let path = format!("std::env::{name}");
+        let decl = builtin(&path).unwrap_or_else(|| panic!("missing `{path}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Host("std::env"));
+        assert!(
+            decl.signature.is_some(),
+            "`{path}` must declare a signature"
+        );
+        assert!(
+            !decl.documentation.is_empty(),
+            "`{path}` must declare documentation"
+        );
+    }
+
+    for name in [
+        "os",
+        "family",
+        "arch",
+        "exe_suffix",
+        "dll_prefix",
+        "dll_suffix",
+        "dll_extension",
+    ] {
+        let path = format!("std::env::{name}");
+        let decl = builtin(&path).unwrap_or_else(|| panic!("missing `{path}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Runtime);
+        assert_eq!(rils_builtins::native_symbol_capability(&path), None);
+        assert!(
+            decl.signature.is_some(),
+            "`{path}` must declare a signature"
+        );
+        assert!(
+            !decl.documentation.is_empty(),
+            "`{path}` must declare documentation"
+        );
+    }
+
+    let var_error = builtin("std::env::VarError").expect("missing `std::env::VarError`");
+    assert_eq!(var_error.kind, BuiltinKind::Enum);
+    for variant in ["NotPresent", "NotUnicode"] {
+        let member = var_error
+            .member(variant)
+            .unwrap_or_else(|| panic!("missing `VarError::{variant}`"));
+        assert_eq!(member.kind, BuiltinMemberKind::Variant);
+    }
+    for trait_name in ["Copy", "Clone", "PartialEq", "Eq", "Hash"] {
+        assert!(
+            var_error
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`std::env::VarError` must implement `{trait_name}`"
+        );
+    }
+    assert!(
+        !builtin_module_members("prelude").contains(&"VarError"),
+        "`VarError` must not be injected into prelude"
+    );
+}
+
+#[test]
+fn std_process_module_types_functions_and_utf8_helpers_contract() {
+    let std_members = builtin_module_members("std");
+    assert!(
+        std_members.contains(&"process"),
+        "`std` module must expose `process`: {std_members:?}"
+    );
+    assert_eq!(
+        builtin_module_members("std::process"),
+        &[
+            "Child",
+            "Command",
+            "ExitStatus",
+            "Output",
+            "Stdio",
+            "abort",
+            "exit",
+            "id"
+        ]
+    );
+    assert!(
+        rils_builtins::builtin_module_documentation("std::process").is_some(),
+        "`std::process` must declare module documentation"
+    );
+    assert!(
+        rils_builtins::standard_host_capabilities().contains(&"std::process"),
+        "standard host capabilities must include `std::process`"
+    );
+
+    for name in ["id", "exit", "abort"] {
+        let path = format!("std::process::{name}");
+        let decl = builtin(&path).unwrap_or_else(|| panic!("missing `{path}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Host("std::process"));
+        assert!(decl.signature.is_some());
+        assert!(!decl.documentation.is_empty());
+        assert_eq!(
+            rils_builtins::native_symbol_capability(&path),
+            Some("std::process")
+        );
+    }
+
+    let command = builtin("std::process::Command").expect("missing `std::process::Command`");
+    assert_eq!(command.kind, BuiltinKind::Struct);
+    assert_eq!(command.backend, BuiltinBackend::Host("std::process"));
+    assert!(command.opaque_native);
+    for method in [
+        "new",
+        "arg",
+        "args",
+        "current_dir",
+        "env",
+        "env_remove",
+        "env_clear",
+        "stdin",
+        "stdout",
+        "stderr",
+        "get_program",
+        "spawn",
+        "status",
+        "output",
+    ] {
+        let member = command
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Command::{method}`"));
+        let symbol = member.native_symbol.expect("native symbol");
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::process")
+        );
+    }
+
+    let child = builtin("std::process::Child").expect("missing `std::process::Child`");
+    assert_eq!(child.kind, BuiltinKind::Struct);
+    assert_eq!(child.backend, BuiltinBackend::Host("std::process"));
+    assert!(child.opaque_native);
+    for method in [
+        "id",
+        "wait",
+        "try_wait",
+        "wait_with_output",
+        "kill",
+        "write_stdin",
+        "write_stdin_str",
+        "close_stdin",
+        "read_stdout",
+        "read_stderr",
+    ] {
+        let member = child
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Child::{method}`"));
+        let symbol = member.native_symbol.expect("native symbol");
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::process")
+        );
+    }
+
+    let exit_status =
+        builtin("std::process::ExitStatus").expect("missing `std::process::ExitStatus`");
+    assert_eq!(exit_status.kind, BuiltinKind::Struct);
+    assert!(exit_status.member("success").is_some());
+    assert!(exit_status.member("code").is_some());
+    for trait_name in ["Clone", "PartialEq", "Eq", "Hash"] {
+        assert!(
+            exit_status
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`std::process::ExitStatus` must implement `{trait_name}`"
+        );
+    }
+
+    let output = builtin("std::process::Output").expect("missing `std::process::Output`");
+    assert_eq!(output.kind, BuiltinKind::Struct);
+    for field in ["status", "stdout", "stderr"] {
+        let member = output
+            .member(field)
+            .unwrap_or_else(|| panic!("missing `Output.{field}`"));
+        assert_eq!(member.kind, BuiltinMemberKind::Field);
+    }
+
+    let stdio = builtin("std::process::Stdio").expect("missing `std::process::Stdio`");
+    assert_eq!(stdio.kind, BuiltinKind::Enum);
+    for variant in ["Inherit", "Piped", "Null"] {
+        let member = stdio
+            .member(variant)
+            .unwrap_or_else(|| panic!("missing `Stdio::{variant}`"));
+        assert_eq!(member.kind, BuiltinMemberKind::Variant);
+    }
+
+    let string_decl = builtin("string").expect("missing `string`");
+    assert!(string_decl.member("from_utf8").is_some());
+    assert!(string_decl.member("from_utf8_lossy").is_some());
+
+    for name in ["Command", "Child", "ExitStatus", "Output", "Stdio"] {
+        assert!(
+            !builtin_module_members("prelude").contains(&name),
+            "`{name}` must not be injected into prelude"
+        );
+    }
+}
+
+#[test]
+fn core_time_and_std_time_catalog_and_capability_contract() {
+    assert!(builtin_module_members("core").contains(&"time"));
+    assert!(builtin_module_members("std").contains(&"time"));
+    assert_eq!(builtin_module_members("core::time"), &["Duration"]);
+    assert_eq!(
+        builtin_module_members("std::time"),
+        &[
+            "Duration",
+            "Instant",
+            "SystemTime",
+            "SystemTimeError",
+            "sleep"
+        ]
+    );
+    assert!(rils_builtins::builtin_module_documentation("core::time").is_some());
+    assert!(rils_builtins::builtin_module_documentation("std::time").is_some());
+    assert!(rils_builtins::standard_host_capabilities().contains(&"std::time"));
+
+    // Duration is host-independent (`BuiltinBackend::Runtime`).
+    let duration = builtin("Duration").expect("missing `Duration`");
+    assert_eq!(duration.kind, BuiltinKind::Struct);
+    assert_eq!(duration.backend, BuiltinBackend::Runtime);
+    assert!(duration.opaque_native);
+    for method in [
+        "new",
+        "zero",
+        "from_secs",
+        "from_millis",
+        "from_micros",
+        "from_nanos",
+        "from_secs_f64",
+        "from_secs_f32",
+        "is_zero",
+        "as_secs",
+        "subsec_millis",
+        "subsec_micros",
+        "subsec_nanos",
+        "as_millis",
+        "as_micros",
+        "as_nanos",
+        "as_secs_f64",
+        "as_secs_f32",
+        "checked_add",
+        "checked_sub",
+        "checked_mul",
+        "checked_div",
+        "saturating_add",
+        "saturating_sub",
+        "saturating_mul",
+    ] {
+        let member = duration
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Duration::{method}`"));
+        let symbol = member.native_symbol.expect("Duration native symbol");
+        assert_eq!(rils_builtins::native_symbol_capability(symbol), None);
+    }
+    for trait_name in [
+        "Copy",
+        "Clone",
+        "PartialEq",
+        "Eq",
+        "PartialOrd",
+        "Ord",
+        "Hash",
+        "Default",
+        "Add",
+    ] {
+        assert!(
+            duration
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`Duration` must implement `{trait_name}`"
+        );
+    }
+
+    // Clocks and sleep require `std::time`.
+    let sleep = builtin("std::time::sleep").expect("missing `std::time::sleep`");
+    assert_eq!(sleep.kind, BuiltinKind::Function);
+    assert_eq!(sleep.backend, BuiltinBackend::Host("std::time"));
+    assert_eq!(
+        rils_builtins::native_symbol_capability("std::time::sleep"),
+        Some("std::time")
+    );
+
+    let instant = builtin("std::time::Instant").expect("missing `std::time::Instant`");
+    assert_eq!(instant.backend, BuiltinBackend::Host("std::time"));
+    for method in [
+        "now",
+        "elapsed",
+        "duration_since",
+        "checked_duration_since",
+        "saturating_duration_since",
+        "checked_add",
+        "checked_sub",
+    ] {
+        let symbol = instant
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `Instant::{method}`"))
+            .native_symbol
+            .unwrap();
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::time")
+        );
+    }
+
+    let system_time = builtin("std::time::SystemTime").expect("missing `std::time::SystemTime`");
+    assert_eq!(system_time.backend, BuiltinBackend::Host("std::time"));
+    for method in [
+        "now",
+        "unix_epoch",
+        "duration_since",
+        "elapsed",
+        "checked_add",
+        "checked_sub",
+    ] {
+        let symbol = system_time
+            .member(method)
+            .unwrap_or_else(|| panic!("missing `SystemTime::{method}`"))
+            .native_symbol
+            .unwrap();
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            Some("std::time")
+        );
+    }
+
+    let sys_err =
+        builtin("std::time::SystemTimeError").expect("missing `std::time::SystemTimeError`");
+    assert!(sys_err.member("duration").is_some());
+
+    for name in ["Duration", "Instant", "SystemTime", "SystemTimeError"] {
+        assert!(
+            !builtin_module_members("prelude").contains(&name),
+            "`{name}` must not be injected into prelude"
+        );
+    }
+}
+
+#[test]
+fn core_path_std_path_and_fs_path_queries_contract() {
+    assert!(builtin_module_members("core").contains(&"path"));
+    assert!(builtin_module_members("std").contains(&"path"));
+    assert_eq!(builtin_module_members("core::path"), &["PathBuf"]);
+    assert_eq!(
+        builtin_module_members("std::path"),
+        &["PathBuf", "is_separator", "main_separator"]
+    );
+    assert!(rils_builtins::builtin_module_documentation("core::path").is_some());
+    assert!(rils_builtins::builtin_module_documentation("std::path").is_some());
+
+    // PathBuf and separator helpers are host-independent (`Runtime`, not in host capabilities).
+    assert!(!rils_builtins::standard_host_capabilities().contains(&"std::path"));
+
+    let path_buf = builtin("PathBuf").expect("missing `PathBuf`");
+    assert_eq!(path_buf.kind, BuiltinKind::Struct);
+    assert_eq!(path_buf.backend, BuiltinBackend::Runtime);
+    assert!(path_buf.opaque_native);
+    assert!(
+        !path_buf
+            .trait_impls
+            .iter()
+            .any(|impl_| impl_.trait_name == "Copy"),
+        "`PathBuf` owns heap data and must not be `Copy`"
+    );
+    for trait_name in [
+        "Clone",
+        "Default",
+        "PartialEq",
+        "Eq",
+        "PartialOrd",
+        "Ord",
+        "Hash",
+        "Deref",
+    ] {
+        assert!(
+            path_buf
+                .trait_impls
+                .iter()
+                .any(|impl_| impl_.trait_name == trait_name),
+            "`PathBuf` must implement `{trait_name}`"
+        );
+    }
+    let deref_impl = path_buf
+        .trait_impls
+        .iter()
+        .find(|impl_| impl_.trait_name == "Deref")
+        .expect("PathBuf Deref");
+    assert_eq!(
+        deref_impl.associated_types,
+        &[("Target", rils_builtins::TypePattern::Str)],
+        "`PathBuf` Deref::Target must be `str`"
+    );
+
+    for (name, recv_only) in [
+        ("new", false),
+        ("as_str", true),
+        ("into_string", false),
+        ("is_empty", false),
+        ("push", false),
+        ("pop", false),
+        ("set_file_name", false),
+        ("set_extension", false),
+        ("clear", false),
+        ("join", false),
+        ("with_file_name", false),
+        ("with_extension", false),
+        ("parent", false),
+        ("file_name", true),
+        ("file_stem", true),
+        ("extension", true),
+        ("is_absolute", false),
+        ("is_relative", false),
+        ("has_root", false),
+        ("starts_with", false),
+        ("ends_with", false),
+        ("strip_prefix", false),
+        ("components", false),
+        ("ancestors", false),
+    ] {
+        let member = path_buf
+            .member(name)
+            .unwrap_or_else(|| panic!("missing `PathBuf::{name}`"));
+        assert_eq!(
+            member.borrows_from_receiver_only, recv_only,
+            "`PathBuf::{name}` borrows_from_receiver_only mismatch"
+        );
+        let symbol = member
+            .native_symbol
+            .unwrap_or_else(|| panic!("missing native symbol for `PathBuf::{name}`"));
+        assert_eq!(
+            rils_builtins::native_symbol_capability(symbol),
+            None,
+            "`PathBuf::{name}` must not require a host capability"
+        );
+    }
+
+    for func in ["std::path::main_separator", "std::path::is_separator"] {
+        let decl = builtin(func).unwrap_or_else(|| panic!("missing `{func}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Runtime);
+        assert_eq!(rils_builtins::native_symbol_capability(func), None);
+    }
+
+    // New `std::fs` path-probing, byte-reading, copy, and recursive removal helpers are gated by `std::fs`.
+    for func in [
+        "std::fs::is_file",
+        "std::fs::is_dir",
+        "std::fs::canonicalize",
+        "std::fs::read",
+        "std::fs::copy",
+        "std::fs::remove_dir_all",
+    ] {
+        let decl = builtin(func).unwrap_or_else(|| panic!("missing `{func}`"));
+        assert_eq!(decl.kind, BuiltinKind::Function);
+        assert_eq!(decl.backend, BuiltinBackend::Host("std::fs"));
+        assert_eq!(
+            rils_builtins::native_symbol_capability(func),
+            Some("std::fs")
+        );
+    }
+
+    assert!(
+        !builtin_module_members("prelude").contains(&"PathBuf"),
+        "`PathBuf` must not be injected into prelude"
+    );
 }

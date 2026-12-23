@@ -354,3 +354,165 @@ fn file_modules_preserve_visibility_and_default_method_definition_scopes() {
         assert_eq!(value.get_cloned::<bool>(), Ok(true));
     }
 }
+
+#[test]
+fn inherent_impl_method_visibility_applies_to_calls_paths_and_function_values() {
+    let template = r#"
+mod area {
+    pub mod store {
+        pub struct Boxed {
+            pub value: i32,
+        }
+
+        impl Boxed {
+            pub fn open(v: i32) -> Self {
+                Self { value: v }
+            }
+
+            pub(crate) fn crate_read(&self) -> i32 {
+                self.value + 1
+            }
+
+            pub(super) fn super_read(&self) -> i32 {
+                self.value + 2
+            }
+
+            pub(in crate::area) fn area_read(&self) -> i32 {
+                self.value + 3
+            }
+
+            pub(self) fn self_read(&self) -> i32 {
+                self.value + 4
+            }
+
+            fn private_read(&self) -> i32 {
+                self.value + 5
+            }
+
+            fn private_ctor(v: i32) -> Self {
+                Self { value: v }
+            }
+        }
+
+        pub mod child {
+            use super::Boxed;
+
+            pub fn check_child() -> i32 {
+                let b = Boxed::private_ctor(10);
+                b.private_read() + b.self_read() + b.area_read() + b.super_read() + b.crate_read()
+            }
+        }
+    }
+
+    pub mod sibling {
+        use super::store::Boxed;
+
+        pub fn check_sibling() -> i32 {
+            let b = Boxed::open(2);
+            b.area_read() + b.super_read() + b.crate_read()
+        }
+    }
+
+    pub fn check_parent() -> i32 {
+        let b = store::Boxed::open(3);
+        let f = store::Boxed::super_read;
+        store::Boxed::area_read(&b) + f(&b)
+    }
+}
+
+BODY
+"#;
+
+    let valid = template.replace(
+        "BODY",
+        r#"
+let b = area::store::Boxed::open(4);
+let open_fn = area::store::Boxed::open;
+let b2 = open_fn(1);
+area::store::child::check_child()
+    + area::sibling::check_sibling()
+    + area::check_parent()
+    + b.crate_read()
+    + area::store::Boxed::crate_read(&b2)
+"#,
+    );
+    // child: (15 + 14 + 13 + 12 + 11) = 65
+    // sibling: (5 + 4 + 3) = 12
+    // parent: (6 + 5) = 11
+    // b.crate_read() = 5, b2.crate_read() = 2 => total = 95
+    let interpreted = rils_runtime::eval_value(&valid).unwrap();
+    let module = compile(&valid).unwrap();
+    let loaded = BytecodeModule::from_bytes(&module.to_bytes().unwrap()).unwrap();
+    for value in [
+        interpreted,
+        module.execute_value().unwrap(),
+        loaded.execute_value().unwrap(),
+    ] {
+        assert_eq!(value.get_cloned::<i32>(), Ok(95));
+    }
+
+    for (body, expected) in [
+        (
+            "let b = area::store::Boxed::open(1); b.private_read()",
+            "private",
+        ),
+        (
+            "let b = area::store::Boxed::open(1); area::store::Boxed::private_read(&b)",
+            "private",
+        ),
+        ("let _ = area::store::Boxed::private_ctor(1); 0", "private"),
+        ("let _f = area::store::Boxed::private_ctor; 0", "private"),
+        (
+            "let b = area::store::Boxed::open(1); b.self_read()",
+            "pub(self)",
+        ),
+        (
+            "let b = area::store::Boxed::open(1); b.super_read()",
+            "pub(super)",
+        ),
+        (
+            "let b = area::store::Boxed::open(1); b.area_read()",
+            "crate::area",
+        ),
+        (
+            "let b = area::store::Boxed::open(1); area::store::Boxed::area_read(&b)",
+            "crate::area",
+        ),
+    ] {
+        let source = template.replace("BODY", body);
+        let interpreted = rils_runtime::eval_value(&source).unwrap_err();
+        let compiled = compile(&source)
+            .err()
+            .unwrap_or_else(|| panic!("compiler accepted invalid visibility for `{body}`"));
+        for message in [interpreted.to_string(), compiled.message] {
+            assert!(message.contains(expected), "{body}: {message}");
+        }
+    }
+
+    // Invalid `pub(in ...)` non-ancestor scope on an inherent method is rejected in both backends.
+    let bad_scope = r#"
+mod area {
+    pub mod other {}
+    pub mod store {
+        pub struct Item;
+        impl Item {
+            pub(in crate::area::other) fn bad() -> i32 { 1 }
+        }
+    }
+}
+0
+"#;
+    assert!(
+        rils_runtime::eval_value(bad_scope)
+            .unwrap_err()
+            .to_string()
+            .contains("ancestor")
+    );
+    assert!(
+        compile(bad_scope)
+            .err()
+            .expect("non-ancestor pub(in ...) must fail")
+            .message
+            .contains("ancestor")
+    );
+}

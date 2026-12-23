@@ -6,17 +6,17 @@ mod inner {
     pub fn keep(value: Entry) -> Entry { value }
     pub fn answer() -> bool {
         let mut values: Scores<i32> = Scores::new();
-        Scores::insert(&mut values, 1, "inner");
+        Scores::insert(&mut values, 1, "inner".to_string());
         let key = 1;
         Scores::get_cloned(&values, &key).unwrap() == "inner"
     }
 }
 use inner::Scores as TextScores;
 let mut values: Scores<string> = Scores::new();
-Scores::insert(&mut values, "outer", 42);
-let key = "outer";
+Scores::insert(&mut values, "outer".to_string(), 42);
+let key = "outer".to_string();
 let mut texts: TextScores<bool> = TextScores::new();
-TextScores::insert(&mut texts, true, "imported");
+TextScores::insert(&mut texts, true, "imported".to_string());
 let flag = true;
 let entries: Entry<i32> = Entry::new();
 let enabled: inner::Entry = true;

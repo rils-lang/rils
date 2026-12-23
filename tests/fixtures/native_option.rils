@@ -4,7 +4,7 @@ keys.insert(None);
 let selected: Option<i32> = Some(7i32);
 let probe: Option<i32> = Some(7i32);
 let missing: Option<i32> = None;
-let text: Option<string> = Some("native");
+let text: Option<string> = Some("native".to_string());
 let size: Option<usize> = Some(4usize);
 let tiny: Option<i8> = Some(3i8);
 let total = match selected {

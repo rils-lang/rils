@@ -10,5 +10,5 @@ fn read<T: ReadNumber>(value: T) -> i32 { value.read() }
 fn translate<T, E: ReadNumber>(value: Result<T, E>) -> Result<T, i32> {
     value.map_err(read)
 }
-let failure: Result<bool, Item> = Err(Item { text: "owned payload", number: 42 });
+let failure: Result<bool, Item> = Err(Item { text: "owned payload".to_string(), number: 42 });
 translate(failure).unwrap_err()

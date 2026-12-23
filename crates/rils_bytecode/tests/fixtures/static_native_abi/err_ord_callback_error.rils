@@ -1,0 +1,26 @@
+use core::cmp::Ordering;
+
+#[derive(Clone)]
+struct BoomKey {
+    idx: usize,
+}
+impl PartialEq for BoomKey {
+    fn eq(&self, other: &Self) -> bool { self.idx == other.idx }
+}
+impl Eq for BoomKey {}
+impl PartialOrd for BoomKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
+}
+impl Ord for BoomKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let arr = [1, 2];
+        let a = arr[self.idx];
+        let b = arr[other.idx];
+        if a < b { Ordering::Less } else if a > b { Ordering::Greater } else { Ordering::Equal }
+    }
+}
+
+let mut m: BTreeMap<BoomKey, i32> = BTreeMap::new();
+m.insert(BoomKey { idx: 0usize }, 1);
+m.insert(BoomKey { idx: 5usize }, 2);
+m.len()

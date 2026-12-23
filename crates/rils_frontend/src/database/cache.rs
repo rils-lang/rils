@@ -238,4 +238,24 @@ impl CompilationSession {
         self.store_analysis(id, host, CachedAnalysis::Snapshot(snapshot.clone()));
         Ok(snapshot)
     }
+
+    /// Analyze a bytecode-expanded `ProjectSyntax` (with appended builtin impls / trait defaults)
+    /// reusing the session's dedicated per-module cache so unchanged modules skip re-analysis.
+    pub fn analyze_bytecode_syntax_cached(
+        &mut self,
+        id: ProjectId,
+        syntax: &ProjectSyntax,
+        host: &rils_host::HostContract,
+    ) -> Option<DocumentAnalysis> {
+        let index = self.projects.get(&id)?;
+        let snapshot = crate::project_analysis::project_snapshot_with_host(
+            syntax,
+            index.module_graph(),
+            host,
+            &ExportTable::new(),
+            index.entry_source(),
+            Some(self.bytecode_module_analyses.entry(id).or_default()),
+        );
+        Some(snapshot.analysis().clone())
+    }
 }

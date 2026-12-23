@@ -16,38 +16,97 @@ impl Inferencer<'_> {
         id: ExprId,
         span: Span,
         segments: &[String],
-        arguments: &[Type],
+        owner_arguments: &[Type],
+        method_arguments: &[Type],
     ) -> Option<Type> {
         let member = segments.last()?;
-        let mut owner = self.with_parameter_bounds(&self.associated_owner(segments, arguments)?);
+        let mut owner =
+            self.with_parameter_bounds(&self.associated_owner(segments, owner_arguments)?);
         if let Type::Named { name, arguments } = &mut owner
             && arguments.is_empty()
-            && let Some(definition) = self.types.get(name)
         {
-            arguments.extend(
-                definition
-                    .generic_parameters
-                    .iter()
-                    .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
-            );
+            if let Some(parameters) = self.declaration_types.type_parameter_names(name) {
+                arguments.extend(
+                    parameters
+                        .into_iter()
+                        .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                );
+            } else if let Some(definition) = self.types.get(name) {
+                arguments.extend(
+                    definition
+                        .generic_parameters
+                        .iter()
+                        .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                );
+            } else if let Some(builtin) = crate::standard_library::builtin_named_declaration(name) {
+                arguments.extend(
+                    builtin
+                        .type_parameters
+                        .iter()
+                        .map(|p| Type::Variable(format!("#owner:{name}:{p}"))),
+                );
+            }
         }
         let trait_owner = matches!(&owner, Type::Named { name, .. } if self.declaration_types.trait_parameters(name).is_some());
-        if !trait_owner && let Some(signature) = self.selected_member_type(&owner, member, false) {
+        if !trait_owner
+            && method_arguments.is_empty()
+            && let Some(signature) = self.selected_member_type(&owner, member, false)
+        {
             return Some(signature);
         }
         if !trait_owner
+            && method_arguments.is_empty()
             && let Some(signature) = self.builtin_impl_function_type(&owner, None, member, false)
         {
             return Some(signature);
+        }
+        if !trait_owner
+            && method_arguments.is_empty()
+            && let Some((implementation, method)) = self
+                .declaration_types
+                .builtin_inherent_template(&owner, member)
+        {
+            let target = self
+                .declaration_types
+                .resolve(&implementation.target, &implementation.module);
+            let parameters = method
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    let ty = parameter
+                        .type_annotation
+                        .as_ref()
+                        .map(|ty| {
+                            crate::semantic::resolve_impl_self(
+                                &self.declaration_types.resolve(ty, &implementation.module),
+                                &target,
+                            )
+                        })
+                        .unwrap_or_else(|| target.clone());
+                    self.syntax_type(&ty)
+                })
+                .collect();
+            let return_type = method
+                .return_type
+                .as_ref()
+                .map(|ty| {
+                    crate::semantic::resolve_impl_self(
+                        &self.declaration_types.resolve(ty, &implementation.module),
+                        &target,
+                    )
+                })
+                .unwrap_or(Type::Unit);
+            return Some(Type::function(parameters, self.syntax_type(&return_type)));
         }
         let instance = match self
             .declaration_types
             .source_method_instance(&owner, member)
         {
             Some(instance) => instance,
-            None if arguments.is_empty() && segments[..segments.len() - 1] != ["Self"] => self
-                .declaration_types
-                .inherent_method_template(&owner, member)?,
+            None if owner_arguments.is_empty() && segments[..segments.len() - 1] != ["Self"] => {
+                self.declaration_types
+                    .inherent_method_template(&owner, member)?
+            }
             None => return None,
         };
         let Type::Named { name, .. } = owner else {
@@ -56,20 +115,30 @@ impl Inferencer<'_> {
         if !self.declaration_types.is_declared_type(&name) {
             return None;
         }
-        let definition = self.types.get(&name)?;
+        let definition = self.types.get(&name);
+        let mut method_bindings = instance.bindings.clone();
+        for (parameter, actual) in instance
+            .method_parameters
+            .iter()
+            .zip(method_arguments.iter())
+        {
+            method_bindings.insert(parameter.name.clone(), self.syntax_type(actual));
+        }
         let method = definition
-            .methods
-            .get(&instance.definition)?
-            .substitute(&instance.bindings);
-        let signature = if let Some(receiver) =
-            definition.method_receivers.get(&instance.definition)
+            .and_then(|definition| definition.methods.get(&instance.source_method))
+            .or(instance.signature.as_ref())?
+            .substitute(&method_bindings);
+        let receiver = definition
+            .and_then(|definition| definition.method_receivers.get(&instance.source_method))
+            .or(instance.receiver.as_ref());
+        let signature = if let Some(receiver) = receiver
             && let Type::Function {
                 parameters: Some(parameters),
                 return_type,
             } = method
         {
             let mut parameters = parameters;
-            parameters.insert(0, receiver.substitute(&instance.bindings));
+            parameters.insert(0, receiver.substitute(&method_bindings));
             Type::function(parameters, *return_type)
         } else {
             method

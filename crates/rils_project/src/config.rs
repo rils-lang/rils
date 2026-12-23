@@ -9,15 +9,20 @@ use serde::Deserialize;
 use crate::{
     PROJECT_FILE_NAME, ProjectDependency, ProjectKind,
     error::{ProjectError, project_error},
+    files,
     paths::{absolutize, is_identifier, normalize_under_root},
     project::ProjectBuild,
 };
+
+const MAX_CAPABILITY_BYTES: usize = 1_024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectConfig {
     project: Option<ProjectSection>,
     host: Option<HostSection>,
+    #[serde(default)]
+    permissions: Option<PermissionsSection>,
     #[serde(default)]
     dependencies: BTreeMap<String, DependencySection>,
     #[serde(default)]
@@ -57,6 +62,8 @@ impl SourcePaths {
 #[serde(deny_unknown_fields)]
 struct LibSection {
     #[serde(default)]
+    path: Option<PathBuf>,
+    #[serde(default)]
     prelude: Option<PathBuf>,
 }
 #[derive(Default, Deserialize)]
@@ -67,6 +74,14 @@ struct HostSection {
     manifests: Vec<PathBuf>,
     #[serde(default)]
     manifest_dirs: Vec<PathBuf>,
+    #[serde(default)]
+    capabilities: Vec<String>,
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PermissionsSection {
+    allow: Option<Vec<String>>,
+    deny: Option<Vec<String>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,34 +120,38 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         .into_iter()
         .map(|path| normalize_under_root(&root, &path, "script path"))
         .collect::<Result<Vec<_>, _>>()?;
-    let host = config.host.unwrap_or_default();
-    let mut manifests = host.manifests;
-    if let Some(manifest) = host.manifest {
-        manifests.push(manifest);
-    }
-    let configured_manifests = manifests
-        .into_iter()
-        .map(|path| normalize_under_root(&root, &path, "host manifest"))
-        .collect::<Result<Vec<_>, _>>()?;
-    let configured_manifest_dirs = host
-        .manifest_dirs
-        .into_iter()
-        .map(|path| normalize_under_root(&root, &path, "host manifest directory"))
-        .collect::<Result<Vec<_>, _>>()?;
-    let kind = if config.lib.is_some()
-        || !source_roots
-            .iter()
-            .any(|root| root.join("main.rils").is_file())
-    {
+    let host = resolve_host_config(
+        &root,
+        config.host.unwrap_or_default(),
+        "host manifest",
+        "host manifest directory",
+    )?;
+    let lib_section = config.lib;
+    let lib_configured = lib_section.is_some();
+    let lib_root = match lib_section.as_ref().and_then(|lib| lib.path.as_deref()) {
+        Some(configured) => {
+            let path = normalize_under_root(&root, configured, "library root")?;
+            if !path.is_file() {
+                return Err(project_error(format!(
+                    "library root `{}` does not exist",
+                    path.display()
+                )));
+            }
+            Some(path)
+        }
+        None => files::discover_named_root(&source_roots, "lib.rils", "library root")?,
+    };
+    let bin_root = files::discover_named_root(&source_roots, "main.rils", "entry point")?;
+    let kind = if lib_configured || lib_root.is_some() || bin_root.is_none() {
         ProjectKind::Lib
     } else {
         ProjectKind::Bin
     };
-    let prelude = config
-        .lib
+    let prelude = lib_section
         .and_then(|library| library.prelude)
         .map(|path| normalize_under_root(&root, &path, "library prelude"))
         .transpose()?;
+    let std_permissions = resolve_permissions(config.permissions)?;
     let unity_binding_assemblies = config
         .unity
         .and_then(|unity| unity.bindings)
@@ -143,13 +162,33 @@ pub(crate) fn load_project(path: PathBuf) -> Result<ProjectBuild, ProjectError> 
         manifest_path: Some(path),
         name: project.name,
         kind,
+        lib_root,
+        bin_root,
         prelude,
         source_roots,
-        configured_manifests,
-        configured_manifest_dirs,
+        configured_manifests: host.manifests,
+        configured_manifest_dirs: host.manifest_dirs,
+        required_capabilities: host.capabilities,
+        std_permissions,
         unity_binding_assemblies,
         dependencies: load_dependencies(&root, config.dependencies)?,
     })
+}
+
+fn resolve_permissions(
+    section: Option<PermissionsSection>,
+) -> Result<crate::StdPermissions, ProjectError> {
+    let Some(section) = section else {
+        return Ok(crate::StdPermissions::AllowAll);
+    };
+    match (section.allow, section.deny) {
+        (Some(_), Some(_)) => Err(project_error(
+            "[permissions] cannot specify both `allow` and `deny`",
+        )),
+        (Some(allow), None) => crate::StdPermissions::allow(allow),
+        (None, Some(deny)) => crate::StdPermissions::deny(deny),
+        (None, None) => Ok(crate::StdPermissions::AllowAll),
+    }
 }
 
 fn read_config(path: &Path) -> Result<ProjectConfig, ProjectError> {
@@ -182,6 +221,12 @@ fn load_dependencies(
                 package_name
             )));
         }
+        let lib_root = metadata.lib_root.ok_or_else(|| {
+            project_error(format!(
+                "dependency `{name}` at `{}` has no library root; create `lib.rils` or configure `[lib].path`",
+                dependency_root.display()
+            ))
+        })?;
         let prelude = if dependency.prelude {
             find_prelude(&dependency_root, &metadata.source_roots)
         } else {
@@ -190,39 +235,94 @@ fn load_dependencies(
                 .map(|path| normalize_under_root(&dependency_root, &path, "dependency prelude"))
                 .transpose()?
         };
+        let source_files = files::collect_source_files(&metadata.source_roots, true)?;
         dependencies.insert(
             name.clone(),
             ProjectDependency {
                 name,
                 root: dependency_root,
                 source_roots: metadata.source_roots,
+                lib_root,
                 prelude,
+                source_files,
+                host_manifests: metadata.host_manifests,
+                required_capabilities: metadata.required_capabilities,
             },
         );
     }
     Ok(dependencies)
 }
 
+struct ResolvedHostConfig {
+    manifests: Vec<PathBuf>,
+    manifest_dirs: Vec<PathBuf>,
+    capabilities: Vec<String>,
+}
+
+fn resolve_host_config(
+    root: &Path,
+    host: HostSection,
+    manifest_label: &str,
+    dir_label: &str,
+) -> Result<ResolvedHostConfig, ProjectError> {
+    let mut manifests = host.manifests;
+    if let Some(manifest) = host.manifest {
+        manifests.push(manifest);
+    }
+    let manifests = manifests
+        .into_iter()
+        .map(|path| normalize_under_root(root, &path, manifest_label))
+        .collect::<Result<Vec<_>, _>>()?;
+    let manifest_dirs = host
+        .manifest_dirs
+        .into_iter()
+        .map(|path| normalize_under_root(root, &path, dir_label))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_capabilities(&host.capabilities)?;
+    let mut capabilities = host.capabilities;
+    capabilities.sort();
+    Ok(ResolvedHostConfig {
+        manifests,
+        manifest_dirs,
+        capabilities,
+    })
+}
+
 struct DependencyMetadata {
     source_roots: Vec<PathBuf>,
     package_name: Option<String>,
+    lib_root: Option<PathBuf>,
     prelude: Option<PathBuf>,
+    host_manifests: Vec<PathBuf>,
+    required_capabilities: Vec<String>,
 }
 fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectError> {
     let path = root.join(PROJECT_FILE_NAME);
     if !path.is_file() {
+        let source_roots = vec![root.to_path_buf()];
+        let lib_root =
+            files::discover_named_root(&source_roots, "lib.rils", "dependency library root")?;
         return Ok(DependencyMetadata {
-            source_roots: vec![root.to_path_buf()],
+            source_roots,
             package_name: None,
+            lib_root,
             prelude: None,
+            host_manifests: Vec::new(),
+            required_capabilities: Vec::new(),
         });
     }
     let config = read_config(&path)?;
     let Some(project) = config.project else {
+        let source_roots = vec![root.to_path_buf()];
+        let lib_root =
+            files::discover_named_root(&source_roots, "lib.rils", "dependency library root")?;
         return Ok(DependencyMetadata {
-            source_roots: vec![root.to_path_buf()],
+            source_roots,
             package_name: None,
+            lib_root,
             prelude: None,
+            host_manifests: Vec::new(),
+            required_capabilities: Vec::new(),
         });
     };
     validate_project_name(&project.name)?;
@@ -230,10 +330,34 @@ fn read_dependency_metadata(root: &Path) -> Result<DependencyMetadata, ProjectEr
         .into_iter()
         .map(|path| normalize_under_root(root, &path, "dependency script path"))
         .collect::<Result<Vec<_>, _>>()?;
+    let lib_root = match config.lib.as_ref().and_then(|lib| lib.path.as_deref()) {
+        Some(configured) => {
+            let path = normalize_under_root(root, configured, "dependency library root")?;
+            if !path.is_file() {
+                return Err(project_error(format!(
+                    "dependency library root `{}` does not exist",
+                    path.display()
+                )));
+            }
+            Some(path)
+        }
+        None => files::discover_named_root(&source_roots, "lib.rils", "dependency library root")?,
+    };
+    let host = resolve_host_config(
+        root,
+        config.host.unwrap_or_default(),
+        "dependency host manifest",
+        "dependency host manifest directory",
+    )?;
+    let host_manifests =
+        files::resolve_host_manifests(root, &source_roots, host.manifests, &host.manifest_dirs)?;
     Ok(DependencyMetadata {
         source_roots,
         package_name: Some(project.name),
+        lib_root,
         prelude: config.lib.and_then(|library| library.prelude),
+        host_manifests,
+        required_capabilities: host.capabilities,
     })
 }
 fn source_paths(paths: SourcePaths) -> Vec<PathBuf> {
@@ -260,6 +384,34 @@ pub(crate) fn validate_project_name(name: &str) -> Result<(), ProjectError> {
         )))
     }
 }
+fn validate_capabilities(capabilities: &[String]) -> Result<(), ProjectError> {
+    let mut seen = HashSet::new();
+    for capability in capabilities {
+        if capability.is_empty() {
+            return Err(project_error("host capability cannot be empty"));
+        }
+        if capability.len() > MAX_CAPABILITY_BYTES {
+            return Err(project_error(format!(
+                "host capability `{capability}` exceeds {MAX_CAPABILITY_BYTES} bytes"
+            )));
+        }
+        if capability
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return Err(project_error(format!(
+                "host capability `{capability}` cannot contain whitespace or control characters"
+            )));
+        }
+        if !seen.insert(capability) {
+            return Err(project_error(format!(
+                "host capability `{capability}` is configured more than once"
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn validate_unity_binding_assemblies(assemblies: &[String]) -> Result<(), ProjectError> {
     let mut seen = HashSet::new();
     for assembly in assemblies {

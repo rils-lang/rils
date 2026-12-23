@@ -1,0 +1,64 @@
+mod dead_mod;
+mod used_mod;
+
+use crate::dead_mod::probe_fs;
+use crate::used_mod::{LivePoint, LiveRange, make_adder};
+use std::collections::HashMap;
+
+const DEAD_CONST: i32 = 999;
+const LIVE_CONST: i32 = 10;
+static mut DEAD_STATIC: i32 = 777;
+static mut LIVE_STATIC: i32 = 3;
+
+#[derive(Clone, Copy, Debug)]
+struct DeadLocalStruct {
+    a: i32,
+    b: i32,
+}
+
+impl Default for DeadLocalStruct {
+    fn default() -> DeadLocalStruct {
+        DeadLocalStruct { a: 0, b: 0 }
+    }
+}
+
+fn dead_private_helper() -> i32 {
+    let s = DeadLocalStruct::default();
+    DEAD_STATIC = DEAD_STATIC + 1;
+    DEAD_CONST + DEAD_STATIC + s.a + s.b
+}
+
+pub fn api_live(n: i32) -> i32 {
+    let p = LivePoint { x: n, y: LIVE_CONST };
+    p.sum()
+}
+
+pub fn api_unused() -> bool {
+    let _dead = dead_private_helper();
+    probe_fs()
+}
+
+let dyn_offset = 5;
+
+fn read_dyn_and_static(offset: i32) -> i32 {
+    LIVE_STATIC = LIVE_STATIC + 2;
+    LIVE_CONST + LIVE_STATIC + offset
+}
+
+let mut scores: HashMap<LivePoint, i32> = HashMap::new();
+let pt = LivePoint { x: 2, y: 4 };
+scores.insert(pt, 100);
+let mapped = match scores.get_cloned(&pt) {
+    Some(v) => v,
+    None => 0,
+};
+
+let mut iter_sum = 0;
+for item in LiveRange::new(1, 4) {
+    iter_sum = iter_sum + item;
+}
+
+let adder = make_adder(7);
+let debug_len = i32::try_from(format!("{:?}", pt).len()).unwrap_or(0);
+let total = read_dyn_and_static(dyn_offset) + mapped + iter_sum + adder(3) + debug_len;
+total

@@ -1,0 +1,3 @@
+[project]
+name = "incremental_lib"
+src = "src"

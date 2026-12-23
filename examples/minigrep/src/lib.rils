@@ -1,0 +1,345 @@
+//! `minigrep` — Lightweight command-line text search tool built with [`cli`] and [`color`].
+//!
+//! Supports case-sensitive and case-insensitive search (`-i` / `IGNORE_CASE`),
+//! inverted matching (`-v`), line numbers (`-n`), match counting (`-c`), and
+//! 24-bit ANSI true-color highlighting via [`color::parse_color`].
+//!
+//! ```rils
+//! let opts = minigrep::SearchOptions::default();
+//! let matches = minigrep::search_lines("Rils", "hello Rils\nworld", &opts);
+//! assert_eq!(matches.len(), 1);
+//! ```
+
+use std::{env, fs};
+
+use cli::{App, ParseOutcome};
+use color::{Rgba8, palette, parse_color};
+
+/// Search and formatting configuration for [`search_lines`] and [`format_match`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchOptions {
+    /// Perform ASCII case-insensitive substring matching.
+    pub ignore_case: bool,
+    /// Select lines that do **not** match the pattern.
+    pub invert_match: bool,
+    /// Prefix each rendered line with its 1-based line number.
+    pub line_numbers: bool,
+    /// Print only the count of matching lines.
+    pub count_only: bool,
+    /// Highlight matching substrings with ANSI 24-bit escape sequences.
+    pub use_color: bool,
+    /// Foreground color used to highlight matches when `use_color` is enabled.
+    pub highlight_color: Rgba8,
+}
+
+impl SearchOptions {
+    /// Default options: case-sensitive, line numbers enabled, crimson highlights.
+    pub fn default() -> Self {
+        Self {
+            ignore_case: false,
+            invert_match: false,
+            line_numbers: true,
+            count_only: false,
+            use_color: true,
+            highlight_color: palette::crimson().to_rgba8(),
+        }
+    }
+}
+
+/// A single matching line returned by [`search_lines`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatchLine {
+    /// 1-based line number in the input text.
+    pub line_number: usize,
+    /// Original line content (without trailing newline).
+    pub text: string,
+}
+
+/// Parsed search request combining the pattern, target file path, and [`SearchOptions`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// Substring pattern to search for.
+    pub pattern: string,
+    /// Path to the UTF-8 text file to search.
+    pub path: string,
+    /// Search and display options.
+    pub options: SearchOptions,
+}
+
+/// Build the declarative [`cli::App`] specification for `minigrep`.
+pub fn build_app() -> App {
+    App::new("minigrep")
+        .about("Search for a pattern in a file with ANSI true-color highlights.")
+        .flag("ignore-case", "i", "case-insensitive search (or set IGNORE_CASE=1)")
+        .flag("invert-match", "v", "select non-matching lines")
+        .flag("no-line-number", "N", "omit 1-based line numbers")
+        .flag("count", "c", "print only the count of matching lines")
+        .option_choices_default(
+            "color",
+            "",
+            "WHEN",
+            "always",
+            "when to colorize matches",
+            &["always", "never"],
+        )
+        .option_default(
+            "highlight",
+            "",
+            "COLOR",
+            "crimson",
+            "CSS color for highlighted matches (e.g. coral, #ff8800, oklch(...))",
+        )
+        .flag("self-test", "", "run built-in in-memory verification checks")
+        .positional("PATTERN", "substring pattern to search for", true)
+        .positional("PATH", "file path to search", true)
+}
+
+impl Config {
+    /// Parse CLI arguments (excluding argv[0]) into a [`Config`].
+    ///
+    /// Returns `Ok(None)` when `--help` was printed.
+    pub fn from_args(args: &[string]) -> Result<Option<Self>, string> {
+        let app = build_app();
+        match app.parse(args)? {
+            ParseOutcome::Help(help_text) => {
+                println!("{}", help_text);
+                Ok(None)
+            }
+            ParseOutcome::Matched(matches) => {
+                let pattern = match matches.positional("PATTERN") {
+                    Some(value) => value.to_string(),
+                    None => return Err("missing required <PATTERN>".to_string()),
+                };
+                let path = match matches.positional("PATH") {
+                    Some(value) => value.to_string(),
+                    None => return Err("missing required <PATH>".to_string()),
+                };
+                let env_ignore_case = match env::var("IGNORE_CASE") {
+                    Ok(v) => !v.is_empty() && v != "0",
+                    Err(_) => false,
+                };
+                let highlight_spec = matches.value("highlight").unwrap_or("crimson");
+                let highlight_color = parse_color(highlight_spec)?.to_rgba8();
+                let use_color = matches.value("color").unwrap_or("always") != "never";
+                let options = SearchOptions {
+                    ignore_case: matches.flag("ignore-case") || env_ignore_case,
+                    invert_match: matches.flag("invert-match"),
+                    line_numbers: !matches.flag("no-line-number"),
+                    count_only: matches.flag("count"),
+                    use_color,
+                    highlight_color,
+                };
+                Ok(Some(Self {
+                    pattern,
+                    path,
+                    options,
+                }))
+            }
+        }
+    }
+
+    /// Read the target file and print matching lines (or the match count).
+    pub fn grep(&self) -> Result<usize, string> {
+        let content = fs::read_to_string(&self.path)?;
+        let results = search_lines(&self.pattern, &content, &self.options);
+        if self.options.count_only {
+            println!("{}", results.len());
+        } else {
+            for entry in &results {
+                println!("{}", format_match(&self.pattern, entry, &self.options));
+            }
+        }
+        Ok(results.len())
+    }
+}
+
+/// Search `content` line by line and return all matching [`MatchLine`] entries.
+pub fn search_lines(pattern: &str, content: &str, options: &SearchOptions) -> Vec<MatchLine> {
+    let needle = if options.ignore_case {
+        pattern.to_lowercase()
+    } else {
+        pattern.to_string()
+    };
+    let mut matches: Vec<MatchLine> = Vec::new();
+    for (index, line) in content.lines().enumerate() {
+        let matched = if options.ignore_case {
+            line.to_lowercase().contains(&needle)
+        } else {
+            line.contains(pattern)
+        };
+        let keep = if options.invert_match {
+            !matched
+        } else {
+            matched
+        };
+        if keep {
+            matches.push(MatchLine {
+                line_number: index + 1,
+                text: line.to_string(),
+            });
+        }
+    }
+    matches
+}
+
+/// Highlight all occurrences of `pattern` in `line`, respecting `ignore_case`.
+fn highlight_line(line: &str, pattern: &str, ignore_case: bool, highlight: Rgba8) -> string {
+    if pattern.is_empty() {
+        return line.to_string();
+    }
+    if !ignore_case {
+        let painted = highlight.paint_fg(pattern);
+        return line.replace(pattern, &painted);
+    }
+    let lower_line = line.to_lowercase();
+    let lower_pattern = pattern.to_lowercase();
+    if lower_line.len() != line.len() || lower_pattern.is_empty() {
+        return line.to_string();
+    }
+    let mut out = string::new();
+    let mut rest_orig = line;
+    let mut rest_lower = lower_line.as_str();
+    let pat_len = lower_pattern.len();
+    while let Some(pos) = rest_lower.find(&lower_pattern) {
+        if let Some(prefix) = rest_orig.get(0..pos) {
+            out.push_str(prefix);
+        }
+        if let Some(matched) = rest_orig.get(pos..pos + pat_len) {
+            out.push_str(&highlight.paint_fg(matched));
+        }
+        match (
+            rest_orig.get(pos + pat_len..rest_orig.len()),
+            rest_lower.get(pos + pat_len..rest_lower.len()),
+        ) {
+            (Some(next_orig), Some(next_lower)) => {
+                rest_orig = next_orig;
+                rest_lower = next_lower;
+            }
+            _ => {
+                rest_orig = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest_orig);
+    out
+}
+
+/// Format a [`MatchLine`] with optional line number prefix and ANSI highlighting.
+pub fn format_match(pattern: &str, entry: &MatchLine, options: &SearchOptions) -> string {
+    let body = if options.use_color && !options.invert_match {
+        highlight_line(
+            &entry.text,
+            pattern,
+            options.ignore_case,
+            options.highlight_color,
+        )
+    } else {
+        entry.text.clone()
+    };
+    if options.line_numbers {
+        let num = format!("{}", entry.line_number);
+        let prefix = if options.use_color {
+            palette::slategray().to_rgba8().paint_fg(&num)
+        } else {
+            num
+        };
+        format!("{} | {}", prefix, body)
+    } else {
+        body
+    }
+}
+
+/// Run built-in in-memory verification covering search modes, color highlighting, and CLI parsing.
+pub fn run_self_test() -> Result<(), string> {
+    let sample = r#"Rils is a Rust-inspired script language.
+It compiles to typed bytecode.
+Searching with rils minigrep is fast!
+Pick your favorite color: rebeccapurple or coral."#;
+
+    // 1. Case-sensitive search
+    let opts = SearchOptions::default();
+    let cs = search_lines("Rils", sample, &opts);
+    assert_eq!(cs.len(), 1);
+    assert_eq!(cs[0].line_number, 1);
+
+    // 2. Case-insensitive search
+    let ci_opts = SearchOptions {
+        ignore_case: true,
+        invert_match: false,
+        line_numbers: true,
+        count_only: false,
+        use_color: true,
+        highlight_color: parse_color("coral")?.to_rgba8(),
+    };
+    let ci = search_lines("rils", sample, &ci_opts);
+    assert_eq!(ci.len(), 2);
+    assert_eq!(ci[0].line_number, 1);
+    assert_eq!(ci[1].line_number, 3);
+
+    // Case-insensitive highlight preserves original casing (`Rils` vs `rils`).
+    let rendered_ci = format_match("rils", &ci[0], &ci_opts);
+    assert!(rendered_ci.contains("\x1b[38;2;255;127;80mRils\x1b[0m"));
+
+    // 3. Invert-match search without color
+    let inv_opts = SearchOptions {
+        ignore_case: true,
+        invert_match: true,
+        line_numbers: false,
+        count_only: false,
+        use_color: false,
+        highlight_color: palette::crimson().to_rgba8(),
+    };
+    let inv = search_lines("rils", sample, &inv_opts);
+    assert_eq!(inv.len(), 2);
+    assert_eq!(inv[0].line_number, 2);
+    assert_eq!(inv[1].line_number, 4);
+    assert_eq!(
+        format_match("rils", &inv[0], &inv_opts),
+        "It compiles to typed bytecode."
+    );
+
+    // 4. CLI argument parsing & error handling
+    let cli_args = vec![
+        "-i".to_string(),
+        "--color".to_string(),
+        "never".to_string(),
+        "--highlight".to_string(),
+        "#663399".to_string(),
+        "needle".to_string(),
+        "notes.txt".to_string(),
+    ];
+    let parsed = Config::from_args(&cli_args)?.unwrap();
+    assert_eq!(parsed.pattern, "needle");
+    assert_eq!(parsed.path, "notes.txt");
+    assert!(parsed.options.ignore_case);
+    assert!(!parsed.options.use_color);
+    assert_eq!(parsed.options.highlight_color, Rgba8::from_rgb(102u8, 51u8, 153u8));
+
+    let bad_color = vec![
+        "--highlight".to_string(),
+        "not-a-color".to_string(),
+        "needle".to_string(),
+        "notes.txt".to_string(),
+    ];
+    assert!(Config::from_args(&bad_color).is_err());
+
+    let missing_args = vec!["only_pattern".to_string()];
+    assert!(Config::from_args(&missing_args).is_err());
+
+    // Print a sample highlighted match for demo visibility.
+    println!("{}", format_match("Rils", &cs[0], &opts));
+    println!("minigrep self-test passed (4 checks)");
+    Ok(())
+}
+
+/// Entry point helper dispatching either self-test mode or real CLI file search.
+pub fn run_args(args: &[string]) -> Result<(), string> {
+    if args.is_empty() || (args.len() == 1 && args[0] == "--self-test") {
+        return run_self_test();
+    }
+    if let Some(config) = Config::from_args(args)? {
+        config.grep()?;
+    }
+    Ok(())
+}

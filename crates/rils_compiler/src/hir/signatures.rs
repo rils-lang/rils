@@ -108,6 +108,18 @@ impl FunctionLowerer<'_> {
                 name: name.clone(),
                 bounds: children(bounds),
             },
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => Type::ConstrainedTrait {
+                name: name.clone(),
+                arguments: children(arguments),
+                bindings: bindings
+                    .iter()
+                    .map(|(assoc, value)| (assoc.clone(), self.canonical_signature_type(value)))
+                    .collect(),
+            },
             _ => ty.clone(),
         }
     }

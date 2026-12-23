@@ -47,6 +47,7 @@ fn type_and_pattern_ids_cover_nested_expression_syntax() {
         .as_ref()
         .expect("parameter type");
     let crate::ast::Stmt::Let {
+        pattern: let_pattern,
         initializer:
             crate::ast::Expr::Cast {
                 target: cast,
@@ -77,6 +78,7 @@ fn type_and_pattern_ids_cover_nested_expression_syntax() {
     let returned = type_ids.get(return_type).expect("return type id");
     let cast = type_ids.get(cast).expect("cast type id");
     let qualified = type_ids.get(target).expect("qualified path type id");
+    let let_pattern_id = pattern_ids.get(let_pattern).expect("let pattern id");
     let pattern = pattern_ids.get(&arms[0].pattern).expect("pattern id");
 
     assert_eq!(parameter.source, source);
@@ -84,8 +86,10 @@ fn type_and_pattern_ids_cover_nested_expression_syntax() {
     assert_eq!(returned.local, 1);
     assert_eq!(cast.local, 4);
     assert_eq!(qualified.local, 5);
+    assert_eq!(let_pattern_id.source, source);
+    assert_eq!(let_pattern_id.local, 0);
     assert_eq!(pattern.source, source);
-    assert_eq!(pattern.local, 0);
+    assert_eq!(pattern.local, 1);
     assert_eq!(type_ids.span(cast), Some(*cast_span));
     assert_eq!(pattern_ids.span(pattern), Some(arms[0].pattern.span()));
 }

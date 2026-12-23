@@ -95,7 +95,9 @@ impl RecordSlot {
                 if field_start
                     && (i != cursor || token.span.start > offset)
                     && let K::Identifier(name) = &token.kind
-                    && tokens.get(i + 1).is_some_and(|next| next.kind == K::Colon)
+                    && tokens.get(i + 1).is_some_and(|next| {
+                        matches!(next.kind, K::Colon | K::Comma | K::RightBrace)
+                    })
                 {
                     used.insert(name.clone());
                 }
@@ -115,6 +117,103 @@ impl RecordSlot {
             used,
         })
     }
+}
+
+/// Resolve `Self` or `Self::Variant` from the enclosing `impl` header directly
+/// from tokens so completion works even while the current record literal is incomplete.
+pub(super) fn resolve_self_owner(tokens: &[Token], offset: usize, owner: &str) -> Option<String> {
+    let target = enclosing_impl_target(tokens, offset)?;
+    if owner == "Self" {
+        Some(target)
+    } else {
+        owner
+            .strip_prefix("Self::")
+            .map(|rest| format!("{target}::{rest}"))
+    }
+}
+
+fn enclosing_impl_target(tokens: &[Token], offset: usize) -> Option<String> {
+    let limit = tokens.partition_point(|t| t.span.start < offset);
+    let mut open_braces = Vec::new();
+    for (index, token) in tokens[..limit].iter().enumerate() {
+        match token.kind {
+            K::LeftBrace => open_braces.push(index),
+            K::RightBrace => {
+                open_braces.pop();
+            }
+            _ => {}
+        }
+    }
+    for brace_index in open_braces.into_iter().rev() {
+        let mut header_start = brace_index;
+        while header_start > 0 {
+            match tokens[header_start - 1].kind {
+                K::Semicolon | K::LeftBrace | K::RightBrace => break,
+                _ => header_start -= 1,
+            }
+        }
+        let header = &tokens[header_start..brace_index];
+        let Some(impl_rel) = header.iter().position(|t| t.kind == K::Impl) else {
+            continue;
+        };
+        let mut cursor = impl_rel + 1;
+        // Skip optional `impl<...>` generic parameters.
+        if header.get(cursor).is_some_and(|t| t.kind == K::Less) {
+            let mut angle = 0usize;
+            while cursor < header.len() {
+                match header[cursor].kind {
+                    K::Less => angle += 1,
+                    K::Greater => {
+                        angle = angle.saturating_sub(1);
+                        if angle == 0 {
+                            cursor += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                cursor += 1;
+            }
+        }
+        // In `impl Trait for Target`, advance past top-level `for`.
+        let mut angle = 0usize;
+        let mut for_pos = None;
+        for (idx, token) in header.iter().enumerate().skip(cursor) {
+            match token.kind {
+                K::Less => angle += 1,
+                K::Greater => angle = angle.saturating_sub(1),
+                K::For if angle == 0 => {
+                    for_pos = Some(idx);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if let Some(idx) = for_pos {
+            cursor = idx + 1;
+        }
+        // Extract nominal type path segments before any `<...>` or `{`.
+        let mut segments = Vec::new();
+        while cursor < header.len() {
+            let segment = match &header[cursor].kind {
+                K::Identifier(name) => name.as_str(),
+                K::Crate => "crate",
+                K::Super => "super",
+                _ => break,
+            };
+            segments.push(segment);
+            cursor += 1;
+            if header.get(cursor).is_some_and(|t| t.kind == K::ColonColon) {
+                cursor += 1;
+            } else {
+                break;
+            }
+        }
+        if !segments.is_empty() {
+            return Some(segments.join("::"));
+        }
+    }
+    None
 }
 
 /// Analyze the current edit when the ordinary editor view could not be parsed.

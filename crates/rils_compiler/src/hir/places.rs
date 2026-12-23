@@ -1,10 +1,15 @@
 //! Lower storage paths and projections of computed values.
 use super::*;
 
-impl FunctionLowerer<'_> {
-    fn root_local(&mut self, root: &Expr) -> Option<LocalId> {
+impl<'a> FunctionLowerer<'a> {
+    fn root_local_with_deref(&mut self, root: &Expr) -> Option<(LocalId, bool)> {
         match root {
-            Expr::Variable { name, span } => self.value_local(name, *span),
+            Expr::Variable { name, span } => match self.lookup_binding(name) {
+                Some(ScopedBinding::Local(local)) => Some((local, false)),
+                Some(ScopedBinding::GuardRef(local)) => Some((local, true)),
+                Some(ScopedBinding::DirectFunction(_) | ScopedBinding::GenericTemplate(_)) => None,
+                None => self.module_local(*span).map(|local| (local, false)),
+            },
             Expr::Path { segments, span } => {
                 let name = segments.last()?;
                 self.module_local(Span::in_source(
@@ -12,24 +17,39 @@ impl FunctionLowerer<'_> {
                     span.end - name.len(),
                     span.end,
                 ))
+                .map(|local| (local, false))
             }
             _ => None,
         }
     }
 
-    fn projection_root<'e>(
+    pub(super) fn is_local_place_root(&mut self, expression: &Expr) -> bool {
+        let mut current = expression;
+        loop {
+            match current {
+                Expr::Member { object, .. } | Expr::Index { object, .. } => current = object,
+                Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    operand,
+                    ..
+                } => current = operand,
+                _ => return self.root_local_with_deref(current).is_some(),
+            }
+        }
+    }
+
+    fn projection_root(
         &mut self,
-        expression: &'e Expr,
+        expression: &'a Expr,
         projections: &mut Vec<HirProjection>,
-    ) -> Result<&'e Expr, CompileError> {
+    ) -> Result<&'a Expr, CompileError> {
         let (root, projection) = match expression {
-            Expr::Member { object, name, span } => {
+            Expr::Member {
+                object, name, span, ..
+            } => {
                 let root = self.projection_root(object, projections)?;
                 let field = match name.parse::<usize>() {
-                    Ok(index) => HirProjection::Index(Box::new(HirExpression::Literal {
-                        value: HirLiteral::Usize(index),
-                        span: *span,
-                    })),
+                    Ok(index) => HirProjection::TupleField(index),
                     Err(_) => self.record_field_projection(expression, object, name, *span)?,
                 };
                 (root, field)
@@ -45,23 +65,29 @@ impl FunctionLowerer<'_> {
                 operator: UnaryOp::Dereference,
                 operand,
                 ..
-            } => return self.projection_root(operand, projections),
+            } => {
+                let root = self.projection_root(operand, projections)?;
+                (root, HirProjection::Deref)
+            }
             _ => return Ok(expression),
         };
         projections.push(projection);
         Ok(root)
     }
 
-    pub(super) fn place(&mut self, expression: &Expr) -> Result<HirPlace, CompileError> {
+    pub(super) fn place(&mut self, expression: &'a Expr) -> Result<HirPlace, CompileError> {
         let mut projections = Vec::new();
         let root = self.projection_root(expression, &mut projections)?;
-        let local = self.root_local(root).ok_or_else(|| match root {
+        let (local, needs_deref) = self.root_local_with_deref(root).ok_or_else(|| match root {
             Expr::Path { .. } => CompileError::new("expected a static place", root.span()),
             Expr::Variable { name, .. } => {
                 CompileError::unsupported(format!("unknown local `{name}`"), root.span())
             }
             _ => CompileError::unsupported("place must be rooted in a local value", root.span()),
         })?;
+        if needs_deref {
+            projections.insert(0, HirProjection::Deref);
+        }
         Ok(HirPlace { local, projections })
     }
 
@@ -69,13 +95,16 @@ impl FunctionLowerer<'_> {
     /// own the temporary receiver for the call. Explicit borrows use `place`.
     pub(super) fn projected_operand(
         &mut self,
-        expression: &Expr,
+        expression: &'a Expr,
         borrow: Option<bool>,
     ) -> Result<HirExpression, CompileError> {
         let span = expression.span();
         let mut projections = Vec::new();
         let root = self.projection_root(expression, &mut projections)?;
-        if let Some(local) = self.root_local(root) {
+        if let Some((local, needs_deref)) = self.root_local_with_deref(root) {
+            if needs_deref {
+                projections.insert(0, HirProjection::Deref);
+            }
             let place = HirPlace { local, projections };
             return Ok(match borrow {
                 Some(mutable) => HirExpression::BorrowPlace {
@@ -124,7 +153,7 @@ impl FunctionLowerer<'_> {
         })
     }
 
-    fn record_field_projection(
+    pub(super) fn record_field_projection(
         &self,
         expression: &Expr,
         object: &Expr,
@@ -141,16 +170,18 @@ impl FunctionLowerer<'_> {
                 index: field.index,
             });
         }
-        let mut ty = self.expression_type(object).ok_or_else(|| {
+        let ty = self.expression_type(object).ok_or_else(|| {
             CompileError::unsupported("field receiver has no resolved type", span)
         })?;
-        while let Type::Reference { inner, .. } = &ty {
-            ty = inner.as_ref().clone();
-        }
+        let ty = self.declaration_types.peel_deref_for_field(&ty, name);
         if matches!(ty, Type::Variable(_) | Type::BoundVariable { .. }) {
             // The frontend checked the member, but this receiver has no concrete
             // record declaration in this body.
-            return Ok(HirProjection::Field(name.to_owned()));
+            let field_type = self.expression_type(expression).unwrap_or(Type::Unit);
+            return Ok(HirProjection::Field {
+                name: name.to_owned(),
+                field_type,
+            });
         }
         let Type::Named {
             name: type_name, ..
@@ -163,7 +194,11 @@ impl FunctionLowerer<'_> {
         };
         if !self.types.names.contains_key(&type_name) {
             // External records without a module type entry bind to their live layout.
-            return Ok(HirProjection::Field(name.to_owned()));
+            let field_type = self.expression_type(expression).unwrap_or(Type::Unit);
+            return Ok(HirProjection::Field {
+                name: name.to_owned(),
+                field_type,
+            });
         }
         Err(CompileError::new(
             format!("no resolved field `{name}` on `{type_name}`"),

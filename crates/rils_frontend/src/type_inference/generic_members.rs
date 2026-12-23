@@ -3,17 +3,29 @@ use super::*;
 
 impl Inferencer<'_> {
     pub(super) fn native_trait_member_type(&self, target: &Type, member: &str) -> Option<Type> {
-        if matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
-        {
-            return None;
-        }
-        let candidates = crate::standard_library::native_trait_method_candidates(member, |owner| {
-            self.declaration_types.implements_trait(target, owner)
-        });
+        let is_declared = matches!(target, Type::Named { name, .. } if self.declaration_types.is_declared_type(name));
+        let candidates: Vec<_> =
+            crate::standard_library::native_trait_method_candidates(member, |owner| {
+                self.declaration_types.implements_trait(target, owner)
+            })
+            .into_iter()
+            .filter(|(_, decl)| !is_declared || (!decl.required && decl.native_bridge))
+            .collect();
         let [(owner, _)] = candidates.as_slice() else {
             return None;
         };
-        crate::standard_library::builtin_trait_member_type(owner, target, member)
+        let mut signature =
+            crate::standard_library::builtin_trait_member_type(owner, target, member)?;
+        if crate::standard_library::builtin_trait_name(owner) == Some("Iterator")
+            && let Some(inner) = crate::standard_library::iterator_copied_or_cloned_item(
+                &self.declaration_types,
+                target,
+                member,
+            )
+        {
+            signature = signature.substitute(&HashMap::from([("T".into(), inner)]));
+        }
+        Some(self.syntax_type(&signature))
     }
 
     pub(super) fn selected_member_type(
@@ -35,6 +47,36 @@ impl Inferencer<'_> {
         }
         if !matches!(required, Type::Named { name, .. } if self.declaration_types.is_declared_type(name))
         {
+            if !bound
+                && let Type::Named { name, .. } = required
+                && let Some(trait_name) = crate::standard_library::builtin_trait_name(name)
+                && let Some(decl) = rils_builtins::builtin_member(trait_name, member)
+                    .filter(|m| !m.required && m.native_bridge)
+                && let Some(Type::Function {
+                    parameters: Some(mut parameters),
+                    return_type,
+                }) = self
+                    .declaration_types
+                    .trait_member_type(required, &target, member)
+            {
+                if let Some(receiver) = decl.receiver {
+                    parameters.insert(
+                        0,
+                        match receiver {
+                            rils_builtins::ReceiverMode::Owned => target.clone(),
+                            rils_builtins::ReceiverMode::Shared
+                            | rils_builtins::ReceiverMode::Mutable => Type::Reference {
+                                mutable: receiver == rils_builtins::ReceiverMode::Mutable,
+                                inner: Box::new(target.clone()),
+                            },
+                        },
+                    );
+                }
+                return Some(
+                    self.declaration_types
+                        .resolve_canonical(&Type::function(parameters, *return_type)),
+                );
+            }
             return None;
         }
         let mut signature = self

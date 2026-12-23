@@ -50,10 +50,11 @@ impl Server {
                     let path = file_uri_to_path(&uri)
                         .ok_or_else(|| invalid_data("projectUri must be a file URI"))?;
                     let uri = path_to_file_uri(&path);
-                    if !self.projects.iter().any(|project| {
-                        project.origin() == ProjectOrigin::Workspace
-                            && path_to_file_uri(project.root()) == uri
-                    }) {
+                    if !self
+                        .projects
+                        .iter()
+                        .any(|project| path_to_file_uri(project.root()) == uri)
+                    {
                         return Err(invalid_data(format!(
                             "unknown host manifest project `{uri}`"
                         )));
@@ -86,6 +87,15 @@ impl Server {
             self.hosts.loose = contract;
         }
         for project in &self.projects {
+            if transactional
+                && !self.is_project_loaded(project)
+                && !self
+                    .hosts
+                    .overrides
+                    .contains_key(&path_to_file_uri(project.root()))
+            {
+                continue;
+            }
             let id = self
                 .compilation
                 .register_project(project_session_name(project));
@@ -102,10 +112,6 @@ impl HostContexts {
         project: &Project,
         transactional: bool,
     ) -> Vec<String> {
-        if matches!(project.origin(), ProjectOrigin::Language(_)) {
-            self.projects.insert(id, HostContract::new());
-            return Vec::new();
-        }
         let paths = if let Some(paths) = self.overrides.get(&path_to_file_uri(project.root())) {
             Ok(paths.clone())
         } else if !transactional {

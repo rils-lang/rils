@@ -1,2 +1,3 @@
 use crate::api::select;
 fn main() -> bool { select(true) }
+mod api;

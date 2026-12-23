@@ -288,15 +288,11 @@ fn trait_and_derive_symbols_match_the_source_in_loose_and_project_files() {
             json!({"capabilities": {}}),
             "crate::Ticket",
         ),
-        (
-            entry.clone(),
-            json!({"capabilities": {}}),
-            "crate::main::Ticket",
-        ),
+        (entry.clone(), json!({"capabilities": {}}), "crate::Ticket"),
         (
             entry,
             json!({"capabilities": {}, "rootUri": uri(&project)}),
-            "crate::main::Ticket",
+            "crate::Ticket",
         ),
     ] {
         let mut client = Client::start(initialization, None);

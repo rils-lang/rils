@@ -1,0 +1,11 @@
+pub fn measure_str(s: &str) -> usize {
+    s.trim().len()
+}
+
+pub fn echo_static(flag: bool) -> &str {
+    if flag { "yes" } else { "no" }
+}
+
+pub fn call_host_str(input: &str) -> string {
+    host::tag(input.trim())
+}

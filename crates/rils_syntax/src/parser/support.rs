@@ -57,20 +57,52 @@ impl Parser<'_> {
             .ok_or_else(|| self.error_here(message))
     }
 
-    pub(super) fn if_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
-        let condition = self.expression()?;
-        let then_branch = self.block("expected `{` after `if` condition")?;
-        let else_branch = if self.take(&TokenKind::Else).is_some() {
-            if let Some(if_token) = self.take(&TokenKind::If) {
-                Some(Box::new(self.if_expression(if_token.span)?))
-            } else {
-                Some(Box::new(Expr::Block(
-                    self.block("expected `{` or `if` after `else`")?,
-                )))
-            }
+    pub(super) fn editor_or_block(&mut self, message: &str) -> Result<Block, ParseError> {
+        if self.check(&TokenKind::LeftBrace) {
+            self.block(message)
+        } else if let Some(span) = self.editor_statement_end() {
+            Ok(Block {
+                statements: Vec::new(),
+                span,
+            })
         } else {
-            None
-        };
+            self.block(message)
+        }
+    }
+
+    pub(super) fn with_record_literal_allowed<T>(
+        &mut self,
+        allowed: bool,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        let previous = self.allow_record_literal;
+        self.allow_record_literal = allowed;
+        let result = parse(self);
+        self.allow_record_literal = previous;
+        result
+    }
+
+    pub(super) fn if_expression(&mut self, start: Span) -> Result<Expr, ParseError> {
+        if self.take(&TokenKind::Let).is_some() {
+            let pattern = self.pattern()?;
+            self.expect(&TokenKind::Equal, "expected `=` after `if let` pattern")?;
+            let value = self.with_record_literal_allowed(false, Self::expression)?;
+            let then_branch = self.editor_or_block("expected `{` after `if let` expression")?;
+            let else_branch = self.parse_else_branch()?;
+            let end = else_branch
+                .as_ref()
+                .map_or(then_branch.span, |branch| branch.span());
+            return Ok(Expr::IfLet {
+                pattern: Box::new(pattern),
+                value: Box::new(value),
+                then_branch,
+                else_branch,
+                span: start.merge(end),
+            });
+        }
+        let condition = self.with_record_literal_allowed(false, Self::expression)?;
+        let then_branch = self.editor_or_block("expected `{` after `if` condition")?;
+        let else_branch = self.parse_else_branch()?;
         let end = else_branch
             .as_ref()
             .map_or(then_branch.span, |branch| branch.span());
@@ -82,6 +114,20 @@ impl Parser<'_> {
         })
     }
 
+    fn parse_else_branch(&mut self) -> Result<Option<Box<Expr>>, ParseError> {
+        if self.take(&TokenKind::Else).is_some() {
+            if let Some(if_token) = self.take(&TokenKind::If) {
+                Ok(Some(Box::new(self.if_expression(if_token.span)?)))
+            } else {
+                Ok(Some(Box::new(Expr::Block(
+                    self.editor_or_block("expected `{` or `if` after `else`")?,
+                ))))
+            }
+        } else {
+            Ok(None)
+        }
+    }
+
     pub(super) fn block(&mut self, message: &str) -> Result<Block, ParseError> {
         let left = self.expect(&TokenKind::LeftBrace, message)?;
         self.block_after_left(left.span)
@@ -89,17 +135,17 @@ impl Parser<'_> {
 
     pub(super) fn block_after_left(&mut self, left: Span) -> Result<Block, ParseError> {
         self.block_depth += 1;
-        let result = (|| {
+        let result = self.with_record_literal_allowed(true, |parser| {
             let mut statements = Vec::new();
-            while !self.check(&TokenKind::RightBrace) && !self.is_at_end() {
-                statements.push(self.statement()?);
+            while !parser.check(&TokenKind::RightBrace) && !parser.is_at_end() {
+                statements.push(parser.statement()?);
             }
-            let right = self.expect(&TokenKind::RightBrace, "expected `}` after block")?;
+            let right = parser.expect(&TokenKind::RightBrace, "expected `}` after block")?;
             Ok(Block {
                 statements,
                 span: left.merge(right.span),
             })
-        })();
+        });
         self.block_depth -= 1;
         result
     }
@@ -198,6 +244,27 @@ impl Parser<'_> {
         Some(token.clone())
     }
 
+    pub(super) fn take_adjacent_pair(&mut self, kind: &TokenKind) -> bool {
+        let Some(first) = self.stream.cursor_at(self.position).peek() else {
+            return false;
+        };
+        if &first.kind != kind {
+            return false;
+        }
+        let Some(second) = self.stream.cursor_at(self.position + 1).peek() else {
+            return false;
+        };
+        if &second.kind != kind {
+            return false;
+        }
+        if first.span.source != second.span.source || first.span.end != second.span.start {
+            return false;
+        }
+        self.advance();
+        self.advance();
+        true
+    }
+
     pub(super) fn check(&self, kind: &TokenKind) -> bool {
         self.stream.cursor_at(self.position).check(kind)
     }
@@ -242,12 +309,16 @@ impl Parser<'_> {
         if next.is_some_and(|token| matches!(token.kind, TokenKind::RightBrace)) {
             return self.allow_empty_record_literal;
         }
-        next.is_some_and(|token| matches!(token.kind, TokenKind::Identifier(_)))
-            && self
-                .stream
-                .cursor_at(self.position + 2)
-                .peek()
-                .is_some_and(|token| matches!(token.kind, TokenKind::Colon))
+        if !next.is_some_and(|token| matches!(token.kind, TokenKind::Identifier(_))) {
+            return false;
+        }
+        let after = self.stream.cursor_at(self.position + 2).peek();
+        if after.is_some_and(|token| matches!(token.kind, TokenKind::Colon)) {
+            return true;
+        }
+        self.allow_record_literal
+            && after
+                .is_some_and(|token| matches!(token.kind, TokenKind::Comma | TokenKind::RightBrace))
     }
 
     pub(super) fn parenthesized_empty_record_ahead(&self) -> bool {
@@ -315,8 +386,8 @@ impl Parser<'_> {
                 }
             } else if self.take(&TokenKind::Colon).is_some() {
                 loop {
-                    let bound = self.type_annotation()?;
-                    let Type::Named { .. } = &bound else {
+                    let bound = self.trait_bound_annotation()?;
+                    let (Type::Named { .. } | Type::ConstrainedTrait { .. }) = &bound else {
                         return Err(self.error_here("expected trait name in generic bound"));
                     };
                     if bounds.contains(&bound) {
@@ -357,7 +428,7 @@ impl Parser<'_> {
                 .generic_scopes
                 .last_mut()
                 .expect("generic scope exists") = parameters.clone();
-            if self.take(&TokenKind::Comma).is_none() {
+            if self.take(&TokenKind::Comma).is_none() || self.check(&TokenKind::Greater) {
                 break;
             }
         }

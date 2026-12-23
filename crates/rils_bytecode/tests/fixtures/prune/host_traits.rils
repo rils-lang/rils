@@ -1,0 +1,25 @@
+pub trait Behavior {
+    fn step(&mut self) -> i32;
+}
+
+#[derive(Default)]
+pub struct Enemy {
+    pub hp: i32,
+}
+
+impl Behavior for Enemy {
+    fn step(&mut self) -> i32 {
+        self.hp = self.hp + 5;
+        self.hp
+    }
+}
+
+#[derive(Default)]
+struct DeadActor {
+    hp: i32,
+}
+
+fn dead_actor_step() -> i32 {
+    let actor = DeadActor::default();
+    actor.hp
+}

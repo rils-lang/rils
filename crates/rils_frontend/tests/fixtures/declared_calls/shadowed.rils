@@ -1,9 +1,9 @@
 mod application {
-    fn is_ok() -> string { "user ok" }
+    fn is_ok() -> string { "user ok".to_string() }
     fn is_err(left: i32, right: i32) -> i32 { left + right }
     fn clone(left: bool, right: bool) -> bool { left && right }
     fn type_of() -> i32 { 42i32 }
-    fn is_some() -> string { "user some" }
+    fn is_some() -> string { "user some".to_string() }
     fn is_none() -> i32 { 7i32 }
 
     fn check() {

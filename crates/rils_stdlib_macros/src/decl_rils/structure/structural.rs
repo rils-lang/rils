@@ -135,12 +135,10 @@ pub(super) fn validate(definition: &Definition) -> syn::Result<()> {
                 "structural sequence mappings cannot export constructors",
             ));
         };
-        if mapping.length.is_none()
-            && (receiver.reference.is_none() || receiver.mutability.is_some())
-        {
+        if mapping.length.is_none() && receiver.reference.is_none() {
             return Err(Error::new_spanned(
                 method,
-                "unsized slice mappings only support shared borrowed receivers",
+                "unsized slice mappings only support borrowed receivers",
             ));
         }
         if mapping.length.is_none() {

@@ -56,8 +56,23 @@ pub fn infer_generic_arguments(
             Type::Slice(expected),
             Type::Array {
                 element: actual, ..
+            }
+            | Type::ArrayParameter {
+                element: actual, ..
             },
         ) => infer_generic_arguments(expected, actual, bindings),
+        (Type::Slice(expected), Type::Named { name, arguments })
+            if name == "Vec" && arguments.len() == 1 =>
+        {
+            infer_generic_arguments(expected, &arguments[0], bindings)
+        }
+        (
+            Type::Reference {
+                mutable: false,
+                inner,
+            },
+            Type::Reference { inner: actual, .. },
+        ) if matches!(inner.as_ref(), Type::Str) && super::is_str_coercible_owner(actual) => Ok(()),
         (
             Type::Reference { mutable, inner },
             Type::Reference {
@@ -77,6 +92,27 @@ pub fn infer_generic_arguments(
                 arguments: actual,
             },
         ) if name == actual_name => infer_list(arguments, actual, bindings),
+        (
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings: expected_bindings,
+            },
+            Type::ConstrainedTrait {
+                name: actual_name,
+                arguments: actual,
+                bindings: actual_bindings,
+            },
+        ) if name == actual_name && expected_bindings.len() == actual_bindings.len() => {
+            infer_list(arguments, actual, bindings)?;
+            for (assoc, expected_ty) in expected_bindings {
+                let Some((_, actual_ty)) = actual_bindings.iter().find(|(k, _)| k == assoc) else {
+                    return Err(format!("missing associated type binding `{assoc}`"));
+                };
+                infer_generic_arguments(expected_ty, actual_ty, bindings)?;
+            }
+            Ok(())
+        }
         (
             Type::Function {
                 parameters,

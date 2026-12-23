@@ -1,0 +1,42 @@
+macro wrap_paren {
+    ($x:expr) => { ($x) + 1 }
+}
+
+macro wrap_bracket {
+    [$x:expr, $y:expr] => { ($x) + ($y) }
+}
+
+macro wrap_brace {
+    {$x:expr} => { ($x) * 2 }
+}
+
+fn demo(opt: Option<i32>) -> bool {
+    let a = wrap_paren!(1);
+    let b = wrap_paren![2];
+    let c = wrap_paren!{ 3 };
+    let d = wrap_bracket!(a, b);
+    let e = wrap_bracket![c, d];
+    let f = wrap_brace!{ wrap_bracket![1, 2] };
+
+    let empty: Vec<i32> = vec![];
+    let list = vec![1, 2, 3,];
+    let repeated = vec![0; 4];
+    let paren_vec = vec!(1, 2);
+    let brace_vec = vec!{ 3, 4 };
+    let nested_in_expr = wrap_paren!(vec![1, 2].len());
+
+    let ok1 = matches!(opt, Some(1 | 2));
+    let ok2 = matches!(opt, | Some(v) if v > 0,);
+    let ok3 = matches![opt, None];
+
+    assert_eq!(list.len(), 3);
+    assert_eq!(empty.len(), 0,);
+    assert_eq!(repeated.len(), 4, "len = {}", repeated.len(),);
+    assert_eq! { paren_vec.len(), brace_vec.len() }
+    assert_ne!(e, 0);
+    assert_ne!(f, 0, "expected non-zero: {}", f);
+    println! { "first" }
+    println! { "second: {}", nested_in_expr }
+
+    ok1 || ok2 || ok3
+}

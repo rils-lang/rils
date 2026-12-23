@@ -1,49 +1,29 @@
 //! workspace loading for the analyzer service.
 use super::*;
 
+const EAGER_WORKSPACE_PROJECT_LIMIT: usize = 8;
+const EAGER_WORKSPACE_FILE_LIMIT: usize = 128;
+
+pub(super) fn is_loose_legacy_project(project: &Project) -> bool {
+    project.manifest_path().is_none() && !project.has_lib() && !project.has_bin()
+}
+
 impl Server {
     pub(super) fn load_projects(&mut self, initialization: &Value) -> Result<(), AnyError> {
         let mut seen = HashSet::new();
         self.projects.clear();
         self.project_paths.take();
-        let stdlib_root = match language_package_root() {
-            Ok(root) => Some(root),
-            Err(error) => {
-                self.show_workspace_error(error)?;
-                None
-            }
-        };
-        if let Some(root) = stdlib_root.as_deref() {
-            match Project::from_language_package(
-                root.join(rils_project::PROJECT_FILE_NAME),
-                LanguagePackageKind::StandardLibrary,
-            ) {
-                Ok(project) => {
-                    seen.insert(project.root().to_path_buf());
-                    self.projects.push(project);
-                }
-                Err(error) => {
-                    self.show_workspace_error(format!("failed to load standard library: {error}"))?
-                }
-            }
-        }
         for root in workspace_roots(initialization) {
-            match workspace::workspace_projects_with_language(&root, stdlib_root.as_deref()) {
+            match workspace::discover_workspace_projects(&root) {
                 Ok(load) => {
                     for error in load.errors {
                         self.show_workspace_error(error)?;
                     }
-                    self.projects
-                        .extend(load.projects.into_iter().filter_map(|mut project| {
-                            if !seen.insert(project.root().to_path_buf()) {
-                                return None;
-                            }
-                            if stdlib_root.is_some() {
-                                project
-                                    .add_language_dependency(LanguagePackageKind::StandardLibrary);
-                            }
-                            Some(project)
-                        }));
+                    self.projects.extend(
+                        load.projects
+                            .into_iter()
+                            .filter(|project| seen.insert(project.root().to_path_buf())),
+                    );
                 }
                 Err(error) => self.show_workspace_error(format!(
                     "failed to load workspace `{}`: {error}",
@@ -66,53 +46,99 @@ impl Server {
     }
 
     pub(super) fn load_workspace(&mut self) -> Result<(), AnyError> {
-        let files = self
+        let structured_indices: Vec<usize> = self
             .projects
             .iter()
-            .flat_map(project_sources)
-            .collect::<HashSet<_>>();
+            .enumerate()
+            .filter(|(_, project)| !is_loose_legacy_project(project))
+            .map(|(index, _)| index)
+            .collect();
+        let total_files: usize = self
+            .projects
+            .iter()
+            .map(|project| project.source_files().len())
+            .sum();
+
+        // Large multi-project repositories (e.g. a workspace root with dozens of nested
+        // `rils.toml` projects and hundreds of test fixtures) load and analyze each project
+        // lazily on `didOpen` so startup stays responsive instead of freezing for seconds.
+        if structured_indices.len() > EAGER_WORKSPACE_PROJECT_LIMIT
+            || total_files > EAGER_WORKSPACE_FILE_LIMIT
+        {
+            return Ok(());
+        }
+
+        let files: HashSet<PathBuf> = self.projects.iter().flat_map(project_sources).collect();
         self.load_sources(files)?;
-        self.reanalyze_documents();
+
+        if !structured_indices.is_empty() {
+            let selected: HashSet<PathBuf> = structured_indices
+                .iter()
+                .map(|&index| self.projects[index].root().to_path_buf())
+                .collect();
+            self.reanalyze_selected_projects(Some(&selected));
+        }
+
+        // Analyze any loose standalone files individually (never coupled into one legacy project).
+        let loose_docs: Vec<(String, SourceId)> = self
+            .documents
+            .iter()
+            .filter(|(_, doc)| {
+                self.project_for_source(doc.source_id)
+                    .is_none_or(is_loose_legacy_project)
+            })
+            .map(|(uri, doc)| (uri.clone(), doc.source_id))
+            .collect();
+        for (uri, source_id) in loose_docs {
+            let analysis = self.analyze_source(source_id, Some(&HashMap::new()));
+            let mod_targets = self.standalone_mod_targets(&uri, source_id);
+            if let Some(doc) = self.documents.get_mut(&uri) {
+                doc.analysis = analysis;
+                doc.editor.mod_targets = mod_targets;
+            }
+        }
         Ok(())
+    }
+
+    /// Lazily loads source files for an already-discovered structured project when a file inside
+    /// it is opened for the first time.
+    pub(super) fn ensure_project_loaded_for_uri(&mut self, uri: &str) -> Result<bool, AnyError> {
+        let Some(index) = self.paths().owner(uri) else {
+            return Ok(false);
+        };
+        let project = self.projects[index].clone();
+        if is_loose_legacy_project(&project) || self.is_project_loaded(&project) {
+            return Ok(false);
+        }
+        let files = project_sources(&project).collect::<Vec<_>>();
+        self.load_sources(files)?;
+        Ok(true)
     }
 
     /// didOpen can arrive outside a workspace folder or after a project was created.
     pub(super) fn discover_document_project(&mut self, uri: &str) -> Result<bool, AnyError> {
-        if self.workspace_documents.contains(uri)
-            && self
-                .documents
-                .get(uri)
-                .and_then(|doc| self.project_for_source(doc.source_id))
-                .is_some_and(|project| project.manifest_path().is_some())
+        if self
+            .paths()
+            .owner(uri)
+            .and_then(|index| self.projects.get(index))
+            .is_some_and(|project| project.manifest_path().is_some())
         {
             return Ok(false);
         }
         let Some(path) = file_uri_to_path(uri).filter(|path| path.is_file()) else {
             return Ok(false);
         };
-        let Some(mut project) = Project::discover_configured(&path, None)? else {
+        let Some(project) = Project::discover_configured(&path, None)? else {
             return Ok(false);
         };
-        if project.module_for_file(&path).is_none() && project.prelude() != Some(path.as_path()) {
+        if !project.contains_source_file(&path) {
             return Ok(false);
-        }
-        if self
-            .projects
-            .iter()
-            .any(|p| p.origin() == ProjectOrigin::Language(LanguagePackageKind::StandardLibrary))
-        {
-            project.add_language_dependency(LanguagePackageKind::StandardLibrary);
         }
         let root_uri = path_to_file_uri(project.root());
         let existing = self
             .projects
             .iter()
             .position(|p| path_to_file_uri(p.root()) == root_uri);
-        if existing.is_some_and(|index| {
-            matches!(self.projects[index].origin(), ProjectOrigin::Language(_))
-        }) {
-            return Ok(false);
-        }
         let files = project_sources(&project).collect::<Vec<_>>();
         let id = self
             .compilation
@@ -138,7 +164,7 @@ impl Server {
 
     fn load_sources(&mut self, files: impl IntoIterator<Item = PathBuf>) -> Result<(), AnyError> {
         for path in files {
-            let uri = self.paths().uri(&path).to_owned();
+            let uri = self.paths().uri(&path);
             if self.documents.contains_key(&uri) {
                 self.workspace_documents.insert(uri);
                 continue;
@@ -172,8 +198,5 @@ impl Server {
 }
 
 fn project_sources(project: &Project) -> impl Iterator<Item = PathBuf> + '_ {
-    project
-        .modules()
-        .map(|file| file.path.clone())
-        .chain(project.prelude().map(Path::to_path_buf))
+    project.all_source_files().map(Path::to_path_buf)
 }

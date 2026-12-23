@@ -1,44 +1,97 @@
 //! Monotone re-export resolution. Aliases retain their declaration identity.
-use super::{ExportTable, ExportVisibility, join_path};
+use super::{ExportTable, ExportVisibility, PackageScopes, join_path};
 use crate::{
+    SourceId,
     analysis::{AnalysisDiagnostic, ExternalModuleExport},
     ast::{Program, Stmt, UseImport, UseImportKind},
 };
 
 pub fn module_candidates(prefix: &[String], path: &[String]) -> Vec<String> {
+    module_candidates_in_package(&PackageScopes::default(), prefix, path)
+}
+
+pub(crate) fn module_candidates_in_package(
+    packages: &PackageScopes,
+    prefix: &[String],
+    path: &[String],
+) -> Vec<String> {
+    module_candidates_in_package_for_source(packages, prefix, SourceId::UNKNOWN, path)
+}
+
+pub(crate) fn module_candidates_in_package_for_source(
+    packages: &PackageScopes,
+    prefix: &[String],
+    source: SourceId,
+    path: &[String],
+) -> Vec<String> {
+    let pkg_root = packages.package_root_for(prefix, source);
+    let effective_prefix: &[String] = if prefix.is_empty() && !pkg_root.is_empty() {
+        &pkg_root
+    } else {
+        prefix
+    };
     let Some(first) = path.first().map(String::as_str) else {
-        return if prefix.is_empty() {
-            vec![String::new()]
+        let pkg_str = pkg_root.join("::");
+        let prefix_str = effective_prefix.join("::");
+        return if prefix_str == pkg_str {
+            vec![pkg_str]
         } else {
-            vec![prefix.join("::"), String::new()]
+            vec![prefix_str, pkg_str]
         };
     };
     if matches!(first, "crate" | "self" | "super") {
         let mut result = if first == "crate" {
-            Vec::new()
+            pkg_root.clone()
         } else {
-            prefix.to_vec()
+            effective_prefix.to_vec()
         };
         for segment in path {
             match segment.as_str() {
-                "crate" => result.clear(),
+                "crate" => {
+                    result.clear();
+                    result.extend(pkg_root.iter().cloned());
+                }
                 "self" => {}
                 "super" => {
-                    if result.pop().is_none() {
+                    if result.len() <= pkg_root.len() {
                         return Vec::new();
                     }
+                    result.pop();
                 }
-                _ => result.push(segment.clone()),
+                other => {
+                    if pkg_root.is_empty() && result.is_empty() && packages.is_dependency(other) {
+                        return Vec::new();
+                    }
+                    result.push(other.to_owned());
+                }
             }
         }
         return vec![result.join("::")];
     }
-    let path = path.join("::");
-    if prefix.is_empty() {
-        vec![path]
-    } else {
-        vec![join_path(&prefix.join("::"), &path), path]
+    let joined = path.join("::");
+    let mut candidates = Vec::new();
+    let prefix_str = effective_prefix.join("::");
+    if !prefix_str.is_empty() {
+        candidates.push(join_path(&prefix_str, &joined));
     }
+    if !pkg_root.is_empty() {
+        let pkg_str = pkg_root.join("::");
+        let pkg_candidate = join_path(&pkg_str, &joined);
+        if !candidates.contains(&pkg_candidate) {
+            candidates.push(pkg_candidate);
+        }
+        // Inside a dependency package, bare `<own_pkg>::...`, `core::...`, `std::...`,
+        // or host roots may resolve directly at `""`, but sibling dependencies do not
+        // (except from the root project's own dual-target `lib.rils`).
+        if (!packages.is_dependency(first) || packages.can_access_root_package(&pkg_root, first))
+            && !candidates.contains(&joined)
+        {
+            candidates.push(joined);
+        }
+    } else if !candidates.contains(&joined) {
+        candidates.push(joined);
+    }
+    candidates
 }
 
 pub fn resolve_module_path(
@@ -46,13 +99,39 @@ pub fn resolve_module_path(
     prefix: &[String],
     path: &[String],
 ) -> Option<String> {
-    for candidate in module_candidates(prefix, path) {
+    resolve_module_path_in_package(
+        exports,
+        &PackageScopes::default(),
+        prefix,
+        SourceId::UNKNOWN,
+        path,
+    )
+}
+
+pub(crate) fn resolve_module_path_in_package(
+    exports: &ExportTable,
+    packages: &PackageScopes,
+    prefix: &[String],
+    source: SourceId,
+    path: &[String],
+) -> Option<String> {
+    let pkg_root = packages.package_root_for(prefix, source);
+    let visibility_caller: &[String] = if prefix.is_empty() && !pkg_root.is_empty() {
+        &pkg_root
+    } else {
+        prefix
+    };
+    for candidate in module_candidates_in_package_for_source(packages, prefix, source, path) {
         if candidate.is_empty() && exports.contains_key("") {
             return Some(candidate);
         }
         let mut current = String::new();
         let mut valid = true;
-        for segment in candidate.split("::").filter(|part| !part.is_empty()) {
+        for (index, segment) in candidate
+            .split("::")
+            .filter(|part| !part.is_empty())
+            .enumerate()
+        {
             let direct = join_path(&current, segment);
             let bindings = exports
                 .get(&current)
@@ -60,13 +139,34 @@ pub fn resolve_module_path(
                 .flatten()
                 .filter(|export| export.name == segment)
                 .collect::<Vec<_>>();
+            // Inside a dependency package, never resolve consumer source modules mounted at `""`.
+            if index == 0
+                && !pkg_root.is_empty()
+                && !packages.can_access_root_package(&pkg_root, segment)
+                && bindings.iter().any(|export| export.span.is_some())
+            {
+                valid = false;
+                break;
+            }
             // External tables may supply a module's members without a module binding.
             if bindings.is_empty() && exports.contains_key(&direct) {
+                if index == 0
+                    && !pkg_root.is_empty()
+                    && !packages.can_access_root_package(&pkg_root, segment)
+                {
+                    valid = false;
+                    break;
+                }
                 current = direct;
                 continue;
             }
             let Some(module) = unique(bindings.into_iter().filter(|export| {
-                export.visibility.visible_from(prefix) && export.target_module.is_some()
+                export.visibility.visible_from(visibility_caller)
+                    && export.target_module.is_some()
+                    && !(index == 0
+                        && !pkg_root.is_empty()
+                        && !packages.can_access_root_package(&pkg_root, segment)
+                        && export.span.is_some())
             })) else {
                 valid = false;
                 break;
@@ -80,22 +180,46 @@ pub fn resolve_module_path(
     None
 }
 
-fn candidates<'a>(
+fn candidates_in_package<'a>(
     exports: &'a ExportTable,
+    packages: &PackageScopes,
     prefix: &[String],
+    source: SourceId,
     path: &[String],
 ) -> Vec<&'a ExternalModuleExport> {
     let Some(name) = path.last() else {
         return Vec::new();
     };
-    let Some(module) = resolve_module_path(exports, prefix, &path[..path.len() - 1]) else {
+    let pkg_root = packages.package_root_for(prefix, source);
+    let visibility_caller: &[String] = if prefix.is_empty() && !pkg_root.is_empty() {
+        &pkg_root
+    } else {
+        prefix
+    };
+    if path.len() == 2
+        && packages
+            .external_package_via_crate_for_source(prefix, source, path)
+            .is_some()
+    {
+        return Vec::new();
+    }
+    let Some(module) =
+        resolve_module_path_in_package(exports, packages, prefix, source, &path[..path.len() - 1])
+    else {
         return Vec::new();
     };
     exports
         .get(&module)
         .into_iter()
         .flatten()
-        .filter(|export| export.name == *name && export.visibility.visible_from(prefix))
+        .filter(|export| {
+            export.name == *name
+                && export.visibility.visible_from(visibility_caller)
+                && !(module.is_empty()
+                    && !pkg_root.is_empty()
+                    && !packages.can_access_root_package(&pkg_root, name.as_str())
+                    && export.span.is_some())
+        })
         .collect()
 }
 
@@ -124,7 +248,23 @@ pub fn resolve_export<'a>(
     prefix: &[String],
     path: &[String],
 ) -> Option<&'a ExternalModuleExport> {
-    unique(candidates(exports, prefix, path).into_iter())
+    resolve_export_in_package(
+        exports,
+        &PackageScopes::default(),
+        prefix,
+        SourceId::UNKNOWN,
+        path,
+    )
+}
+
+pub(crate) fn resolve_export_in_package<'a>(
+    exports: &'a ExportTable,
+    packages: &PackageScopes,
+    prefix: &[String],
+    source: SourceId,
+    path: &[String],
+) -> Option<&'a ExternalModuleExport> {
+    unique(candidates_in_package(exports, packages, prefix, source, path).into_iter())
 }
 
 /// Visible declarations introduced by an ordinary or wildcard import.
@@ -133,19 +273,41 @@ pub fn import_declarations<'a>(
     module: &[String],
     import: &UseImport,
 ) -> Vec<&'a ExternalModuleExport> {
+    import_declarations_in_package(
+        table,
+        &PackageScopes::default(),
+        module,
+        SourceId::UNKNOWN,
+        import,
+    )
+}
+
+pub(crate) fn import_declarations_in_package<'a>(
+    table: &'a ExportTable,
+    packages: &PackageScopes,
+    module: &[String],
+    source: SourceId,
+    import: &UseImport,
+) -> Vec<&'a ExternalModuleExport> {
     if import.kind == UseImportKind::Single {
-        return resolve_export(table, module, &import.path)
+        return resolve_export_in_package(table, packages, module, source, &import.path)
             .into_iter()
             .collect();
     }
-    resolve_module_path(table, module, &import.path)
+    let pkg_root = packages.package_root_for(module, source);
+    let visibility_caller: &[String] = if module.is_empty() && !pkg_root.is_empty() {
+        &pkg_root
+    } else {
+        module
+    };
+    resolve_module_path_in_package(table, packages, module, source, &import.path)
         .and_then(|owner| table.get(&owner))
         .into_iter()
         .flatten()
         .filter(|entry| {
-            entry.visibility.glob_visible_from(module)
+            entry.visibility.glob_visible_from(visibility_caller)
                 || entry.kind == crate::analysis::SymbolKind::Variant
-                    && entry.visibility.visible_from(module)
+                    && entry.visibility.visible_from(visibility_caller)
         })
         .collect()
 }
@@ -153,6 +315,8 @@ pub fn import_declarations<'a>(
 struct Reexport<'a> {
     module: Vec<String>,
     import: &'a UseImport,
+    source: SourceId,
+    is_prelude: bool,
     trusted: bool,
     visibility: ExportVisibility,
     public: bool,
@@ -176,6 +340,9 @@ fn collect<'a>(
                     edges.push(Reexport {
                         module: prefix.to_vec(),
                         import,
+                        source: import.span.source,
+                        is_prelude: prefix.is_empty()
+                            && packages.is_prelude_source(import.span.source),
                         visibility: packages.binding(visibility, prefix, import.span.source),
                         public: visibility.is_explicit(),
                         trusted: program.language_declaration_spans.iter().any(|span| {
@@ -200,15 +367,25 @@ fn collect<'a>(
     }
 }
 
-fn imported<'a>(exports: &'a ExportTable, edge: &Reexport<'_>) -> Vec<&'a ExternalModuleExport> {
+fn imported<'a>(
+    exports: &'a ExportTable,
+    packages: &PackageScopes,
+    edge: &Reexport<'_>,
+) -> Vec<&'a ExternalModuleExport> {
     if edge.import.kind == UseImportKind::Glob {
-        return import_declarations(exports, &edge.module, edge.import)
-            .into_iter()
-            .filter(|entry| {
-                entry.kind == crate::analysis::SymbolKind::Variant
-                    || entry.declaration_visibility.permits(&edge.visibility)
-            })
-            .collect();
+        return import_declarations_in_package(
+            exports,
+            packages,
+            &edge.module,
+            edge.source,
+            edge.import,
+        )
+        .into_iter()
+        .filter(|entry| {
+            entry.kind == crate::analysis::SymbolKind::Variant
+                || entry.declaration_visibility.permits(&edge.visibility)
+        })
+        .collect();
     }
     if edge.trusted
         && let Some((owner, variant)) = rils_builtins::builtin_variant(&edge.import.path.join("::"))
@@ -247,7 +424,13 @@ fn imported<'a>(exports: &'a ExportTable, edge: &Reexport<'_>) -> Vec<&'a Extern
                 .collect();
         }
     }
-    candidates(exports, &edge.module, &edge.import.path)
+    candidates_in_package(
+        exports,
+        packages,
+        &edge.module,
+        edge.source,
+        &edge.import.path,
+    )
 }
 
 pub fn resolve_reexports<'a>(
@@ -269,12 +452,13 @@ pub(crate) fn resolve_package_reexports<'a>(
     loop {
         let mut additions = Vec::new();
         for edge in &edges {
-            for original in imported(exports, edge) {
+            for original in imported(exports, packages, edge) {
                 if !original.declaration_visibility.permits(&edge.visibility) {
                     continue;
                 }
                 let mut export = original.clone();
                 export.visibility = edge.visibility.clone();
+                export.is_prelude = edge.is_prelude;
                 if let Some(name) = edge.import.binding_name() {
                     export.name = name.into();
                 }
@@ -288,6 +472,7 @@ pub(crate) fn resolve_package_reexports<'a>(
                 value.name == export.name
                     && same_declaration(value, &export)
                     && value.visibility == export.visibility
+                    && value.is_prelude == export.is_prelude
             }) {
                 values.push(export);
                 changed = true;
@@ -304,7 +489,20 @@ pub(crate) fn resolve_package_reexports<'a>(
         if !edge.public {
             continue;
         }
-        let imports = imported(exports, &edge);
+        if let Some(dep) = packages.external_package_via_crate_for_source(
+            &edge.module,
+            edge.source,
+            &edge.import.path,
+        ) {
+            diagnostics.push(AnalysisDiagnostic::error(
+                format!(
+                    "external package `{dep}` cannot be referenced via `crate::{dep}`; use `{dep}::...` directly"
+                ),
+                edge.import.span,
+            ));
+            continue;
+        }
+        let imports = imported(exports, packages, &edge);
         if imports
             .iter()
             .any(|export| !export.declaration_visibility.permits(&edge.visibility))
@@ -320,7 +518,14 @@ pub(crate) fn resolve_package_reexports<'a>(
         }
         if imports.is_empty() {
             let known_empty_module = edge.import.kind == UseImportKind::Glob
-                && resolve_module_path(exports, &edge.module, &edge.import.path).is_some();
+                && resolve_module_path_in_package(
+                    exports,
+                    packages,
+                    &edge.module,
+                    edge.source,
+                    &edge.import.path,
+                )
+                .is_some();
             let builtin = edge.trusted
                 && (rils_builtins::builtin_variant(&edge.import.path.join("::")).is_some()
                     || (edge.import.path.len() == 1

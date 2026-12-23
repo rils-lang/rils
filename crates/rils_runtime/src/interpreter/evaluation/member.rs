@@ -12,6 +12,21 @@ impl Interpreter {
         if let Some(value) = self.evaluate_bound_member(object, name, span, &environment)? {
             return Ok(value);
         }
+        if let Some((place, mode)) = self.deref_member_receiver(object, name, &environment, span)? {
+            return self.resolve_derefed_member(place, mode, field, &environment, span);
+        }
+        if let Expr::Variable {
+            name: variable_name,
+            ..
+        } = object
+            && let Some(reference) = environment.borrow().guard_ref(variable_name)
+        {
+            let value = Value::from_reference(reference);
+            if let Some(member) = native_trait_member(&value, name, &environment) {
+                return bind_native_trait_member(value, member, span);
+            }
+            return self.resolve_member(value, field, span);
+        }
         if let Expr::Variable {
             name: variable_name,
             ..
@@ -41,6 +56,10 @@ impl Interpreter {
             let builtin_borrow = super::super::call::builtin_runtime_member(&value, name)
                 .map(|(_, receiver)| receiver)
                 .or_else(|| super::super::call::builtin_default_receiver(&value, name))
+                .or_else(|| {
+                    let target = Type::of_value(&value)?;
+                    self.builtin_impl_receiver(&target, name, &environment)
+                })
                 .and_then(|receiver| match receiver {
                     rils_builtins::ReceiverMode::Shared => Some(false),
                     rils_builtins::ReceiverMode::Mutable => Some(true),
@@ -93,6 +112,12 @@ impl Interpreter {
             )
         {
             let place = self.value_place(object, &environment, span)?;
+            let place = match self.deref_place_member_receiver(place, name, &environment, span)? {
+                Ok((derefed, mode)) => {
+                    return self.resolve_derefed_member(derefed, mode, field, &environment, span);
+                }
+                Err(place) => place,
+            };
             if let Some(owner) = place.native_owner(span)? {
                 let layout = owner
                     .with_view(|view| view.layout())
@@ -107,7 +132,10 @@ impl Interpreter {
                     _ => None,
                 }
                 .and_then(|owner| rils_builtins::builtin_member(owner, name));
-                if let Some(receiver) = builtin.and_then(|member| member.receiver) {
+                if let Some(receiver) = builtin
+                    .and_then(|member| member.receiver)
+                    .or_else(|| self.builtin_impl_receiver(layout.rils_type(), name, &environment))
+                {
                     let receiver = match receiver {
                         rils_builtins::ReceiverMode::Owned => place.read(span)?,
                         rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
@@ -228,30 +256,103 @@ impl Interpreter {
                 return self.resolve_member(receiver, field, span);
             }
             let value = place.projection_receiver(span)?;
-            let builtin_borrow = super::super::call::builtin_default_receiver(&value, name)
+            let builtin_borrow = super::super::call::builtin_runtime_member(&value, name)
+                .map(|(_, receiver)| receiver)
+                .or_else(|| super::super::call::builtin_default_receiver(&value, name))
+                .or_else(|| {
+                    let target = Type::of_value(&value)?;
+                    self.builtin_impl_receiver(&target, name, &environment)
+                })
                 .and_then(|receiver| match receiver {
                     rils_builtins::ReceiverMode::Shared => Some(false),
                     rils_builtins::ReceiverMode::Mutable => Some(true),
                     rils_builtins::ReceiverMode::Owned => None,
                 });
-            let method_borrow = selected_method(&value, name, span)?
-                .as_ref()
-                .and_then(
-                    |method| match method.parameters.first()?.type_annotation.as_ref()? {
-                        Type::Reference { mutable, .. } => Some(*mutable),
-                        _ => None,
-                    },
-                );
+            let method = selected_method(&value, name, span)?;
+            let method_borrow = method.as_ref().and_then(|method| {
+                match method.parameters.first()?.type_annotation.as_ref()? {
+                    Type::Reference { mutable, .. } => Some(*mutable),
+                    _ => None,
+                }
+            });
             if let Some(mutable) = builtin_borrow.or(method_borrow) {
                 let receiver = place.borrow(mutable, span)?;
                 return self.resolve_member(receiver, field, span);
             }
+            if method.is_none()
+                && let Some(member) = native_trait_member(&value, name, &environment)
+            {
+                let receiver = match member.receiver.expect("trait method has a receiver") {
+                    rils_builtins::ReceiverMode::Owned => place.read(span)?,
+                    rils_builtins::ReceiverMode::Shared => place.borrow(false, span)?,
+                    rils_builtins::ReceiverMode::Mutable => place.borrow(true, span)?,
+                };
+                return bind_native_trait_member(receiver, member, span);
+            }
         }
         let object = self.evaluate(object, environment.clone())?;
+        if let Some(object_ty) = Type::of_value(&object)
+            && environment
+                .borrow()
+                .declaration_types()
+                .resolve_member_target(&object_ty, name)
+                .1
+        {
+            let place = if let Some(reference) = object.as_reference() {
+                super::place::Place::Reference { reference }
+            } else {
+                let slot = Rc::new(std::cell::RefCell::new(
+                    crate::environment::StorageSlot::uninitialized(true),
+                ));
+                slot.borrow_mut().initialize(object);
+                super::place::Place::Storage {
+                    slot,
+                    name: "<temporary>".into(),
+                }
+            };
+            match self.deref_place_member_receiver(place, name, &environment, span)? {
+                Ok((derefed, mode)) => {
+                    return self.resolve_derefed_member(derefed, mode, field, &environment, span);
+                }
+                Err(place) => {
+                    let object = place.read(span)?;
+                    if let Some(member) = native_trait_member(&object, name, &environment) {
+                        return bind_native_trait_member(object, member, span);
+                    }
+                    return self.resolve_member(object, field, span);
+                }
+            }
+        }
         if let Some(member) = native_trait_member(&object, name, &environment) {
             return bind_native_trait_member(object, member, span);
         }
         self.resolve_member(object, field, span)
+    }
+
+    fn resolve_derefed_member(
+        &mut self,
+        place: super::place::Place,
+        mode: Option<rils_builtins::ReceiverMode>,
+        field: &FieldAccess<'_>,
+        environment: &EnvironmentRef,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let name = field.name;
+        let receiver = match mode {
+            Some(rils_builtins::ReceiverMode::Owned) => place.read(span)?,
+            Some(rils_builtins::ReceiverMode::Mutable) => place.borrow(true, span)?,
+            Some(rils_builtins::ReceiverMode::Shared) => place.borrow(false, span)?,
+            None => {
+                if name.parse::<usize>().is_ok() {
+                    return self.read_field(place, field, environment, span);
+                }
+                place.borrow(false, span)?
+            }
+        };
+        if let Some(member) = native_trait_member(&receiver, name, environment) {
+            return bind_native_trait_member(receiver, member, span);
+        }
+        self.resolve_member(receiver, field, span)
     }
 }
 
@@ -271,15 +372,15 @@ fn native_trait_member(
     name: &str,
     environment: &EnvironmentRef,
 ) -> Option<&'static rils_builtins::BuiltinMember> {
-    if rils_execution::value::native_instance::value_definition(value)
-        .ok()
-        .flatten()
-        .is_some()
-        || value.host_type_definition().ok().flatten().is_some()
+    if value.host_type_definition().ok().flatten().is_some()
         || super::super::call::builtin_runtime_member(value, name).is_some()
     {
         return None;
     }
+    let is_declared = rils_execution::value::native_instance::value_definition(value)
+        .ok()
+        .flatten()
+        .is_some();
     let target = rils_execution::runtime_type::receiver_type(value)?;
     if environment
         .borrow()
@@ -291,10 +392,13 @@ fn native_trait_member(
         // abstract native symbol is not an implementation for this receiver.
         return None;
     }
-    let candidates =
+    let candidates: Vec<_> =
         rils_frontend::standard_library::native_trait_method_candidates(name, |owner| {
             super::super::type_check::type_implements_trait(&target, owner, environment)
-        });
+        })
+        .into_iter()
+        .filter(|(_, member)| !is_declared || (!member.required && member.native_bridge))
+        .collect();
     match candidates.as_slice() {
         [(_, member)]
             if rils_frontend::standard_library::builtin_member_receiver_available(
@@ -323,6 +427,15 @@ fn bind_native_trait_member(
             span,
         ));
     }
+    let receiver = match member.receiver {
+        Some(rils_builtins::ReceiverMode::Shared) if receiver.as_reference().is_none() => {
+            super::super::call::borrow_temporary_receiver(receiver, false)
+        }
+        Some(rils_builtins::ReceiverMode::Mutable) if receiver.as_reference().is_none() => {
+            super::super::call::borrow_temporary_receiver(receiver, true)
+        }
+        _ => receiver,
+    };
     Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
         receiver: Rc::new(receiver),
         method: BuiltinMethod::Native(member.native_symbol.expect("native trait method")),

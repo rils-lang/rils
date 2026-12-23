@@ -4,6 +4,15 @@ use rils_syntax::{ast::Stmt, lex, parser::parse_builtin_declarations};
 
 const KEY: TypePattern = TypePattern::Generic("K");
 const VALUE: TypePattern = TypePattern::Generic("V");
+const VALUE_REF: TypePattern = TypePattern::Reference {
+    mutable: false,
+    inner: &VALUE,
+};
+const VALUE_MUT_REF: TypePattern = TypePattern::Reference {
+    mutable: true,
+    inner: &VALUE,
+};
+const KV_REF_PAIR: TypePattern = TypePattern::Tuple(&[KEY_REF, VALUE_REF]);
 const ITEM: TypePattern = TypePattern::Generic("T");
 const KEY_REF: TypePattern = TypePattern::Reference {
     mutable: false,
@@ -13,6 +22,8 @@ const ITEM_REF: TypePattern = TypePattern::Reference {
     mutable: false,
     inner: &ITEM,
 };
+const QUERY_KEY: TypePattern = TypePattern::KeyRef("K");
+const QUERY_ITEM: TypePattern = TypePattern::KeyRef("T");
 const SELF_REF: TypePattern = TypePattern::Reference {
     mutable: false,
     inner: &TypePattern::SelfType,
@@ -200,23 +211,50 @@ fn map_signatures_preserve_distinct_key_and_value_parameters() {
             (
                 "remove",
                 ReceiverMode::Mutable,
-                &[KEY_REF][..],
+                &[QUERY_KEY][..],
                 TypePattern::Option(&VALUE),
             ),
             (
                 "contains_key",
                 ReceiverMode::Shared,
-                &[KEY_REF][..],
+                &[QUERY_KEY][..],
                 TypePattern::Bool,
+            ),
+            (
+                "get",
+                ReceiverMode::Shared,
+                &[QUERY_KEY][..],
+                TypePattern::Option(&VALUE_REF),
+            ),
+            (
+                "get_mut",
+                ReceiverMode::Mutable,
+                &[QUERY_KEY][..],
+                TypePattern::Option(&VALUE_MUT_REF),
+            ),
+            (
+                "get_key_value",
+                ReceiverMode::Shared,
+                &[QUERY_KEY][..],
+                TypePattern::Option(&KV_REF_PAIR),
             ),
             (
                 "get_cloned",
                 ReceiverMode::Shared,
-                &[KEY_REF][..],
+                &[QUERY_KEY][..],
                 TypePattern::Option(&VALUE),
             ),
         ] {
             signature(declaration, method, Some(receiver), parameters, result);
+        }
+        for method in ["get", "get_mut", "get_key_value"] {
+            assert!(
+                declaration
+                    .member(method)
+                    .unwrap()
+                    .borrows_from_receiver_only,
+                "{name}::{method} must borrow only from receiver"
+            );
         }
     }
     for (method, item) in [("keys_cloned", KEY), ("values_cloned", VALUE)] {
@@ -258,13 +296,19 @@ fn set_signatures_keep_element_identity_and_self_results() {
             (
                 "remove",
                 ReceiverMode::Mutable,
-                &[ITEM_REF][..],
+                &[QUERY_ITEM][..],
                 TypePattern::Bool,
+            ),
+            (
+                "get",
+                ReceiverMode::Shared,
+                &[QUERY_ITEM][..],
+                TypePattern::Option(&ITEM_REF),
             ),
             (
                 "contains",
                 ReceiverMode::Shared,
-                &[ITEM_REF][..],
+                &[QUERY_ITEM][..],
                 TypePattern::Bool,
             ),
             (
@@ -312,6 +356,17 @@ fn set_signatures_keep_element_identity_and_self_results() {
         ] {
             signature(declaration, method, Some(receiver), parameters, result);
         }
+        assert!(
+            declaration
+                .member("get")
+                .unwrap()
+                .borrows_from_receiver_only,
+            "{name}::get must borrow only from receiver"
+        );
+        assert!(
+            declaration.member("get_mut").is_none(),
+            "{name} must not expose mutable element lookup"
+        );
     }
     for method in ["first_cloned", "last_cloned"] {
         signature(

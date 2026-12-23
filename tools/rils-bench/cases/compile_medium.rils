@@ -1,0 +1,75 @@
+struct Item {
+    id: i32,
+    weight: i32,
+    score: i32,
+}
+
+enum Status {
+    Active(i32),
+    Paused(i32),
+    Archived,
+}
+
+trait Scorable {
+    fn weighted_score(&self) -> i32;
+}
+
+impl Scorable for Item {
+    fn weighted_score(&self) -> i32 {
+        (self.weight * 3 + self.score * 5 + self.id) % 10007
+    }
+}
+
+fn classify(value: i32) -> Status {
+    let bucket = value % 3;
+    if bucket == 0 {
+        Status::Active(value)
+    } else if bucket == 1 {
+        Status::Paused(value / 2)
+    } else {
+        Status::Archived
+    }
+}
+
+fn status_bonus(status: &Status) -> i32 {
+    match status {
+        Status::Active(n) => (*n % 31) + 7,
+        Status::Paused(n) => (*n % 17) + 2,
+        Status::Archived => 1,
+    }
+}
+
+fn combine<T: Scorable>(item: &T, bonus: i32) -> i32 {
+    (item.weighted_score() + bonus) % 1000003
+}
+
+pub fn run(count: i32) -> i32 {
+    let mut items: Vec<Item> = Vec::new();
+    let mut i = 0;
+    while i < count {
+        items.push(Item {
+            id: i,
+            weight: (i * 7 + 3) % 29,
+            score: (i * 11 + 5) % 43,
+        });
+        i = i + 1;
+    }
+
+    let mut summary: HashMap<i32, i32> = HashMap::new();
+    let mut total = 0;
+    for item in items.iter() {
+        let status = classify(item.id);
+        let value = combine(item, status_bonus(&status));
+        let key = item.id % 16;
+        let prev = summary.get_cloned(&key).unwrap_or(0);
+        summary.insert(key, (prev + value) % 1000003);
+        total = (total + value) % 1000003;
+    }
+
+    let mut k = 0;
+    while k < 16 {
+        total = (total + summary.get_cloned(&k).unwrap_or(0)) % 1000003;
+        k = k + 1;
+    }
+    total
+}

@@ -43,8 +43,10 @@ pub(super) fn benchmark(
         name,
         case: case.into(),
         integer_type: Some("i32"),
+        float_type: None,
         image_bytes: None,
         storage: None,
+        phase_runner: None,
         run: Box::new(run),
     })
 }

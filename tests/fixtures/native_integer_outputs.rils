@@ -190,11 +190,12 @@
     assert!(usize::try_from(1i32).unwrap() == 1usize);
     assert!(usize::try_from(u128::MAX).is_err());
 }
-fn converted(value: i32) -> Result<(u8, bool), string> {
+fn converted(value: i32) -> Result<(u8, bool), core::num::TryFromIntError> {
     let number = u8::try_from(value)?;
     Ok(number.overflowing_add(1u8))
 }
-assert!(converted(256).is_err());
+assert!(converted(256) == Err(core::num::TryFromIntError::Overflow));
+assert!(converted(-1) == Err(core::num::TryFromIntError::Underflow));
 let result = converted(255).unwrap();
 assert!(result.0 == 0u8 && result.1);
 let mut pairs: Vec<(i16, bool)> = Vec::new();

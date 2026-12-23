@@ -12,7 +12,7 @@ mod numeric {
     pub(crate) use rils_execution::numeric::*;
 }
 mod output {
-    pub(crate) use rils_execution::output::default_output_handler;
+    pub(crate) use rils_execution::output::{default_error_output_handler, default_output_handler};
 }
 mod runtime_builtins {
     pub(crate) use rils_execution::runtime_builtins::*;
@@ -20,14 +20,22 @@ mod runtime_builtins {
 mod standard_library {
     pub(crate) use rils_execution::standard_library::*;
 }
-pub use rils_execution::value;
+/// Primitive and string value constructors for host interoperability.
+pub mod value {
+    #[allow(hidden_glob_reexports)]
+    pub(crate) use rils_execution::value::*;
+    pub use rils_execution::value::{
+        native_bool, native_char, native_f32, native_f64, native_i8, native_i16, native_i32,
+        native_i64, native_i128, native_isize, native_string, native_u8, native_u16, native_u32,
+        native_u64, native_u128, native_unit, native_usize,
+    };
+}
 
 pub mod analysis {
     pub use rils_frontend::analysis::{
         AnalysisDiagnostic, DiagnosticSeverity, DocumentAnalysis, InlayTypeHint, SymbolKind,
         SymbolOccurrence,
     };
-    pub use rils_frontend::semantic::{DefMap, DefinitionData, ResolvedCall, TypeckResults};
 
     pub fn analyze(source: &str) -> Result<DocumentAnalysis, crate::RilsError> {
         rils_frontend::analysis::analyze(source).map_err(Into::into)
@@ -88,7 +96,10 @@ pub use rils_host::{
     HostContract, HostEnumDefinition, HostFunctionDeclaration, HostModuleDeclaration, HostReceiver,
     HostThreadAffinity, HostTypeDeclaration, HostTypeTransport, HostValueLayout,
 };
-pub use rils_project::{Project, ProjectDependency, ProjectError, ProjectFile, ProjectKind};
+pub use rils_project::{
+    ModuleFileLookup, ParentModuleKind, Project, ProjectDependency, ProjectError, ProjectKind,
+    StdPermissions,
+};
 
 #[macro_export]
 macro_rules! rils_forward_macro {

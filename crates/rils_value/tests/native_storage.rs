@@ -40,8 +40,7 @@ fn representative_stdlib_layouts_are_supported_before_runtime_migration() {
     );
 
     let string_descriptor = Rc::new(NativeType::<()>::new::<NativeString>(Type::String));
-    let string =
-        NativeObject::new(string_descriptor, NativeString::from("hello".to_owned())).unwrap();
+    let string = NativeObject::new(string_descriptor, NativeString::from("hello")).unwrap();
     assert!(!string.is_inline());
     assert_eq!(
         string.with::<NativeString, _>(|value| std::string::String::from(value.clone())),
@@ -53,7 +52,7 @@ fn representative_stdlib_layouts_are_supported_before_runtime_migration() {
     ));
     let option_string = NativeObject::new(
         option_string_descriptor,
-        NativeOption::Some(NativeString::from("world".to_owned())),
+        NativeOption::Some(NativeString::from("world")),
     )
     .unwrap();
     assert!(!option_string.is_inline());

@@ -22,7 +22,7 @@ mod inner {
     pub fn check() -> bool { Number::MAX == 65535u16 }
 }
 let maximum: Number = Number::MAX;
-let convert: fn(i32) -> Result<Number, string> = facade::Count::try_from;
+let convert: fn(i32) -> Result<Number, core::num::TryFromIntError> = facade::Count::try_from;
 let add = Number::add;
 maximum == model::limit() && facade::Count::BITS == 8u32
     && convert(4i32).unwrap() == 4i8 && add(2i8, 3i8) == 5i8

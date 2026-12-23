@@ -13,6 +13,12 @@ pub(super) fn resolve_numeric_member(value: &Value, name: &str) -> Option<Value>
     })))
 }
 
+pub(in crate::interpreter) fn borrow_temporary_receiver(value: Value, mutable: bool) -> Value {
+    let storage = Rc::new(RefCell::new(StorageSlot::uninitialized(mutable)));
+    storage.borrow_mut().initialize(value);
+    Value::from_reference(Rc::new(ReferenceValue::new_storage(storage, mutable)))
+}
+
 pub(super) fn resolve_host_or_builtin_member(
     value: &Value,
     name: &str,
@@ -29,8 +35,17 @@ pub(super) fn resolve_host_or_builtin_member(
                 span,
             ));
         }
+        let receiver = match mode {
+            rils_builtins::ReceiverMode::Shared if value.as_reference().is_none() => {
+                borrow_temporary_receiver(value.clone(), false)
+            }
+            rils_builtins::ReceiverMode::Mutable if value.as_reference().is_none() => {
+                borrow_temporary_receiver(value.clone(), true)
+            }
+            _ => value.clone(),
+        };
         return Ok(Some(Value::from_callable(Rc::new(BuiltinBoundMethod {
-            receiver: Rc::new(value.clone()),
+            receiver: Rc::new(receiver),
             method,
         }))));
     }
@@ -83,6 +98,11 @@ pub(super) fn bind_rils_method(
         .map_err(|message| RuntimeError::new(format!("method `{name}` {message}"), span))?;
     let Some(function) = function else {
         if name == "clone" {
+            let receiver = if receiver.as_reference().is_none() {
+                borrow_temporary_receiver(receiver, false)
+            } else {
+                receiver
+            };
             return Ok(Value::from_callable(Rc::new(BuiltinBoundMethod {
                 receiver: Rc::new(receiver),
                 method: clone_method(),
@@ -110,9 +130,7 @@ pub(super) fn bind_rils_method(
         .and_then(|parameter| parameter.type_annotation.as_ref())
     {
         Some(Type::Reference { mutable, .. }) if receiver.as_reference().is_none() => {
-            let storage = Rc::new(RefCell::new(StorageSlot::uninitialized(*mutable)));
-            storage.borrow_mut().initialize(receiver);
-            Value::from_reference(Rc::new(ReferenceValue::new_storage(storage, *mutable)))
+            borrow_temporary_receiver(receiver, *mutable)
         }
         _ => receiver,
     };

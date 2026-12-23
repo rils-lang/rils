@@ -62,6 +62,16 @@ mod native {
             self.current
         }
 
+        /// Returns the exclusive upper bound of the range.
+        #[export_rils]
+        pub fn end(&self) -> T {
+            self.end
+        }
+
+        pub fn bounds(&self) -> (T, T) {
+            (self.current, self.end)
+        }
+
         fn step(&mut self) -> std::option::Option<T> {
             if self.current >= self.end {
                 return None;

@@ -5,8 +5,16 @@ use super::*;
 pub(in crate::interpreter) struct BuiltinImplKey {
     implementation: &'static str,
     target: Type,
+    trait_type: Option<Type>,
     method: String,
 }
+
+type SelectedBuiltinImpl = (
+    &'static str,
+    Option<rils_builtins::ReceiverMode>,
+    Option<Type>,
+    Type,
+);
 
 fn selected_impl(
     object: &Value,
@@ -14,7 +22,7 @@ fn selected_impl(
     name: &str,
     environment: &EnvironmentRef,
     span: Span,
-) -> Result<Option<(&'static str, rils_builtins::ReceiverMode)>, RuntimeError> {
+) -> Result<Option<SelectedBuiltinImpl>, RuntimeError> {
     let Some(target) = Type::of_value(object) else {
         return Ok(None);
     };
@@ -35,8 +43,21 @@ fn selected_impl(
             span,
         ));
     }
-    if let Some(selected) = resolver.builtin_impl_method(&target, required, name) {
-        return Ok(Some(selected));
+    if let Some((implementation, mode, trait_type)) =
+        resolver.builtin_impl_method_with_trait(&target, required, name)
+    {
+        return Ok(Some((implementation, mode, trait_type, target)));
+    }
+    if let Type::Reference { mutable, inner } = &target
+        && let Some((implementation, mode, trait_type)) =
+            resolver.builtin_impl_method_with_trait(inner, required, name)
+        && matches!(
+            (mode, *mutable),
+            (Some(rils_builtins::ReceiverMode::Shared), _)
+                | (Some(rils_builtins::ReceiverMode::Mutable), true)
+        )
+    {
+        return Ok(Some((implementation, mode, trait_type, (**inner).clone())));
     }
     // Low-level native descriptors may supply trait methods without a source
     // impl. Evidence is derived from the trait's required methods, not its name.
@@ -52,7 +73,7 @@ fn selected_impl(
         // that shadows a standard-library short name as the built-in trait.
         return Ok(None);
     }
-    Ok(rils_frontend::builtin_impl_method_with(
+    if let Some((implementation, mode)) = rils_frontend::builtin_impl_method_with(
         &target,
         required.as_ref(),
         name,
@@ -63,7 +84,12 @@ fn selected_impl(
                     && object.as_reference().is_none()
                     && crate::value::native_ops::has_registered_trait_methods(object, bound))
         },
-    ))
+    ) {
+        let trait_type =
+            required.or_else(|| rils_frontend::builtin_impl_trait(implementation, &target));
+        return Ok(Some((implementation, mode, trait_type, target)));
+    }
+    Ok(None)
 }
 
 impl Interpreter {
@@ -73,11 +99,17 @@ impl Interpreter {
         name: &str,
         environment: &EnvironmentRef,
     ) -> Option<rils_builtins::ReceiverMode> {
-        environment
-            .borrow()
-            .declaration_types()
-            .builtin_impl_method(target, None, name)
-            .map(|(_, mode)| mode)
+        let resolver = environment.borrow().declaration_types();
+        if let Some((_, mode)) = resolver.builtin_impl_method(target, None, name) {
+            return mode;
+        }
+        if rils_frontend::builtin_impls()
+            .iter()
+            .any(|declaration| declaration.methods.iter().any(|method| method.name == name))
+        {
+            return resolver.member_receiver_mode(target, name, None);
+        }
+        None
     }
 
     pub(super) fn bind_builtin_impl(
@@ -87,20 +119,16 @@ impl Interpreter {
         environment: &EnvironmentRef,
         span: Span,
     ) -> Result<Option<Value>, RuntimeError> {
-        let Some((implementation, mode)) = selected_impl(object, None, name, environment, span)?
+        let Some((implementation, Some(mode), trait_type, impl_target)) =
+            selected_impl(object, None, name, environment, span)?
         else {
             return Ok(None);
         };
-        if mode != rils_builtins::ReceiverMode::Owned {
-            return Err(RuntimeError::new(
-                "declaration-owned implementations require an owned method receiver",
-                span,
-            ));
-        }
-        let target = Type::of_value(object).expect("selected implementation target");
-        let function = self.builtin_impl_function(implementation, &target, name)?;
+        let receiver = prepare_builtin_impl_receiver(object, mode, name, span)?;
+        let function =
+            self.builtin_impl_function(implementation, &impl_target, trait_type.as_ref(), name)?;
         Ok(Some(Value::from_callable(Rc::new(BoundMethod {
-            receiver: Rc::new(object.clone()),
+            receiver: Rc::new(receiver),
             function,
         }))))
     }
@@ -111,9 +139,10 @@ impl Interpreter {
         receiver: &Value,
         span: Span,
     ) -> Result<Option<Rc<UserFunction>>, RuntimeError> {
-        let Some((implementation, mode)) = selected_impl(
+        let required = (selector.trait_name != Type::Unknown).then_some(&selector.trait_name);
+        let Some((implementation, Some(mode), trait_type, impl_target)) = selected_impl(
             receiver,
-            Some(&selector.trait_name),
+            required,
             &selector.method_name,
             &selector.environment,
             span,
@@ -121,44 +150,60 @@ impl Interpreter {
         else {
             return Ok(None);
         };
-        if mode != rils_builtins::ReceiverMode::Owned {
+        if mode == rils_builtins::ReceiverMode::Mutable
+            && receiver
+                .as_reference()
+                .is_some_and(|reference| !reference.mutable)
+        {
             return Err(RuntimeError::new(
-                "declaration-owned implementations require an owned method receiver",
+                format!("method `{}` requires `&mut self`", selector.method_name),
                 span,
             ));
         }
-        let target = Type::of_value(receiver).expect("selected implementation target");
         if let Some(expected) = &selector.target {
             let expected = expand_type_aliases(expected, &selector.environment, span)?;
-            if !matches!(expected, Type::Variable(_) | Type::Unknown)
-                && merge_types(&expected, &target).is_none()
+            let bare_builtin = matches!(&expected, Type::Named { arguments, .. } if arguments.is_empty())
+                && rils_frontend::standard_library::builtin_owner_name(&expected).is_some()
+                && rils_frontend::standard_library::builtin_owner_name(&expected)
+                    == rils_frontend::standard_library::builtin_owner_name(&impl_target);
+            if !bare_builtin
+                && !matches!(expected, Type::Variable(_) | Type::Unknown)
+                && merge_types(&expected, &impl_target).is_none()
             {
                 return Err(RuntimeError::new(
-                    format!("qualified trait method expects `{expected}`, found `{target}`"),
+                    format!("qualified trait method expects `{expected}`, found `{impl_target}`"),
                     span,
                 ));
             }
         }
-        self.builtin_impl_function(implementation, &target, &selector.method_name)
-            .map(Some)
+        self.builtin_impl_function(
+            implementation,
+            &impl_target,
+            trait_type.as_ref(),
+            &selector.method_name,
+        )
+        .map(Some)
     }
 
-    fn builtin_impl_function(
+    pub(super) fn builtin_impl_function(
         &self,
         implementation: &'static str,
         target: &Type,
+        trait_type: Option<&Type>,
         name: &str,
     ) -> Result<Rc<UserFunction>, RuntimeError> {
         let key = BuiltinImplKey {
             implementation,
             target: target.clone(),
+            trait_type: trait_type.cloned(),
             method: name.into(),
         };
         if let Some(function) = self.builtin_impl_functions.borrow().get(&key).cloned() {
             return Ok(function);
         }
-        let method = rils_frontend::specialize_builtin_impl(implementation, target, name)
-            .expect("selected declaration method exists");
+        let method =
+            rils_frontend::specialize_builtin_impl(implementation, target, trait_type, name)
+                .expect("selected declaration method exists");
         let program = crate::ast::Program {
             statements: vec![crate::ast::Stmt::Function {
                 visibility: crate::ast::Visibility::Private,
@@ -188,10 +233,15 @@ impl Interpreter {
         else {
             unreachable!()
         };
-        let function_body = body.clone();
-        let ids =
+        let function_body = Rc::new(body.clone());
+        let ids = Rc::new(
             rils_frontend::semantic::ExpressionIdentityMap::allocate(&program, body.span.source)
-                .for_cloned_block(body, &function_body);
+                .for_cloned_block(body, &function_body),
+        );
+        let pattern_ids = Rc::new(
+            rils_frontend::semantic::PatternIdentityMap::allocate(&program, body.span.source)
+                .for_cloned_block(body, &function_body),
+        );
         let function = Rc::new(UserFunction {
             invocation: Default::default(),
             owner_type: None,
@@ -203,6 +253,7 @@ impl Interpreter {
             body: function_body,
             closure: self.globals.clone(),
             semantic_expression_ids: Some(ids),
+            semantic_pattern_ids: Some(pattern_ids),
             typeck_results: Some(Rc::new(analysis.typeck_results)),
         });
         self.builtin_impl_functions
@@ -210,4 +261,31 @@ impl Interpreter {
             .insert(key, function.clone());
         Ok(function)
     }
+}
+
+fn prepare_builtin_impl_receiver(
+    object: &Value,
+    mode: rils_builtins::ReceiverMode,
+    name: &str,
+    span: Span,
+) -> Result<Value, RuntimeError> {
+    if mode == rils_builtins::ReceiverMode::Mutable
+        && object
+            .as_reference()
+            .is_some_and(|reference| !reference.mutable)
+    {
+        return Err(RuntimeError::new(
+            format!("method `{name}` requires `&mut self`"),
+            span,
+        ));
+    }
+    Ok(match mode {
+        rils_builtins::ReceiverMode::Shared if object.as_reference().is_none() => {
+            borrow_temporary_receiver(object.clone(), false)
+        }
+        rils_builtins::ReceiverMode::Mutable if object.as_reference().is_none() => {
+            borrow_temporary_receiver(object.clone(), true)
+        }
+        _ => object.clone(),
+    })
 }

@@ -65,9 +65,8 @@ impl Inferencer<'_> {
                     self.unify(left, right);
                 }
             }
-            (Type::Array { element: left, .. }, Type::Array { element: right, .. }) => {
-                self.unify(left, right)
-            }
+            (Type::Array { element: left, .. }, Type::Array { element: right, .. })
+            | (Type::Slice(left), Type::Slice(right)) => self.unify(left, right),
             (Type::Reference { inner: left, .. }, Type::Reference { inner: right, .. }) => {
                 self.unify(left, right)
             }
@@ -125,6 +124,7 @@ impl Inferencer<'_> {
         };
         types.try_fold(first, |left, right| {
             self.merge_inferred_types(&left, &right)
+                .or_else(|| self.merge_inferred_types(&right, &left))
         })
     }
 
@@ -219,6 +219,9 @@ impl Inferencer<'_> {
                 element: Box::new(self.resolve_numeric_type(element, defaults)),
                 length: *length,
             },
+            Type::Slice(element) => {
+                Type::Slice(Box::new(self.resolve_numeric_type(element, defaults)))
+            }
             Type::Reference { mutable, inner } => Type::Reference {
                 mutable: *mutable,
                 inner: Box::new(self.resolve_numeric_type(inner, defaults)),
@@ -240,6 +243,21 @@ impl Inferencer<'_> {
                 arguments: arguments
                     .iter()
                     .map(|argument| self.resolve_numeric_type(argument, defaults))
+                    .collect(),
+            },
+            Type::ConstrainedTrait {
+                name,
+                arguments,
+                bindings,
+            } => Type::ConstrainedTrait {
+                name: name.clone(),
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.resolve_numeric_type(argument, defaults))
+                    .collect(),
+                bindings: bindings
+                    .iter()
+                    .map(|(item, ty)| (item.clone(), self.resolve_numeric_type(ty, defaults)))
                     .collect(),
             },
             Type::Associated {

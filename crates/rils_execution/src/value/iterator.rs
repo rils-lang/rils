@@ -9,9 +9,12 @@ use super::{ReferenceValue, storage::PreparedOption};
 
 #[path = "iterator/cursor.rs"]
 mod cursor;
+#[path = "iterator/lazy.rs"]
+mod lazy;
 #[path = "iterator/native.rs"]
 mod native;
 pub use cursor::NativeCursor;
+pub use lazy::{LazyAdapter, LazyKind, LazySource};
 
 #[path = "iterator/projection.rs"]
 mod projection;
@@ -31,7 +34,9 @@ pub struct BorrowedIndexedIteratorValue {
 }
 
 pub enum IndexedIteratorStorage {
-    NativeArray,
+    NativeArray {
+        expected_len: usize,
+    },
     Native {
         ledger: Rc<rils_value::SequenceBorrowLedger>,
         _lease: SequenceIteratorLease,
@@ -66,19 +71,15 @@ impl BorrowedIndexedIteratorValue {
         })
     }
 
-    pub fn item_type(&self) -> Type {
-        self.projection.layout.rils_type().clone()
-    }
-
     pub(crate) fn output_plan(&self) -> Rc<PreparedOption> {
         self.next_output.clone()
     }
 
     pub(crate) fn next_native(&self) -> Result<Option<DynamicValue>, String> {
         match &self.storage {
-            IndexedIteratorStorage::NativeArray => {
+            IndexedIteratorStorage::NativeArray { expected_len } => {
                 self.source.with_native_view(|view| {
-                    if !matches!(view.layout()?.rils_type(), Type::Array { element, length } if **element == self.element_type && *length == self.length) {
+                    if !matches!(view.layout()?.rils_type(), Type::Array { element, length } if **element == self.element_type && *length == *expected_len) {
                         return Err("iterator source has been replaced".into());
                     }
                     Ok::<_, String>(())

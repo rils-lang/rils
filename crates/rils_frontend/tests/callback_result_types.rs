@@ -17,20 +17,48 @@ fn callback_signatures_determine_numeric_inputs_and_generic_results() {
     for statement in &program.statements {
         let (expression, expected) = match statement {
             Stmt::Let {
-                name, initializer, ..
-            } if name == "combined_result" => (initializer, Type::I32),
-            Stmt::Let {
-                name, initializer, ..
-            } if name == "numeric_result" => (initializer, Type::Option(Box::new(Type::USIZE))),
-            Stmt::Let {
-                name, initializer, ..
-            } if name == "floating_result" => (initializer, Type::Option(Box::new(Type::I32))),
-            Stmt::Let {
-                name, initializer, ..
-            } if name == "generic_result" => (
+                pattern,
                 initializer,
-                Type::Result(Box::new(Type::I32), Box::new(Type::String)),
-            ),
+                ..
+            } if pattern
+                .simple_binding()
+                .is_some_and(|(n, ..)| n == "combined_result") =>
+            {
+                (initializer, Type::I32)
+            }
+            Stmt::Let {
+                pattern,
+                initializer,
+                ..
+            } if pattern
+                .simple_binding()
+                .is_some_and(|(n, ..)| n == "numeric_result") =>
+            {
+                (initializer, Type::Option(Box::new(Type::USIZE)))
+            }
+            Stmt::Let {
+                pattern,
+                initializer,
+                ..
+            } if pattern
+                .simple_binding()
+                .is_some_and(|(n, ..)| n == "floating_result") =>
+            {
+                (initializer, Type::Option(Box::new(Type::I32)))
+            }
+            Stmt::Let {
+                pattern,
+                initializer,
+                ..
+            } if pattern
+                .simple_binding()
+                .is_some_and(|(n, ..)| n == "generic_result") =>
+            {
+                (
+                    initializer,
+                    Type::Result(Box::new(Type::I32), Box::new(Type::String)),
+                )
+            }
             Stmt::Function { name, body, .. } if name == "map_error" => {
                 let Some(Stmt::Expr { expression, .. }) = body.statements.last() else {
                     panic!("function tail")

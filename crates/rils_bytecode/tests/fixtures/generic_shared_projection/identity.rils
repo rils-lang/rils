@@ -2,7 +2,7 @@ mod checked {
     pub fn read<T: Copy>(input: &(T,)) -> T { input.0 }
 }
 mod unchecked {
-    pub fn read<T: Copy>(input: T) -> T { input }
+    pub fn read<T>(input: T) -> T { input }
 }
 {
     let plain = (41,);

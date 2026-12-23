@@ -26,6 +26,7 @@ impl DocumentAnalysis {
     pub(crate) fn document_context(&self) -> Self {
         Self {
             native_trait_members: self.native_trait_members.clone(),
+            unsatisfied_builtin_members: self.unsatisfied_builtin_members.clone(),
             declared_trait_members: self.declared_trait_members.clone(),
             declared_fields: self.declared_fields.clone(),
             ..Self::default()

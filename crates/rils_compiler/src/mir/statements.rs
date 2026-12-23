@@ -11,7 +11,11 @@ impl Builder<'_> {
             statements
                 .iter()
                 .filter_map(|statement| match statement {
-                    HirStatement::DropLocal { local, .. } => Some(ScopeCleanup::Local(*local)),
+                    HirStatement::DropLocal {
+                        local,
+                        scope_exit: true,
+                        ..
+                    } => Some(ScopeCleanup::Local(*local)),
                     _ => None,
                 })
                 .collect(),
@@ -20,7 +24,7 @@ impl Builder<'_> {
         let tail = statements
             .iter()
             .rposition(|statement| !matches!(statement, HirStatement::DropLocal { .. }));
-        let mut previous = None;
+        let mut previous: Vec<ScopeCleanup> = Vec::new();
         for (index, statement) in statements.iter().enumerate() {
             if !self.is_open() {
                 break;
@@ -31,20 +35,22 @@ impl Builder<'_> {
             }
             // A statement list holds its previous value while evaluating the next
             // statement, including on a break or continue out of this scope.
-            if let Some(cleanup) = previous {
-                self.scope_cleanups.push(vec![cleanup]);
+            if !previous.is_empty() {
+                self.scope_cleanups.push(previous.clone());
             }
             let next = if Some(index) == tail {
                 self.statement(statement, target)?;
-                None
+                Vec::new()
             } else {
                 self.unused_result(|builder, output| builder.statement(statement, output))?
             };
-            if let Some(cleanup) = previous {
+            if !previous.is_empty() {
                 self.scope_cleanups.pop();
-                self.clean_scope_value(cleanup, span);
+                for cleanup in previous.iter().rev().copied() {
+                    self.clean_scope_value(cleanup, span);
+                }
             }
-            previous = next.map(ScopeCleanup::Register);
+            previous = next.into_iter().map(ScopeCleanup::Register).collect();
         }
         if tail.is_none() {
             self.write_constant(target, &HirLiteral::Unit, span);
@@ -65,7 +71,8 @@ impl Builder<'_> {
                 captures,
                 span,
             } => {
-                let destination = self.register();
+                let closure_ty = self.function_type(*function);
+                let destination = self.register_typed(closure_ty);
                 self.emit(
                     MirInstruction::CreateClosure {
                         destination,
@@ -79,7 +86,6 @@ impl Builder<'_> {
                         module_slot: None,
                         local: *local,
                         source: destination,
-                        type_annotation: None,
                     },
                     *span,
                 );
@@ -89,35 +95,49 @@ impl Builder<'_> {
                 definition,
                 local,
                 initializer,
-                type_annotation,
                 span,
             } => {
                 let source = self.expression(initializer)?;
+                let expected = self.local_types[*local].clone();
+                let source = self.coerce_register(source, &expected, *span);
                 self.emit(
                     MirInstruction::InitLocal {
                         module_slot: definition.and_then(|id| self.module_slots.get(&id).copied()),
                         local: *local,
                         source,
-                        type_annotation: type_annotation.clone(),
                     },
                     *span,
                 );
                 self.write_constant(target, &HirLiteral::Unit, *span);
             }
+            HirStatement::LetPattern(let_pattern) => self.let_pattern_statement(
+                &let_pattern.definitions,
+                &let_pattern.pattern,
+                &let_pattern.scrutinee_type,
+                &let_pattern.initializer,
+                let_pattern.else_branch.as_deref(),
+                let_pattern.span,
+                target,
+            )?,
             HirStatement::While {
                 condition,
                 body,
                 span,
             } => self.while_statement(condition, body, *span, target)?,
-            HirStatement::Loop { body, span } => self.loop_statement(body, *span, target)?,
+            HirStatement::Loop {
+                body,
+                result_type,
+                span,
+            } => self.loop_statement(body, result_type, *span, target)?,
             HirStatement::For {
                 binding,
                 iterable,
+                iterator_type,
                 body,
                 span,
-            } => self.for_statement(*binding, iterable, body, *span, target)?,
+            } => self.for_statement(*binding, iterable, iterator_type, body, *span, target)?,
             HirStatement::Return { value, span } => {
-                let result = self.register();
+                let result = self.register_typed(self.fn_return_type.clone());
                 self.optional_expression_into(
                     value.as_ref(),
                     ResultTarget::Register(result),
@@ -148,8 +168,8 @@ impl Builder<'_> {
                 self.clean_exiting_scopes(cleanup_depth, *span);
                 self.terminate(MirTerminator::Goto(continue_block), *span);
             }
-            HirStatement::DropLocal { local, span } => {
-                self.emit(MirInstruction::DropLocal { local: *local }, *span);
+            HirStatement::DropLocal { local, span, .. } => {
+                self.clean_scope_value(ScopeCleanup::Local(*local), *span);
             }
             HirStatement::Expression {
                 expression,

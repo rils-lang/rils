@@ -340,7 +340,7 @@ fn self_factory_imports_require_complete_witnesses_and_exact_signatures() {
                 .unwrap();
         for (arguments, valid) in [
             (vec![Type::I32], true),
-            (vec![Type::Variable("T".into())], true),
+            (vec![Type::Variable("T".into())], false),
             (vec![], false),
             (vec![Type::I32, Type::Bool], false),
             (vec![Type::Unknown], false),
@@ -451,18 +451,37 @@ fn callback_imports_require_declared_shapes_and_complete_result_witnesses() {
             "Option",
             "map",
             Type::Option(Box::new(Type::Variable("T".into()))),
-            true,
+            false,
         ),
     ] {
         let member = rils_builtins::builtin_member(owner, method).unwrap();
         let erased =
             rils_frontend::standard_library::erased_builtin_member_signature(member).unwrap();
+        let concrete_parameters = match (owner, method) {
+            ("Option", "map") => vec![
+                Type::Option(Box::new(Type::I32)),
+                Type::function(vec![Type::I32], Type::String),
+            ],
+            ("Option", "or_else") => vec![
+                Type::Option(Box::new(Type::String)),
+                Type::function(vec![], Type::Option(Box::new(Type::String))),
+            ],
+            ("Result", "map_err") => vec![
+                Type::Result(Box::new(Type::I32), Box::new(Type::Bool)),
+                Type::function(vec![Type::Bool], Type::String),
+            ],
+            ("Result", "and_then") => vec![
+                Type::Result(Box::new(Type::I32), Box::new(Type::String)),
+                Type::function(
+                    vec![Type::I32],
+                    Type::Result(Box::new(Type::I32), Box::new(Type::String)),
+                ),
+            ],
+            _ => unreachable!(),
+        };
         let import = BytecodeNativeImport {
             symbol: member.native_symbol.unwrap().into(),
-            signature: FunctionSignature {
-                parameters: erased.parameters.clone(),
-                return_type: result,
-            },
+            signature: FunctionSignature::fixed(concrete_parameters, result),
         };
         assert_eq!(
             import.valid_callback_specialization(&erased),

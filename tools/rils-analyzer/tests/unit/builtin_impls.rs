@@ -141,3 +141,112 @@ fn source_impl_completion_does_not_follow_a_user_trait_with_the_same_name() {
         "{completions}"
     );
 }
+
+#[test]
+fn convert_and_collect_completions_and_signature_help_work() {
+    let text = r#"
+fn run() {
+    let a = Vec::from([1, 2]);
+    let b = Vec::from_iter(0..3);
+    let mut s = string::from("hi");
+    s.extend(['!']);
+    let c = (0..3).collect::<Vec<i32>>();
+    let d: i64 = 1i32.into();
+    let e: Result<i16, TryFromIntError> = 2i64.try_into();
+    let _ = (a, b, s, c, d, e);
+}
+"#;
+    let uri = "file:///convert-and-collect.rils";
+    let server = test_server(uri, text, HostContract::new());
+
+    // Vec::from and Vec::from_iter associated completions
+    let vec_pos = position(text, text.find("Vec::from(").unwrap() + "Vec::".len());
+    let vec_completions = server
+        .completion(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": vec_pos[0], "character": vec_pos[1]},
+        }))
+        .unwrap();
+    let vec_items = vec_completions.as_array().unwrap();
+    assert!(
+        vec_items.iter().any(|item| completion_named(item, "from")),
+        "expected Vec::from completion: {vec_completions}"
+    );
+    assert!(
+        vec_items
+            .iter()
+            .any(|item| completion_named(item, "from_iter")),
+        "expected Vec::from_iter completion: {vec_completions}"
+    );
+
+    // string::from associated completion and s.extend member completion
+    let str_pos = position(text, text.find("string::from(").unwrap() + "string::".len());
+    let str_completions = server
+        .completion(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": str_pos[0], "character": str_pos[1]},
+        }))
+        .unwrap();
+    assert!(
+        str_completions
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| completion_named(item, "from")),
+        "expected string::from completion: {str_completions}"
+    );
+
+    let extend_pos = position(text, text.find("s.extend(").unwrap() + "s.".len());
+    let extend_completions = server
+        .completion(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": extend_pos[0], "character": extend_pos[1]},
+        }))
+        .unwrap();
+    let extend_items = extend_completions.as_array().unwrap();
+    assert!(
+        extend_items
+            .iter()
+            .any(|item| completion_named(item, "extend")),
+        "expected s.extend completion: {extend_completions}"
+    );
+    assert!(
+        extend_items
+            .iter()
+            .any(|item| completion_named(item, "into")),
+        "expected s.into completion: {extend_completions}"
+    );
+
+    // (0..3).collect member completion
+    let collect_pos = position(text, text.find(".collect::<").unwrap() + 1);
+    let collect_completions = server
+        .completion(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": collect_pos[0], "character": collect_pos[1]},
+        }))
+        .unwrap();
+    assert!(
+        collect_completions
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| completion_named(item, "collect")),
+        "expected Range::collect completion: {collect_completions}"
+    );
+
+    // Signature help on Vec::from([1, 2])
+    let from_open = text.find("Vec::from(").unwrap() + "Vec::from(".len();
+    let from_pos = position(text, from_open);
+    let help = server
+        .signature_help(&json!({
+            "textDocument": {"uri": uri},
+            "position": {"line": from_pos[0], "character": from_pos[1]},
+        }))
+        .unwrap();
+    assert!(
+        help["signatures"][0]["label"]
+            .as_str()
+            .is_some_and(|label| label.contains("from(")),
+        "expected Vec::from signature help: {help}"
+    );
+}

@@ -1,0 +1,17 @@
+//! Pure-Rils TOML parser and arena-backed DOM.
+//!
+//! Parses TOML tables, dotted keys, arrays, inline tables, strings, integers,
+//! floats, and booleans into a flat [`TomlDoc`] node arena.
+//!
+//! ```rils
+//! let doc = toml::parse("[project]\nname = \"demo\"\n")?;
+//! let project = doc.get_field(doc.root(), "project").unwrap();
+//! let name = doc.get_str(project, "name");
+//! ```
+
+/// Arena-backed TOML document and node types.
+pub mod dom;
+mod parser;
+
+pub use crate::dom::{TomlDoc, TomlNode};
+pub use crate::parser::parse;

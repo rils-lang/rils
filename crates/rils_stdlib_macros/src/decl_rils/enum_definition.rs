@@ -292,6 +292,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
                     native_symbol: None,
                     native_bridge: false,
                     required: false,
+                    borrows_from_receiver_only: false,
                     type_parameters: &[],
                     documentation: #documentation,
                 }
@@ -371,6 +372,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<Tokens> {
                     native_symbol: #native_symbol,
                     native_bridge: #native_bridge,
                     required: true,
+                    borrows_from_receiver_only: false,
                     type_parameters: &[#(#type_parameters),*],
                     documentation: #documentation,
                 }

@@ -1,6 +1,6 @@
 fn check() -> bool {
     let mut map: HashMap<i32, string> = HashMap::new();
-    map.insert(7, "seven");
+    map.insert(7, "seven".to_string());
     let mut entries = map.iter();
     let entry = entries.next().unwrap();
     let first = *entry.0 == 7 && entry.1.len() == 5usize;

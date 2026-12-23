@@ -21,14 +21,22 @@ pub enum TypePattern {
     Bool,
     Char,
     String,
+    Str,
+    KeyRef(&'static str),
     F32,
     F64,
     U32,
+    U64,
     U8,
     Usize,
     Named {
         path: &'static str,
         arguments: &'static [TypePattern],
+    },
+    ConstrainedTrait {
+        path: &'static str,
+        arguments: &'static [TypePattern],
+        bindings: &'static [(&'static str, TypePattern)],
     },
     Option(&'static TypePattern),
     Result {

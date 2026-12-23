@@ -1,53 +1,168 @@
 use std::{
-    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
 
 use crate::{
-    DEFAULT_HOST_MANIFEST_DIR, DEFAULT_HOST_MANIFEST_PATHS, PROJECT_FILE_NAME, ProjectFile,
-    ProjectOrigin,
+    DEFAULT_HOST_MANIFEST_DIR, DEFAULT_HOST_MANIFEST_PATHS, ModuleFileLookup, PROJECT_FILE_NAME,
+    ParentModuleKind,
     error::{ProjectError, project_error},
-    paths::is_module_identifier,
+    paths::{is_module_identifier, normalize_path},
 };
 
-pub(crate) fn collect_modules(
-    modules: &mut BTreeMap<String, ProjectFile>,
-    source_root: &Path,
-    prefix: &str,
-    origin: ProjectOrigin,
-) -> Result<(), ProjectError> {
-    let mut files = Vec::new();
-    collect_rils_files(source_root, &mut files).map_err(|error| {
-        project_error(format!(
-            "failed to scan script path `{}`: {error}",
-            source_root.display()
-        ))
-    })?;
-    for path in files {
-        if path.file_name().is_some_and(|name| name == "prelude.rils") {
-            continue;
-        }
-        let local_path = module_path(source_root, &path, origin)?;
-        let module_path = if prefix.is_empty() {
-            local_path
-        } else {
-            format!("{prefix}::{local_path}")
-        };
-        let file = ProjectFile {
-            path: path.clone(),
-            module_path: module_path.clone(),
-            dependency: (!prefix.is_empty()).then(|| prefix.to_owned()),
-        };
-        if let Some(previous) = modules.insert(module_path.clone(), file) {
-            return Err(project_error(format!(
-                "module `{module_path}` is provided by both `{}` and `{}`",
-                previous.path.display(),
-                path.display()
-            )));
+pub fn is_valid_module_identifier(name: &str, allow_reserved: bool) -> bool {
+    is_module_identifier(name, allow_reserved)
+}
+
+/// Discover a named crate-root file (`lib.rils` or `main.rils`) directly under `source_roots`.
+pub(crate) fn discover_named_root(
+    source_roots: &[PathBuf],
+    file_name: &str,
+    label: &str,
+) -> Result<Option<PathBuf>, ProjectError> {
+    let mut found = Vec::new();
+    for root in source_roots {
+        let candidate = root.join(file_name);
+        if candidate.is_file() {
+            let normalized = normalize_path(&candidate);
+            if !found.contains(&normalized) {
+                found.push(normalized);
+            }
         }
     }
-    Ok(())
+    match found.len() {
+        0 => Ok(None),
+        1 => Ok(Some(found.remove(0))),
+        _ => Err(project_error(format!(
+            "{label} `{file_name}` is provided by both `{}` and `{}`",
+            found[0].display(),
+            found[1].display()
+        ))),
+    }
+}
+
+/// Collect `.rils` source files across `source_roots` for tooling and file watching.
+/// Skips `prelude.rils`, and skips top-level `main.rils` when `skip_bin_root` is true (dependencies).
+pub(crate) fn collect_source_files(
+    source_roots: &[PathBuf],
+    skip_bin_root: bool,
+) -> Result<Vec<PathBuf>, ProjectError> {
+    let mut result = Vec::new();
+    for source_root in source_roots {
+        let mut files = Vec::new();
+        collect_rils_files(source_root, &mut files).map_err(|error| {
+            project_error(format!(
+                "failed to scan script path `{}`: {error}",
+                source_root.display()
+            ))
+        })?;
+        for path in files {
+            if path.file_name().is_some_and(|name| name == "prelude.rils") {
+                continue;
+            }
+            if skip_bin_root
+                && path.parent() == Some(source_root.as_path())
+                && path.file_name().is_some_and(|name| name == "main.rils")
+            {
+                continue;
+            }
+            let normalized = normalize_path(&path);
+            if !result.contains(&normalized) {
+                result.push(normalized);
+            }
+        }
+    }
+    result.sort();
+    Ok(result)
+}
+
+/// Resolve an external `mod <child_name>;` declaration against the filesystem using Rust 2018 rules.
+pub fn resolve_child_module_file(
+    parent_file: &Path,
+    kind: ParentModuleKind,
+    inline_ancestors: &[String],
+    source_roots: &[PathBuf],
+    child_name: &str,
+) -> ModuleFileLookup {
+    let parent_dir = parent_file
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+    let mut base_dirs: Vec<PathBuf> = match kind {
+        ParentModuleKind::CrateRoot => {
+            let mut dirs = Vec::new();
+            let normalized_parent = normalize_path(&parent_dir);
+            if source_roots.is_empty() {
+                dirs.push(normalized_parent);
+            } else {
+                let parent_in_roots = source_roots
+                    .iter()
+                    .any(|root| normalize_path(root) == normalized_parent);
+                if !parent_in_roots {
+                    dirs.push(normalized_parent);
+                }
+                for root in source_roots {
+                    let normalized = normalize_path(root);
+                    if !dirs.contains(&normalized) {
+                        dirs.push(normalized);
+                    }
+                }
+            }
+            dirs
+        }
+        ParentModuleKind::DirectoryMod => vec![normalize_path(&parent_dir)],
+        ParentModuleKind::FileMod => {
+            let stem = parent_file
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default();
+            vec![normalize_path(&parent_dir.join(stem))]
+        }
+    };
+    for dir in &mut base_dirs {
+        for ancestor in inline_ancestors {
+            dir.push(ancestor);
+        }
+    }
+    let mut candidates = Vec::new();
+    let mut found = Vec::new();
+    let mut found_keys = Vec::new();
+    for dir in base_dirs {
+        for candidate in [
+            dir.join(format!("{child_name}.rils")),
+            dir.join(child_name).join("mod.rils"),
+        ] {
+            let normalized = normalize_path(&candidate);
+            if !candidates.contains(&normalized) {
+                candidates.push(normalized.clone());
+            }
+            if normalized.is_file() {
+                let key = fs::canonicalize(&normalized).unwrap_or_else(|_| normalized.clone());
+                if !found_keys.contains(&key) {
+                    found_keys.push(key);
+                    found.push(normalized);
+                }
+            }
+        }
+    }
+    match found.len() {
+        0 => ModuleFileLookup::Missing { candidates },
+        1 => ModuleFileLookup::Found(found.remove(0)),
+        _ => ModuleFileLookup::Ambiguous { candidates: found },
+    }
+}
+
+pub(crate) fn resolve_host_manifests(
+    root: &Path,
+    source_roots: &[PathBuf],
+    configured_manifests: Vec<PathBuf>,
+    configured_manifest_dirs: &[PathBuf],
+) -> Result<Vec<PathBuf>, ProjectError> {
+    if configured_manifests.is_empty() && configured_manifest_dirs.is_empty() {
+        discover_default_host_manifests(root, source_roots)
+    } else {
+        discover_configured_host_manifests(configured_manifests, configured_manifest_dirs)
+    }
 }
 
 pub(crate) fn discover_default_host_manifests(
@@ -91,7 +206,7 @@ pub(crate) fn collect_manifest_files(root: &Path) -> Result<Vec<PathBuf>, Projec
         )));
     }
     let mut output = Vec::new();
-    collect_files_with_extension(root, "rilhm", &mut output).map_err(|error| {
+    collect_files_with_extension(root, "rilshm", &mut output).map_err(|error| {
         project_error(format!(
             "failed to scan host manifest directory `{}`: {error}",
             root.display()
@@ -99,45 +214,6 @@ pub(crate) fn collect_manifest_files(root: &Path) -> Result<Vec<PathBuf>, Projec
     })?;
     output.sort();
     Ok(output)
-}
-
-pub(crate) fn module_path(
-    source_root: &Path,
-    file: &Path,
-    origin: ProjectOrigin,
-) -> Result<String, ProjectError> {
-    let relative = file.strip_prefix(source_root).map_err(|_| {
-        project_error(format!(
-            "script `{}` is outside source root `{}`",
-            file.display(),
-            source_root.display()
-        ))
-    })?;
-    let mut segments = relative
-        .parent()
-        .into_iter()
-        .flat_map(Path::components)
-        .map(|component| component.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    let stem = relative
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .ok_or_else(|| project_error(format!("invalid script filename `{}`", file.display())))?;
-    if stem != "mod" {
-        segments.push(stem.to_owned());
-    }
-    let allow_reserved = matches!(origin, ProjectOrigin::Language(_));
-    if segments.is_empty()
-        || segments
-            .iter()
-            .any(|segment| !is_module_identifier(segment, allow_reserved))
-    {
-        return Err(project_error(format!(
-            "script `{}` does not map to a valid module path",
-            file.display()
-        )));
-    }
-    Ok(segments.join("::"))
 }
 
 fn collect_files_with_extension(

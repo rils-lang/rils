@@ -7,12 +7,12 @@ fn main() -> i32 {
     let flags: Option<bool> = Some(true);
     assert!(flags.unwrap());
     let mut values: Vec<Item> = Vec::new();
-    values.push(Item { text: "owned" });
+    values.push(Item { text: "owned".to_string() });
     let taken = values.pop().unwrap();
     assert!(taken.text == "owned");
     assert!(values.pop().is_none());
     let mut queue: VecDeque<string> = VecDeque::new();
-    queue.push_back("front");
+    queue.push_back("front".to_string());
     assert!(queue.front_cloned().unwrap() == "front");
     assert!(queue.pop_front().unwrap() == "front");
     assert!(queue.pop_back().is_none());
@@ -31,7 +31,7 @@ fn main() -> i32 {
     assert!(iter.next().unwrap());
     assert!(!iter.next().unwrap());
     assert!(iter.next().is_none());
-    let mut records = [Item { text: "array" }].into_iter();
+    let mut records = [Item { text: "array".to_string() }].into_iter();
     let record: Item = records.next().unwrap();
     assert!(record.text == "array");
     assert!(records.next().is_none());

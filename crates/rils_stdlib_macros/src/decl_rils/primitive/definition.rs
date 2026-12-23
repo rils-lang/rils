@@ -124,6 +124,7 @@ impl Definition {
         for implementation in implementations {
             check_impl(implementation)?;
             super::instances::validate(implementation, &family)?;
+            let selected_instances = super::instances::selection(implementation)?;
             let marked = super::super::trait_impls::parse_impl(
                 implementation,
                 &format_ident!("Number"),
@@ -187,7 +188,10 @@ impl Definition {
                     if !matches!(method.vis, syn::Visibility::Public(_)) {
                         return Err(Error::new_spanned(method, "exported method must be public"));
                     }
-                    methods.push(method.clone());
+                    methods.push(super::ExportedMethod {
+                        method: method.clone(),
+                        instances: selected_instances.clone(),
+                    });
                 }
             }
         }
@@ -272,7 +276,8 @@ pub(super) fn expand_definition(path: Path, module: ItemMod) -> TokenStream {
             let inherent_methods = definition
                 .methods
                 .iter()
-                .filter_map(super::super::sum::fallible::method);
+                .filter(|entry| entry.applies(mapping))
+                .filter_map(|entry| super::super::sum::fallible::method(&entry.method));
             let trait_methods = definition
                 .implementations(mapping)
                 .flat_map(super::trait_calls::fallible_methods);

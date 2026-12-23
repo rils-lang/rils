@@ -47,7 +47,7 @@ pub use string::{native_string, string_payload};
 mod character;
 pub use character::{char_payload, native_char};
 mod access;
-pub(crate) mod borrowed;
+pub mod borrowed;
 mod conversion;
 pub mod equality;
 mod ownership;
@@ -62,12 +62,14 @@ pub mod storage;
 
 #[path = "value/reference.rs"]
 mod reference;
-pub use reference::ReferenceValue;
+pub use reference::{ExternalReference, ReferenceValue};
 
 #[path = "value/iterator.rs"]
 mod iterator;
-pub(crate) use iterator::BorrowedIteratorProjection;
-pub use iterator::{BorrowedIndexedIteratorValue, IndexedIteratorStorage, NativeCursor};
+pub(crate) use iterator::{
+    BorrowedIndexedIteratorValue, BorrowedIteratorProjection, IndexedIteratorStorage,
+};
+pub use iterator::{LazyAdapter, LazyKind, LazySource, NativeCursor};
 
 pub type HostFunctionHandler = dyn Fn(Vec<Value>) -> Result<Value, String>;
 
@@ -80,9 +82,10 @@ pub struct UserFunction {
     pub generic_parameters: Vec<GenericParameter>,
     pub parameters: Vec<Parameter>,
     pub return_type: Option<Type>,
-    pub body: Block,
+    pub body: Rc<Block>,
     pub closure: EnvironmentRef,
-    pub semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
+    pub semantic_expression_ids: Option<Rc<rils_frontend::semantic::ExpressionIdentityMap>>,
+    pub semantic_pattern_ids: Option<Rc<rils_frontend::semantic::PatternIdentityMap>>,
     pub typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
 }
 
@@ -96,8 +99,6 @@ pub struct BytecodeFunctionValue {
     pub signature: Type,
     pub captures: Vec<StorageRef>,
     pub bound_arguments: Vec<Value>,
-    /// Concrete lexical type parameters retained by a returned closure.
-    pub type_bindings: HashMap<String, Type>,
 }
 
 #[derive(Clone)]

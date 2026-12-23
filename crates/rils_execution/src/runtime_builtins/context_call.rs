@@ -19,6 +19,7 @@ pub type TraitCallback<'a, E> =
 #[derive(Clone, Default)]
 pub struct NativeServices {
     pub output: Option<Rc<crate::OutputHandler>>,
+    pub error_output: Option<Rc<crate::OutputHandler>>,
     pub formatter: Option<Rc<crate::HostValueFormatter>>,
 }
 
@@ -38,8 +39,13 @@ pub fn same_trait(left: &str, right: &str) -> bool {
         })
 }
 
+pub(crate) enum ContextCallbacks<'a, E> {
+    TraitOnly(&'a mut TraitCallback<'a, E>),
+    Full(&'a mut dyn super::NativeCallbacks<E>),
+}
+
 pub(crate) struct Context<'a, E> {
-    callback: &'a mut TraitCallback<'a, E>,
+    callbacks: ContextCallbacks<'a, E>,
     codec: NativeRecordCodec,
     hosts: Vec<Rc<crate::value::HostType>>,
     pub(super) services: NativeServices,
@@ -58,8 +64,28 @@ impl<'a, E> Context<'a, E> {
         callback: &'a mut TraitCallback<'a, E>,
         declarations: &super::NativeOwnedContext,
     ) -> Result<Self, String> {
+        Self::from_callbacks(
+            arguments,
+            ContextCallbacks::TraitOnly(callback),
+            declarations,
+        )
+    }
+
+    pub(super) fn with_callbacks(
+        arguments: &[Value],
+        callbacks: &'a mut dyn super::NativeCallbacks<E>,
+        declarations: &super::NativeOwnedContext,
+    ) -> Result<Self, String> {
+        Self::from_callbacks(arguments, ContextCallbacks::Full(callbacks), declarations)
+    }
+
+    fn from_callbacks(
+        arguments: &[Value],
+        callbacks: ContextCallbacks<'a, E>,
+        declarations: &super::NativeOwnedContext,
+    ) -> Result<Self, String> {
         let mut context = Self {
-            callback,
+            callbacks,
             codec: NativeRecordCodec::with_definitions(&declarations.structs, &declarations.enums),
             hosts: declarations.hosts.clone(),
             services: NativeServices::default(),
@@ -105,6 +131,7 @@ pub fn read_native<R>(
         callback(match value {
             borrowed::Read::View(view) => NativeRead::View(view),
             borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+            borrowed::Read::Str(text) => NativeRead::Str(text),
             borrowed::Read::Host(host) => NativeRead::Host(Type::named(&host.type_definition.name)),
         })
     })?
@@ -124,6 +151,29 @@ pub fn compare_script<E>(
     rils_stdlib::stdlib::comparison::context::compare(&mut context, left, right)
 }
 
+/// Compare values with full callback and declaration context (e.g. for `Iterator::{min, max}`).
+pub fn compare_with_callbacks<E>(
+    left: &Value,
+    right: &Value,
+    declarations: &super::NativeOwnedContext,
+    callbacks: &mut impl super::NativeCallbacks<E>,
+) -> Result<std::cmp::Ordering, NativeCallError<E>> {
+    let mut context =
+        Context::with_callbacks(&[left.clone(), right.clone()], callbacks, declarations)?;
+    rils_stdlib::stdlib::comparison::context::compare(&mut context, left, right)
+}
+
+/// Clone a borrowed value through standard-library policy and full callback context (e.g. `Iterator::cloned`).
+pub fn clone_with_callbacks<E>(
+    value: &Value,
+    declarations: &super::NativeOwnedContext,
+    callbacks: &mut impl super::NativeCallbacks<E>,
+) -> Result<Value, NativeCallError<E>> {
+    let mut context =
+        Context::with_callbacks(std::slice::from_ref(value), callbacks, declarations)?;
+    rils_stdlib::stdlib::clone::context::clone(&mut context, std::slice::from_ref(value))
+}
+
 /// Compare through the declared PartialOrd implementation using the caller's context.
 pub fn test_comparison<E>(
     left: &Value,
@@ -137,24 +187,6 @@ pub fn test_comparison<E>(
     rils_stdlib::stdlib::comparison::context::test_comparison(&mut context, left, operator, right)
 }
 
-/// Compare through the declared PartialOrd implementation using the caller's context.
-pub fn test_partial_order<E>(
-    left: &Value,
-    operator: crate::ast::BinaryOp,
-    right: &Value,
-    declarations: &super::NativeOwnedContext,
-    callback: &mut TraitCallback<'_, E>,
-) -> Result<bool, NativeCallError<E>> {
-    let mut context =
-        Context::with_declarations(&[left.clone(), right.clone()], callback, declarations)?;
-    rils_stdlib::stdlib::comparison::context::test_partial_order(
-        &mut context,
-        left,
-        operator,
-        right,
-    )
-}
-
 pub fn test_partial_equal<E>(
     left: &Value,
     right: &Value,
@@ -165,6 +197,23 @@ pub fn test_partial_equal<E>(
     let mut context =
         Context::with_declarations(&[left.clone(), right.clone()], callback, declarations)?;
     rils_stdlib::stdlib::comparison::context::test_partial_equal(&mut context, left, right, negate)
+}
+
+/// Resolve the storage slot of `key` in a `HashMap` or `BTreeMap` through declared trait callbacks.
+pub fn lookup_map_slot<E>(
+    is_hash_map: bool,
+    owner: &Value,
+    key: &Value,
+    declarations: &super::NativeOwnedContext,
+    callback: &mut TraitCallback<'_, E>,
+) -> Result<Option<usize>, NativeCallError<E>> {
+    let mut context =
+        Context::with_declarations(&[owner.clone(), key.clone()], callback, declarations)?;
+    if is_hash_map {
+        rils_stdlib::storage::lookup::hash_map_lookup_slot(&mut context, owner, key)
+    } else {
+        rils_stdlib::storage::lookup::btree_map_lookup_slot(&mut context, owner, key)
+    }
 }
 
 pub fn call<E>(
@@ -234,6 +283,25 @@ pub fn call_owned_with_declarations<E>(
     super::native::call_context_owned_symbol(symbol, arguments, &mut context)
 }
 
+pub fn call_owned_with_callbacks<E>(
+    symbol: &str,
+    arguments: Vec<Value>,
+    declarations: &super::NativeOwnedContext,
+    callbacks: &mut dyn super::NativeCallbacks<E>,
+) -> Option<Result<Value, NativeCallError<E>>> {
+    if !super::native::is_context_owned_symbol(symbol) {
+        return None;
+    }
+    if let Err(error) = check_mutable_receiver(mutable_receiver_arity(symbol), &arguments) {
+        return Some(Err(error.into()));
+    }
+    let mut context = match Context::with_callbacks(&arguments, callbacks, declarations) {
+        Ok(context) => context,
+        Err(error) => return Some(Err(error.into())),
+    };
+    super::native::call_context_owned_symbol(symbol, arguments, &mut context)
+}
+
 pub(super) fn mutable_receiver_arity(symbol: &str) -> Option<usize> {
     let (_, member) = rils_builtins::native_member_owner(symbol)?;
     (member.receiver == Some(rils_builtins::ReceiverMode::Mutable))
@@ -273,6 +341,39 @@ impl<E> NativeCallContext for Context<'_, E> {
         value.type_name()
     }
 
+    fn is_slice(&self, value: &Value) -> bool {
+        value.as_reference().is_some_and(|reference| {
+            reference
+                .projection_referent()
+                .map_or(reference.is_slice_view(), |inner| inner.is_slice_view())
+        })
+    }
+
+    fn slice_window(&self, value: &Value) -> Result<Option<(usize, usize)>, Self::Error> {
+        if let Some(reference) = value.as_reference() {
+            return Ok(reference.projection_referent()?.slice_window());
+        }
+        Ok(None)
+    }
+
+    fn subslice(
+        &self,
+        receiver: &Value,
+        start: usize,
+        end: usize,
+        mutable: bool,
+    ) -> Result<Value, Self::Error> {
+        let reference = if let Some(reference) = receiver.as_reference() {
+            reference
+        } else {
+            receiver_reference(receiver)?
+                .as_reference()
+                .ok_or("expected array, Vec, or slice reference")?
+        };
+        let sliced = reference.subslice(start, end, mutable)?;
+        Ok(Value::from_reference(Rc::new(sliced)))
+    }
+
     fn format_value(
         &mut self,
         value: &Value,
@@ -299,6 +400,15 @@ impl<E> NativeCallContext for Context<'_, E> {
         handler(text, newline).map_err(Into::into)
     }
 
+    fn write_error_output(&self, text: &str, newline: bool) -> Result<(), Self::Error> {
+        let handler = self
+            .services
+            .error_output
+            .clone()
+            .unwrap_or_else(crate::output::default_error_output_handler);
+        handler(text, newline).map_err(Into::into)
+    }
+
     fn read<R>(
         &self,
         value: &Value,
@@ -316,6 +426,7 @@ impl<E> NativeCallContext for Context<'_, E> {
             callback(match value {
                 borrowed::Read::View(view) => NativeRead::View(view),
                 borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+                borrowed::Read::Str(text) => NativeRead::Str(text),
                 borrowed::Read::Host(host) => {
                     NativeRead::Host(Type::named(&host.type_definition.name))
                 }
@@ -335,6 +446,7 @@ impl<E> NativeCallContext for Context<'_, E> {
                 let native = |read| match read {
                     borrowed::Read::View(view) => NativeRead::View(view),
                     borrowed::Read::Leaf(leaf) => NativeRead::Leaf(leaf),
+                    borrowed::Read::Str(text) => NativeRead::Str(text),
                     borrowed::Read::Host(host) => {
                         NativeRead::Host(Type::named(&host.type_definition.name))
                     }
@@ -350,10 +462,17 @@ impl<E> NativeCallContext for Context<'_, E> {
         value: &Value,
         callback: impl FnOnce(&mut T) -> R,
     ) -> Result<R, Self::Error> {
-        let receiver = NativeReceiver::from_value(value)?.ok_or("expected native receiver")?;
-        receiver
-            .with_mut(|mut view| view.with_rust_mut(callback))?
-            .map_err(Into::into)
+        if let Some(receiver) = NativeReceiver::from_value(value)? {
+            return receiver
+                .with_mut(|mut view| view.with_rust_mut(callback))?
+                .map_err(Into::into);
+        }
+        if let Some(reference) = value.as_reference()
+            && let Some(result) = reference.with_native_object_mut(callback)?
+        {
+            return Ok(result);
+        }
+        Err("expected native receiver".to_owned().into())
     }
 
     fn with_storage_mut<R>(
@@ -438,10 +557,15 @@ impl<E> NativeCallContext for Context<'_, E> {
 
     fn project(&self, value: &Value, step: DynamicPathStep) -> Result<Value, Self::Error> {
         let reference = if let Some(reference) = value.as_reference() {
-            reference
-                .project_native_step(step)?
-                .ok_or("value has no native projection")?
-                .reborrow(false)?
+            if let Some(projected) = reference.project_native_step(step)? {
+                projected.reborrow(false)?
+            } else if let Some(Value::Dynamic(object)) = reference.external_snapshot()? {
+                NativeInstancePlace::new(object.into_shared())?
+                    .project(step)?
+                    .borrow(false, None)?
+            } else {
+                return Err("value has no native projection".into());
+            }
         } else if let Value::Dynamic(object) = value {
             NativeInstancePlace::new(object.clone().into_shared())?
                 .project(step)?
@@ -449,6 +573,16 @@ impl<E> NativeCallContext for Context<'_, E> {
         } else {
             return Err("value has no native projection".into());
         };
+        Ok(Value::from_reference(Rc::new(reference)))
+    }
+
+    fn project_mut(&self, value: &Value, step: DynamicPathStep) -> Result<Value, Self::Error> {
+        let reference = value
+            .as_reference()
+            .ok_or("mutable projection requires a mutable reference")?
+            .project_native_step(step)?
+            .ok_or("value has no native projection")?
+            .reborrow(true)?;
         Ok(Value::from_reference(Rc::new(reference)))
     }
 
@@ -487,6 +621,19 @@ impl<E> NativeCallContext for Context<'_, E> {
     }
 
     fn publish(&self, value: DynamicValue) -> Result<Value, Self::Error> {
+        if value.descriptor().is_rust_value()
+            && matches!(
+                value.descriptor().rils_type(),
+                Type::Unit
+                    | Type::Bool
+                    | Type::Char
+                    | Type::String
+                    | Type::Integer(_)
+                    | Type::Float(_)
+            )
+        {
+            return self.codec.from_native(value).map_err(Into::into);
+        }
         crate::value::native_instance::from_native(value, Rc::new(self.codec.clone()))
             .map_err(Into::into)
     }
@@ -504,11 +651,35 @@ impl<E> NativeCallContext for Context<'_, E> {
         method: &str,
         arguments: Vec<Value>,
     ) -> Result<Option<Value>, Self::Error> {
-        let result = (self.callback)(receiver, trait_name, method, arguments)
-            .map_err(NativeCallError::Callback)?;
+        let result = match &mut self.callbacks {
+            ContextCallbacks::TraitOnly(callback) => {
+                (callback)(receiver, trait_name, method, arguments)
+            }
+            ContextCallbacks::Full(callbacks) => {
+                callbacks.invoke_trait(receiver, trait_name, method, arguments)
+            }
+        }
+        .map_err(NativeCallError::Callback)?;
         if let Some(value) = &result {
             self.retain(value)?;
         }
+        Ok(result)
+    }
+
+    fn call_callable(
+        &mut self,
+        callee: &Value,
+        arguments: Vec<Value>,
+    ) -> Result<Value, Self::Error> {
+        let ContextCallbacks::Full(callbacks) = &mut self.callbacks else {
+            return Err("callable invocation is unavailable in this native context"
+                .to_owned()
+                .into());
+        };
+        let result = callbacks
+            .invoke(callee, arguments)
+            .map_err(NativeCallError::Callback)?;
+        self.retain(&result)?;
         Ok(result)
     }
 
@@ -568,6 +739,44 @@ impl<E> NativeCallContext for Context<'_, E> {
         let cursor =
             crate::value::NativeCursor::from_native(items, item_layout, self.codec.clone())?;
         Value::from_cursor(iterator_type, cursor).map_err(Into::into)
+    }
+
+    fn slice_str(&self, receiver: &Value, start: usize, end: usize) -> Result<Value, Self::Error> {
+        let reference = if let Some(reference) = receiver.as_reference() {
+            reference
+        } else {
+            receiver_reference(receiver)?
+                .as_reference()
+                .ok_or("expected string or str receiver")?
+        };
+        let sliced = reference.slice_str(start, end)?;
+        Ok(Value::from_reference(Rc::new(sliced)))
+    }
+
+    fn slice_bytes(&self, receiver: &Value) -> Result<Value, Self::Error> {
+        let reference = if let Some(reference) = receiver.as_reference() {
+            reference
+        } else {
+            receiver_reference(receiver)?
+                .as_reference()
+                .ok_or("expected string or str receiver")?
+        };
+        let u8_ty = Type::Integer(crate::IntegerType::U8);
+        let vec_ty = Type::Named {
+            name: "Vec".into(),
+            arguments: vec![u8_ty.clone()],
+        };
+        let vec_layout = self.layout(&vec_ty)?;
+        let item_layout = DynamicLayout::copy_of::<u8>(u8_ty);
+        let (bytes, guard) = reference.bytes_and_guard()?;
+        let elements = bytes
+            .into_iter()
+            .map(|byte| DynamicValue::from_rust(item_layout.clone(), byte))
+            .collect::<Result<Vec<_>, _>>()?;
+        let sequence = DynamicValue::sequence(vec_layout, elements)?;
+        let value = self.publish(sequence)?;
+        let sliced = crate::value::ReferenceValue::new_guarded_slice(value, guard);
+        Ok(Value::from_reference(Rc::new(sliced)))
     }
 }
 

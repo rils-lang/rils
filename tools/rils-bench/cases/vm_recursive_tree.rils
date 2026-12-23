@@ -1,0 +1,32 @@
+enum Node {
+    Leaf(i32),
+    Branch(Vec<Node>),
+}
+
+pub fn build_tree(depth: i32, seed: i32) -> Node {
+    if depth <= 0 {
+        return Node::Leaf((seed % 97) + 1);
+    }
+    let mut children: Vec<Node> = Vec::new();
+    children.push(build_tree(depth - 1, seed * 2 + 1));
+    children.push(build_tree(depth - 1, seed * 2 + 2));
+    Node::Branch(children)
+}
+
+fn sum_tree(node: &Node) -> i32 {
+    match node {
+        Node::Leaf(value) => *value,
+        Node::Branch(children) => {
+            let mut total = 0;
+            for child in children.iter() {
+                total = total + sum_tree(child);
+            }
+            total
+        }
+    }
+}
+
+pub fn build_and_sum(depth: i32) -> i32 {
+    let root = build_tree(depth, 1);
+    sum_tree(&root)
+}

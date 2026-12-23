@@ -1,5 +1,9 @@
-//! Adapt declared host records and enums to the shared execution type model.
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+//! Adapt declared standard-library records and enums to the shared execution type model.
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use crate::{
     ast::{GenericParameter, NamedField, Stmt},
@@ -10,9 +14,20 @@ use crate::{
 pub(crate) fn context() -> crate::runtime_builtins::NativeOwnedContext {
     let mut context = crate::runtime_builtins::NativeOwnedContext::default();
     for declaration in rils_builtins::BUILTINS {
-        if !matches!(declaration.backend, rils_builtins::BuiltinBackend::Host(_)) {
+        let include = matches!(declaration.backend, rils_builtins::BuiltinBackend::Host(_))
+            || (matches!(declaration.backend, rils_builtins::BuiltinBackend::Runtime)
+                && declaration.kind == rils_builtins::BuiltinKind::Enum
+                && declaration.type_parameters.is_empty()
+                && declaration.source.is_some());
+        if !include {
             continue;
         }
+        let implemented_traits: HashSet<String> = declaration
+            .trait_impls
+            .iter()
+            .filter(|implementation| implementation.requirements.is_empty())
+            .map(|implementation| implementation.trait_name.to_owned())
+            .collect();
         let generic_parameters = declaration
             .type_parameters
             .iter()
@@ -47,7 +62,7 @@ pub(crate) fn context() -> crate::runtime_builtins::NativeOwnedContext {
                     methods: Default::default(),
                     trait_methods: Default::default(),
                     copy_policy: Default::default(),
-                    implemented_traits: Default::default(),
+                    implemented_traits: RefCell::new(implemented_traits),
                     trait_instances: Default::default(),
                     associated_types: RefCell::new(HashMap::new()),
                 }));
@@ -73,7 +88,7 @@ pub(crate) fn context() -> crate::runtime_builtins::NativeOwnedContext {
                     methods: Default::default(),
                     trait_methods: Default::default(),
                     copy_policy: Default::default(),
-                    implemented_traits: Default::default(),
+                    implemented_traits: RefCell::new(implemented_traits),
                     trait_instances: Default::default(),
                     associated_types: Default::default(),
                 }));

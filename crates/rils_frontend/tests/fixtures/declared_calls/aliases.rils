@@ -1,5 +1,5 @@
 mod application {
-    pub fn status() -> string { "ready" }
+    pub fn status() -> string { "ready".to_string() }
     pub fn duplicate(value: i32) -> Option<i32> { Some(value) }
 }
 

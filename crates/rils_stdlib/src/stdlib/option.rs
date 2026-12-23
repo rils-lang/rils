@@ -2,6 +2,7 @@ use rils_stdlib_macros::decl_rils;
 
 #[decl_rils(core::option)]
 mod native {
+    use super::super::result::Result;
     use ::core::hash::Hash;
     /// An optional value.
     #[rils_enum]
@@ -101,12 +102,66 @@ mod native {
             }
         }
 
+        /// Returns the present value or computes a fallback lazily.
+        #[export_rils]
+        pub fn unwrap_or_else<F>(self, fallback: F) -> T
+        where
+            F: FnOnce() -> T,
+        {
+            match self {
+                Self::Some(value) => value,
+                Self::None => fallback(),
+            }
+        }
+
         /// Returns the present value or fails with the supplied message.
         #[export_rils]
-        pub fn expect(self, message: String) -> T {
+        pub fn expect(self, message: &str) -> T {
             match self {
                 Self::Some(value) => value,
                 Self::None => panic!("{message}"),
+            }
+        }
+
+        /// Transforms Option<T> into Result<T, E>, mapping Some(v) to Ok(v) and None to Err(error).
+        #[export_rils]
+        pub fn ok_or<E>(self, error: E) -> Result<T, E> {
+            match self {
+                Self::Some(value) => Result::Ok(value),
+                Self::None => Result::Err(error),
+            }
+        }
+
+        /// Transforms Option<T> into Result<T, E>, computing the error lazily for None.
+        #[export_rils]
+        pub fn ok_or_else<E, F>(self, error: F) -> Result<T, E>
+        where
+            F: FnOnce() -> E,
+        {
+            match self {
+                Self::Some(value) => Result::Ok(value),
+                Self::None => Result::Err(error()),
+            }
+        }
+
+        /// Zips self with another Option, returning Some((a, b)) only when both are present.
+        #[export_rils]
+        pub fn zip<U>(self, other: Option<U>) -> Option<(T, U)> {
+            match (self, other) {
+                (Self::Some(left), Option::Some(right)) => Option::Some((left, right)),
+                _ => Option::None,
+            }
+        }
+
+        /// Returns true when a value is present and the predicate accepts it.
+        #[export_rils]
+        pub fn is_some_and<F>(self, predicate: F) -> bool
+        where
+            F: FnOnce(T) -> bool,
+        {
+            match self {
+                Self::Some(value) => predicate(value),
+                Self::None => false,
             }
         }
 
@@ -151,6 +206,31 @@ mod native {
             match self {
                 Self::Some(value) => Option::Some(transform(value)),
                 Self::None => Option::None,
+            }
+        }
+
+        /// Applies the function to a present value or returns the supplied default.
+        #[export_rils]
+        pub fn map_or<U, F>(self, default: U, transform: F) -> U
+        where
+            F: FnOnce(T) -> U,
+        {
+            match self {
+                Self::Some(value) => transform(value),
+                Self::None => default,
+            }
+        }
+
+        /// Applies the function to a present value or computes a default lazily.
+        #[export_rils]
+        pub fn map_or_else<U, D, F>(self, default: D, transform: F) -> U
+        where
+            D: FnOnce() -> U,
+            F: FnOnce(T) -> U,
+        {
+            match self {
+                Self::Some(value) => transform(value),
+                Self::None => default(),
             }
         }
 
@@ -211,6 +291,111 @@ mod native {
 
     #[rils_impl]
     impl<T: Copy> Copy for Option<T> {}
+
+    #[rils_source_impl]
+    impl<T> core::option::Option<T> {
+        /// Converts from `&Option<T>` to `Option<&T>`.
+        fn as_ref(&self) -> core::option::Option<&T> {
+            match self {
+                core::option::Option::Some(value) => core::option::Option::Some(value),
+                core::option::Option::None => core::option::Option::None,
+            }
+        }
+
+        /// Converts from `&mut Option<T>` to `Option<&mut T>`.
+        fn as_mut(&mut self) -> core::option::Option<&mut T> {
+            match self {
+                core::option::Option::Some(value) => core::option::Option::Some(value),
+                core::option::Option::None => core::option::Option::None,
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::default::Default> core::option::Option<T> {
+        /// Returns the contained value or the default value of `T`.
+        fn unwrap_or_default(self) -> T {
+            match self {
+                core::option::Option::Some(value) => value,
+                core::option::Option::None => <T as core::default::Default>::default(),
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Copy> core::option::Option<&T> {
+        /// Maps an `Option<&T>` to an `Option<T>` by copying the contents of the option.
+        fn copied(self) -> core::option::Option<T> {
+            match self {
+                core::option::Option::Some(value) => core::option::Option::Some(*value),
+                core::option::Option::None => core::option::Option::None,
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Copy> core::option::Option<&mut T> {
+        /// Maps an `Option<&mut T>` to an `Option<T>` by copying the contents of the option.
+        fn copied(self) -> core::option::Option<T> {
+            match self {
+                core::option::Option::Some(value) => core::option::Option::Some(*value),
+                core::option::Option::None => core::option::Option::None,
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Clone> core::option::Option<&T> {
+        /// Maps an `Option<&T>` to an `Option<T>` by cloning the contents of the option.
+        fn cloned(self) -> core::option::Option<T> {
+            match self {
+                core::option::Option::Some(value) => {
+                    core::option::Option::Some(core::clone::Clone::clone(value))
+                }
+                core::option::Option::None => core::option::Option::None,
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T: core::clone::Clone> core::option::Option<&mut T> {
+        /// Maps an `Option<&mut T>` to an `Option<T>` by cloning the contents of the option.
+        fn cloned(self) -> core::option::Option<T> {
+            match self {
+                core::option::Option::Some(value) => {
+                    core::option::Option::Some(core::clone::Clone::clone(&*value))
+                }
+                core::option::Option::None => core::option::Option::None,
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T> core::option::Option<core::option::Option<T>> {
+        /// Converts from `Option<Option<T>>` to `Option<T>`.
+        fn flatten(self) -> core::option::Option<T> {
+            match self {
+                core::option::Option::Some(inner) => inner,
+                core::option::Option::None => core::option::Option::None,
+            }
+        }
+    }
+
+    #[rils_source_impl]
+    impl<T, E> core::option::Option<core::result::Result<T, E>> {
+        /// Transposes an `Option` of a `Result` into a `Result` of an `Option`.
+        fn transpose(self) -> core::result::Result<core::option::Option<T>, E> {
+            match self {
+                core::option::Option::Some(core::result::Result::Ok(value)) => {
+                    core::result::Result::Ok(core::option::Option::Some(value))
+                }
+                core::option::Option::Some(core::result::Result::Err(error)) => {
+                    core::result::Result::Err(error)
+                }
+                core::option::Option::None => core::result::Result::Ok(core::option::Option::None),
+            }
+        }
+    }
 }
 
 pub use native::Option;

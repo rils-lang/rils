@@ -136,6 +136,7 @@ impl EnumVariant {
 pub struct ImplMethod {
     /// Lexical module of a copied source trait default, relative to the program root.
     pub definition_module: Option<Vec<String>>,
+    pub visibility: Visibility,
     pub attributes: Vec<Attribute>,
     pub name: String,
     pub name_span: Span,
@@ -258,11 +259,10 @@ pub enum Stmt {
     },
     Let {
         kind: BindingKind,
-        name: String,
-        name_span: Span,
-        mutable: bool,
+        pattern: Pattern,
         type_annotation: Option<Type>,
         initializer: Expr,
+        else_branch: Option<Block>,
         span: Span,
     },
     Function {
@@ -326,13 +326,18 @@ pub enum Stmt {
         body: Block,
         span: Span,
     },
+    WhileLet {
+        pattern: Pattern,
+        value: Expr,
+        body: Block,
+        span: Span,
+    },
     Loop {
         body: Block,
         span: Span,
     },
     For {
-        binding: String,
-        binding_span: Span,
+        pattern: Pattern,
         iterable: Expr,
         body: Block,
         span: Span,
@@ -384,6 +389,7 @@ impl Stmt {
             | Self::Impl { span, .. }
             | Self::Trait { span, .. }
             | Self::While { span, .. }
+            | Self::WhileLet { span, .. }
             | Self::Loop { span, .. }
             | Self::For { span, .. }
             | Self::Return { span, .. }
@@ -444,6 +450,11 @@ pub enum BinaryOp {
     Multiply,
     Divide,
     Remainder,
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
     Equal,
     NotEqual,
     Greater,
@@ -518,12 +529,35 @@ pub enum Pattern {
     Wildcard {
         span: Span,
     },
+    Rest {
+        span: Span,
+    },
     Binding {
         name: String,
+        mutable: bool,
+        span: Span,
+    },
+    At {
+        name: String,
+        name_span: Span,
+        mutable: bool,
+        pattern: Box<Pattern>,
+        span: Span,
+    },
+    Or {
+        patterns: Vec<Pattern>,
         span: Span,
     },
     Literal {
         value: Literal,
+        span: Span,
+    },
+    Tuple {
+        elements: Vec<Pattern>,
+        span: Span,
+    },
+    Array {
+        elements: Vec<Pattern>,
         span: Span,
     },
     TupleVariant {
@@ -535,6 +569,7 @@ pub enum Pattern {
         path: Vec<String>,
         fields: Vec<(String, Pattern)>,
         field_spans: Vec<Span>,
+        has_rest: bool,
         span: Span,
     },
     Path {
@@ -547,11 +582,70 @@ impl Pattern {
     pub fn span(&self) -> Span {
         match self {
             Self::Wildcard { span }
+            | Self::Rest { span }
             | Self::Binding { span, .. }
+            | Self::At { span, .. }
+            | Self::Or { span, .. }
             | Self::Literal { span, .. }
+            | Self::Tuple { span, .. }
+            | Self::Array { span, .. }
             | Self::TupleVariant { span, .. }
             | Self::Record { span, .. }
             | Self::Path { span, .. } => *span,
+        }
+    }
+
+    pub fn simple_binding(&self) -> Option<(&str, Span, bool)> {
+        match self {
+            Self::Binding {
+                name,
+                mutable,
+                span,
+            } => Some((name.as_str(), *span, *mutable)),
+            _ => None,
+        }
+    }
+
+    pub fn for_each_binding(&self, f: &mut impl FnMut(&str, Span, bool)) {
+        match self {
+            Self::Binding {
+                name,
+                mutable,
+                span,
+            } => f(name, *span, *mutable),
+            Self::At {
+                name,
+                name_span,
+                mutable,
+                pattern,
+                ..
+            } => {
+                f(name, *name_span, *mutable);
+                pattern.for_each_binding(f);
+            }
+            Self::Or { patterns, .. } => {
+                for pattern in patterns {
+                    pattern.for_each_binding(f);
+                }
+            }
+            Self::Tuple { elements, .. }
+            | Self::Array { elements, .. }
+            | Self::TupleVariant {
+                fields: elements, ..
+            } => {
+                for element in elements {
+                    element.for_each_binding(f);
+                }
+            }
+            Self::Record { fields, .. } => {
+                for (_, field) in fields {
+                    field.for_each_binding(f);
+                }
+            }
+            Self::Wildcard { .. }
+            | Self::Rest { .. }
+            | Self::Literal { .. }
+            | Self::Path { .. } => {}
         }
     }
 }
@@ -559,6 +653,7 @@ impl Pattern {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchArm {
     pub pattern: Pattern,
+    pub guard: Option<Expr>,
     pub expression: Expr,
 }
 
@@ -583,10 +678,13 @@ pub enum Expr {
         segments: Vec<String>,
         span: Span,
     },
-    /// A path with explicit type arguments, such as `Rc::<Node>::new`.
+    /// A path with explicit type arguments, such as `Rc::<Node>::new`,
+    /// `make::<bool>`, `Owner::method::<U>`, or `Owner::<T>::method::<U>`.
     GenericPath {
         segments: Vec<String>,
+        owner_arguments: Vec<Type>,
         arguments: Vec<Type>,
+        member_span: Span,
         span: Span,
     },
     QualifiedPath {
@@ -599,6 +697,7 @@ pub enum Expr {
     Member {
         object: Box<Expr>,
         name: String,
+        arguments: Vec<Type>,
         span: Span,
     },
     Index {
@@ -672,9 +771,23 @@ pub enum Expr {
         else_branch: Option<Box<Expr>>,
         span: Span,
     },
+    IfLet {
+        pattern: Box<Pattern>,
+        value: Box<Expr>,
+        then_branch: Block,
+        else_branch: Option<Box<Expr>>,
+        span: Span,
+    },
     Match {
         value: Box<Expr>,
         arms: Vec<MatchArm>,
+        span: Span,
+    },
+    Closure {
+        is_move: bool,
+        parameters: Vec<Parameter>,
+        return_type: Option<Type>,
+        body: Block,
         span: Span,
     },
     Block(Block),
@@ -703,7 +816,9 @@ impl Expr {
             | Self::Range { span, .. }
             | Self::Call { span, .. }
             | Self::If { span, .. }
-            | Self::Match { span, .. } => *span,
+            | Self::IfLet { span, .. }
+            | Self::Match { span, .. }
+            | Self::Closure { span, .. } => *span,
             Self::Block(block) => block.span,
         }
     }

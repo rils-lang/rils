@@ -72,13 +72,10 @@ fn nominal_impls_remain_native_and_only_bare_parameters_select_source() {
 fn unsupported_templates_fail_at_the_declaration() {
     let mut cases = Vec::new();
     let mut item = fixture();
-    item.generics = syn::parse_quote!(<I>);
-    cases.push(item);
-    let mut item = fixture();
-    item.generics = syn::parse_quote!(<I: Iterator, T>);
-    cases.push(item);
-    let mut item = fixture();
     item.generics = syn::parse_quote!(<I: ?Sized>);
+    cases.push(item);
+    let mut item = fixture();
+    item.generics = syn::parse_quote!(<const N: u32>);
     cases.push(item);
     let mut item = fixture();
     item.unsafety = Some(Default::default());
@@ -89,57 +86,60 @@ fn unsupported_templates_fail_at_the_declaration() {
         fn into_iter(self) -> I { self }
     };
     cases.push(item);
-    let mut item = fixture();
-    item.items[2] = syn::parse_quote! {
-        fn into_iter<T>(self) -> I { self }
-    };
-    cases.push(item);
     for item in cases {
         assert!(Definition::parse(&syn::parse_quote!(core::fixture), &item).is_err());
     }
 }
 
 #[test]
-fn borrowed_and_static_receivers_are_rejected_until_original_place_binding_exists() {
-    for method in [
-        syn::parse_quote!(
-            fn inspect(&self) -> &Self {
-                self
+fn blanket_and_source_impls_support_multiple_params_const_generics_methods_and_receivers() {
+    let cases: Vec<ItemImpl> = vec![
+        syn::parse_quote! {
+            #[rils_impl]
+            impl<T> core::convert::From<T> for T {
+                fn from(value: T) -> T { value }
             }
-        ),
-        syn::parse_quote!(
-            fn inspect(&mut self) -> &mut Self {
-                self
+        },
+        syn::parse_quote! {
+            #[rils_impl]
+            impl<T, U: core::convert::From<T>> core::convert::Into<U> for T {
+                fn into(self) -> U { <U as core::convert::From<T>>::from(self) }
             }
-        ),
-        syn::parse_quote!(
-            fn create(value: I) -> I {
-                value
+        },
+        syn::parse_quote! {
+            #[rils_source_impl]
+            impl<T, const N: usize> core::convert::From<[T; N]> for core::collections::Vec<T> {
+                fn from(values: [T; N]) -> core::collections::Vec<T> {
+                    let mut out = core::collections::Vec::new();
+                    for item in values {
+                        out.push(item);
+                    }
+                    out
+                }
             }
-        ),
-    ] {
-        let mut item = fixture();
-        item.items[2] = ImplItem::Fn(method);
-        let error = Definition::parse(&syn::parse_quote!(core::fixture), &item)
-            .err()
-            .unwrap();
-        assert!(
-            error.to_string().contains("owned self or mut self"),
-            "{error}"
-        );
+        },
+        syn::parse_quote! {
+            #[rils_source_impl]
+            impl<T> core::iter::Extend<T> for core::collections::Vec<T> {
+                fn extend<I: core::iter::IntoIterator<Item = T>>(&mut self, iter: I) {
+                    for item in iter {
+                        self.push(item);
+                    }
+                }
+            }
+        },
+    ];
+    for item in cases {
+        assert!(is_source(&item).unwrap());
+        let definition = Definition::parse(&syn::parse_quote!(core::fixture), &item).unwrap();
+        let check = definition.rust_check().unwrap();
+        syn::parse2::<syn::ItemConst>(check).unwrap();
     }
-    let mut item = fixture();
-    item.items[2] = syn::parse_quote!(
-        fn into_iter(mut self) -> I {
-            self
-        }
-    );
-    assert!(Definition::parse(&syn::parse_quote!(core::fixture), &item).is_ok());
 }
 
 #[test]
 fn source_body_scope_accepts_only_lexical_bindings_and_explicit_external_paths() {
-    let parameter = syn::parse_quote!(I);
+    let parameters = vec![String::from("I")];
     for method in [
         syn::parse_quote!(
             fn sample(self, input: I) -> I {
@@ -181,7 +181,7 @@ fn source_body_scope_accepts_only_lexical_bindings_and_explicit_external_paths()
             }
         ),
     ] {
-        body_scope::validate(&method, &parameter).unwrap();
+        body_scope::validate(&method, &parameters).unwrap();
     }
     for method in [
         syn::parse_quote!(
@@ -272,7 +272,7 @@ fn source_body_scope_accepts_only_lexical_bindings_and_explicit_external_paths()
         ),
     ] {
         assert!(
-            body_scope::validate(&method, &parameter).is_err(),
+            body_scope::validate(&method, &parameters).is_err(),
             "{}",
             method.to_token_stream()
         );

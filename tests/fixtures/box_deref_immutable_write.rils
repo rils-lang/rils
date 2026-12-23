@@ -1,0 +1,5 @@
+fn check() {
+    let b = Box::new(1);
+    *b = 2;
+}
+check()

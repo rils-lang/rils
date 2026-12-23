@@ -1,0 +1,8 @@
+[project]
+name = "ext_default"
+src = "src"
+
+[lib]
+
+[host]
+capabilities = ["ext::default"]

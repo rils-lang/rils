@@ -2,26 +2,85 @@
 use super::*;
 
 impl Server {
-    pub(super) fn projects_affected_by_source(&self, source: SourceId) -> Option<HashSet<PathBuf>> {
-        let owner = self.project_for_source(source)?;
-        let mut affected = HashSet::from([owner.root().to_path_buf()]);
-        if let ProjectOrigin::Language(kind) = owner.origin() {
-            affected.extend(
-                self.projects
-                    .iter()
-                    .filter(|project| {
-                        project
-                            .language_dependencies()
-                            .any(|dependency| dependency == kind)
-                    })
-                    .map(|project| project.root().to_path_buf()),
-            );
-        }
-        Some(affected)
+    pub(super) fn is_project_loaded(&self, project: &Project) -> bool {
+        self.compilation
+            .project_id(&project_session_name(project))
+            .and_then(|id| self.compilation.project_syntax(id))
+            .is_some_and(|syntax| syntax.modules().len() > 0 || syntax.roots().len() > 0)
     }
 
+    pub(super) fn projects_affected_by_source(&self, source: SourceId) -> Option<HashSet<PathBuf>> {
+        let uri = &self.compilation.sources().source_file(source)?.name;
+        let owner = self
+            .project_for_source(source)
+            .map(|p| p.root().to_path_buf());
+        let mut affected = HashSet::new();
+        if let Some(path) = file_uri_to_path(uri) {
+            for project in &self.projects {
+                if workspace_loading::is_loose_legacy_project(project) {
+                    continue;
+                }
+                let is_owner = owner.as_deref() == Some(project.root());
+                if (is_owner || self.is_project_loaded(project))
+                    && project.contains_source_file(&path)
+                {
+                    affected.insert(project.root().to_path_buf());
+                }
+            }
+        }
+        if affected.is_empty()
+            && let Some(owner) = self.project_for_source(source)
+            && !workspace_loading::is_loose_legacy_project(owner)
+        {
+            affected.insert(owner.root().to_path_buf());
+        }
+        (!affected.is_empty()).then_some(affected)
+    }
+
+    #[cfg(test)]
     pub(super) fn reanalyze_documents(&mut self) {
-        self.reanalyze_selected_projects(None);
+        let selected: HashSet<PathBuf> = self
+            .projects
+            .iter()
+            .filter(|project| !workspace_loading::is_loose_legacy_project(project))
+            .map(|project| project.root().to_path_buf())
+            .collect();
+        self.reanalyze_selected_projects(Some(&selected));
+    }
+
+    pub(super) fn reanalyze_loaded_projects(&mut self) {
+        let loaded: HashSet<PathBuf> = self
+            .projects
+            .iter()
+            .filter(|project| {
+                !workspace_loading::is_loose_legacy_project(project)
+                    && self.is_project_loaded(project)
+            })
+            .map(|project| project.root().to_path_buf())
+            .collect();
+        if !loaded.is_empty() {
+            self.reanalyze_selected_projects(Some(&loaded));
+        }
+        // Reanalyze any open loose documents that do not belong to a structured project.
+        let loose_open: Vec<(String, SourceId)> = self
+            .documents
+            .iter()
+            .filter(|(_, doc)| {
+                doc.editor.is_open
+                    && self
+                        .project_for_source(doc.source_id)
+                        .is_none_or(workspace_loading::is_loose_legacy_project)
+            })
+            .map(|(uri, doc)| (uri.clone(), doc.source_id))
+            .collect();
+        for (uri, source_id) in loose_open {
+            let analysis = self.analyze_source(source_id, Some(&HashMap::new()));
+            let mod_targets = self.standalone_mod_targets(&uri, source_id);
+            if let Some(doc) = self.documents.get_mut(&uri) {
+                doc.analysis = analysis;
+                doc.editor.mod_targets = mod_targets;
+            }
+        }
     }
 
     pub(super) fn reanalyze_selected_projects(&mut self, selected: Option<&HashSet<PathBuf>>) {
@@ -31,6 +90,14 @@ impl Server {
                     .project_for_source(document.source_id)
                     .is_some_and(|project| selected.contains(project.root()))
             }) {
+                continue;
+            }
+            if self
+                .compilation
+                .sources()
+                .source_text(document.source_id)
+                .is_some_and(|existing| existing == document.text)
+            {
                 continue;
             }
             let capabilities = self
@@ -45,7 +112,8 @@ impl Server {
                 capabilities,
             );
         }
-        self.rebuild_project_semantics(selected);
+        let mod_meta = self.rebuild_project_semantics(selected);
+        let any_open = self.documents.values().any(|doc| doc.editor.is_open);
         let analyses = self
             .documents
             .values()
@@ -56,110 +124,84 @@ impl Server {
                 })
             })
             .map(|document| {
-                let external_exports = self.external_exports_for_source(document.source_id);
+                let prepare_hovers = document.editor.is_open || !any_open;
                 (
                     document.source_id,
-                    self.analyze_source(document.source_id, &external_exports),
+                    self.analyze_source_with_hovers(document.source_id, None, prepare_hovers),
                 )
             })
             .collect::<HashMap<_, _>>();
         for document in self.documents.values_mut() {
             if let Some(analysis) = analyses.get(&document.source_id) {
-                document.analysis = analysis.clone();
-                document.editor = Default::default();
+                let mut analysis = analysis.clone();
+                let mut editor = server_state::EditorCache::default();
+                editor.is_open = document.editor.is_open;
+                if let Some(meta) = mod_meta.get(&document.source_id) {
+                    editor.mod_targets = meta.mod_targets.clone();
+                    if !meta.diagnostics.is_empty()
+                        && let Ok(doc_analysis) = &mut analysis
+                    {
+                        let mut merged = (**doc_analysis).clone();
+                        merged.diagnostics.extend(meta.diagnostics.iter().cloned());
+                        merged
+                            .diagnostics
+                            .sort_by_key(|d| (d.span.start, d.span.end));
+                        *doc_analysis = Arc::new(merged);
+                    }
+                }
+                document.analysis = analysis;
+                document.editor = editor;
             }
         }
     }
 
-    pub(super) fn rebuild_project_semantics(&mut self, selected: Option<&HashSet<PathBuf>>) {
+    pub(super) fn rebuild_project_semantics(
+        &mut self,
+        selected: Option<&HashSet<PathBuf>>,
+    ) -> HashMap<SourceId, mod_tree::SourceModTreeMeta> {
         if selected.is_none() {
             self.compilation.clear_projects();
         }
-        for project in &self.projects {
-            self.compilation
-                .register_project(project_session_name(project));
-        }
-        let standard_library = self
-            .projects
-            .iter()
-            .find(|project| {
-                project.origin() == ProjectOrigin::Language(LanguagePackageKind::StandardLibrary)
-            })
-            .and_then(|project| self.compilation.project_id(&project_session_name(project)));
-        for project in &self.projects {
+        let mut all_meta: HashMap<SourceId, mod_tree::SourceModTreeMeta> = HashMap::new();
+        for project_idx in 0..self.projects.len() {
+            let project = self.projects[project_idx].clone();
+            if workspace_loading::is_loose_legacy_project(&project) {
+                continue;
+            }
             if selected.is_some_and(|selected| !selected.contains(project.root())) {
                 continue;
             }
             let project_id = self
                 .compilation
-                .register_project(project_session_name(project));
-            let mut index = ProjectSemanticIndex::default();
-            for dependency in project.language_dependencies() {
-                match dependency {
-                    LanguagePackageKind::StandardLibrary => {
-                        if let Some(dependency) = standard_library {
-                            index.add_dependency(dependency);
-                        }
-                    }
+                .register_project(project_session_name(&project));
+            let built = self.build_project_mod_tree(&project);
+            for (source_id, meta) in built.meta {
+                let is_owner = self
+                    .project_for_source(source_id)
+                    .is_some_and(|owner| owner.root() == project.root());
+                if is_owner || !all_meta.contains_key(&source_id) {
+                    all_meta.insert(source_id, meta);
                 }
             }
-            let mut programs = Vec::new();
-            let mut scripts = Vec::new();
-            for file in project.modules() {
-                if let Some(document) = self.documents.get(self.paths().uri(&file.path)) {
-                    let module = index.register(&file.module_path, document.source_id);
-                    if let Some(package) = &file.dependency {
-                        index.register_dependency_source(document.source_id, package);
-                    }
-                    if let Some(program) =
-                        self.parse_source(document.source_id).ok().or_else(|| {
-                            self.compilation
-                                .sources()
-                                .last_valid_parse(document.source_id)
-                        })
-                    {
-                        if project.origin() == ProjectOrigin::Workspace
-                            && rils_frontend::source_file::kind(&program)
-                                == rils_frontend::source_file::FileKind::Script
-                        {
-                            scripts.push((module, file, document.source_id, program));
-                            continue;
-                        }
-                        programs.push((module, program));
-                    }
-                }
-            }
-            let prelude_program = project.prelude().and_then(|path| {
-                self.documents
-                    .get(self.paths().uri(path))
-                    .and_then(|document| {
-                        index.set_entry_source(document.source_id);
-                        self.parse_source(document.source_id).ok().or_else(|| {
-                            self.compilation
-                                .sources()
-                                .last_valid_parse(document.source_id)
-                        })
-                    })
-            });
-            let module_ids = self.compilation.replace_project(project_id, index);
+            let module_ids = self.compilation.replace_project(project_id, built.index);
             let syntax = self
                 .compilation
                 .project_syntax_mut(project_id)
                 .expect("registered project must have syntax storage");
             *syntax = Default::default();
-            if let Some(program) = prelude_program {
+            for program in built.roots {
                 syntax.push_root(program);
             }
-            for (module, file, source, program) in scripts {
+            for (module, module_path, file_display, source, program) in built.scripts {
                 syntax.insert_script_file(
                     module_ids[&module],
-                    &file.module_path,
-                    file.path.display().to_string(),
+                    &module_path,
+                    file_display,
                     source,
                     program,
                 );
             }
-            for (module, program) in programs {
+            for (module, program) in built.modules {
                 syntax.insert_module(module_ids[&module], program);
             }
             self.compilation.prepare_project(project_id);
@@ -168,7 +210,10 @@ impl Server {
         let mut pending = self
             .projects
             .iter()
-            .filter(|project| selected.is_none_or(|selected| selected.contains(project.root())))
+            .filter(|project| {
+                !workspace_loading::is_loose_legacy_project(project)
+                    && selected.is_none_or(|selected| selected.contains(project.root()))
+            })
             .collect::<Vec<_>>();
         while !pending.is_empty() {
             let ready = pending.iter().position(|project| {
@@ -202,6 +247,7 @@ impl Server {
                 let _ = self.show_workspace_error(error.to_string());
             }
         }
+        all_meta
     }
 
     pub(super) fn project_semantics(&self, project: &Project) -> Option<&ProjectSemanticIndex> {

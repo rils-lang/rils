@@ -20,7 +20,7 @@ fn assert_both(source: &str, expected: Value) {
 fn typed_hash_sets_use_native_storage() {
     for source in [
         "let values: HashSet<i32> = HashSet::new(); values",
-        "let mut values: HashSet<string> = HashSet::new(); values.insert(\"first\"); values",
+        "let mut values: HashSet<string> = HashSet::new(); values.insert(\"first\".to_string()); values",
         "let mut values: HashSet<Option<i32>> = HashSet::new(); values.insert(Some(7)); values",
     ] {
         assert!(

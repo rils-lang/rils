@@ -3,5 +3,5 @@ mod model {
     pub type Entries<T> = [(Option<T>, Result<T, string>); 1];
 }
 use model::{Item, Entries};
-let values: Entries<Item> = [(Some(Item { value: 37 }), Err("37"))];
+let values: Entries<Item> = [(Some(Item { value: 37 }), Err("37".to_string()))];
 values

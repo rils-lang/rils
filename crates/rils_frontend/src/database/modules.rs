@@ -26,6 +26,7 @@ pub struct ModuleData {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModuleGraph {
     pub(crate) source_packages: std::sync::Arc<HashMap<SourceId, String>>,
+    pub(crate) root_lib_package: Option<String>,
     modules: BTreeMap<ModuleId, ModuleData>,
     next: u32,
     by_path: HashMap<String, ModuleId>,
@@ -49,6 +50,12 @@ impl ProjectSemanticIndex {
     pub fn register_dependency_source(&mut self, source: SourceId, dependency: &str) {
         std::sync::Arc::make_mut(&mut self.modules.source_packages)
             .insert(source, dependency.to_owned());
+    }
+
+    /// Marks `package` as the root project's own library target mounted alongside `main.rils`
+    /// in a dual-target project, so its `lib.rils` tree can access the project's `[dependencies]`.
+    pub fn set_root_lib_package(&mut self, package: &str) {
+        self.modules.root_lib_package = Some(package.to_owned());
     }
 
     pub fn register(&mut self, path: &str, source: SourceId) -> ModuleId {
@@ -213,26 +220,105 @@ impl ModuleGraph {
         self.by_source.get(&source).and_then(|id| self.module(*id))
     }
 
+    pub fn package_name(&self, module: ModuleId) -> Option<&str> {
+        let data = self.module(module)?;
+        if let Some(source) = data.source
+            && let Some(pkg) = self.source_packages.get(&source)
+        {
+            return Some(pkg.as_str());
+        }
+        let first = data.path.split("::").next().filter(|s| !s.is_empty())?;
+        self.source_packages
+            .values()
+            .find(|pkg| pkg.as_str() == first)
+            .map(String::as_str)
+    }
+
+    pub fn package_root(&self, module: ModuleId) -> Vec<String> {
+        self.package_name(module)
+            .map(|pkg| vec![pkg.to_owned()])
+            .unwrap_or_default()
+    }
+
+    pub fn is_dependency_package(&self, name: &str) -> bool {
+        self.source_packages.values().any(|pkg| pkg == name)
+    }
+
+    pub fn root_lib_package(&self) -> Option<&str> {
+        self.root_lib_package.as_deref()
+    }
+
+    pub fn can_access_package(&self, pkg_root: &[String], target: &str) -> bool {
+        if pkg_root.is_empty() || pkg_root.first().map(String::as_str) == Some(target) {
+            return true;
+        }
+        self.root_lib_package.as_deref() == pkg_root.first().map(String::as_str)
+            && self.is_dependency_package(target)
+    }
+
     pub fn resolve(&self, current: ModuleId, qualifier: &str) -> Option<&ModuleData> {
         let mut segments = qualifier.split("::").filter(|segment| !segment.is_empty());
         let first = segments.next()?;
+        let pkg_root = self.package_root(current);
         let mut resolved = match first {
-            "crate" => Vec::new(),
+            "crate" => pkg_root.clone(),
             "self" => module_path_segments(&self.module(current)?.path),
             "super" => {
                 let mut path = module_path_segments(&self.module(current)?.path);
+                if path.len() <= pkg_root.len() {
+                    return None;
+                }
                 path.pop()?;
                 path
             }
-            name => vec![name.to_owned()],
+            name => {
+                if !pkg_root.is_empty() && pkg_root.first().map(String::as_str) != Some(name) {
+                    let mut local = pkg_root.clone();
+                    local.push(name.to_owned());
+                    let rest: Vec<String> = segments.clone().map(str::to_owned).collect();
+                    let mut full = local;
+                    for segment in rest {
+                        match segment.as_str() {
+                            "crate" => full = pkg_root.clone(),
+                            "self" => {}
+                            "super" => {
+                                if full.len() <= pkg_root.len() {
+                                    return None;
+                                }
+                                full.pop()?;
+                            }
+                            part => full.push(part.to_owned()),
+                        }
+                    }
+                    if let Some(found) = self.module_by_path(&full.join("::")) {
+                        return Some(found);
+                    }
+                    if !self.can_access_package(&pkg_root, name) {
+                        return None;
+                    }
+                }
+                vec![name.to_owned()]
+            }
         };
         for segment in segments {
             match segment {
-                "crate" | "self" => {}
+                "crate" => resolved = pkg_root.clone(),
+                "self" => {}
                 "super" => {
+                    if resolved.len() <= pkg_root.len() {
+                        return None;
+                    }
                     resolved.pop()?;
                 }
-                name => resolved.push(name.to_owned()),
+                name => {
+                    if pkg_root.is_empty()
+                        && resolved.is_empty()
+                        && self.is_dependency_package(name)
+                    {
+                        return None;
+                    }
+                    resolved.push(name.to_owned());
+                }
             }
         }
         self.module_by_path(&resolved.join("::"))

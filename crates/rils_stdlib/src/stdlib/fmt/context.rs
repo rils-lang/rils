@@ -16,7 +16,7 @@ pub fn write_str<C: NativeCallContext>(
         return Err("native method expects two arguments".to_owned().into());
     };
     let text = context.read(value, read_text)?;
-    context.with_mut::<Formatter, _>(receiver, |formatter| formatter.write_str(text.into()))?;
+    context.with_mut::<Formatter, _>(receiver, |formatter| formatter.write_str(&text))?;
     success(context)
 }
 
@@ -103,7 +103,127 @@ fn write_child<C: NativeCallContext>(
     if invoke(context, buffer, value, "Debug")? {
         return Ok(());
     }
+    if try_format_native_collection(context, buffer, value)? {
+        return Ok(());
+    }
     write_native_child(context, buffer, value)
+}
+
+pub fn debug_fmt<C: NativeCallContext>(
+    context: &mut C,
+    arguments: &[C::Value],
+) -> Result<C::Value, C::Error> {
+    let [receiver, formatter] = arguments else {
+        return Err("Debug::fmt expects two arguments".to_owned().into());
+    };
+    let buffer = context.with_mut::<Formatter, _>(formatter, |formatter| formatter.buffer())?;
+    write_child(context, &buffer, receiver)?;
+    success(context)
+}
+
+fn try_format_native_collection<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    value: &C::Value,
+) -> Result<bool, C::Error> {
+    enum CollectionDebugKind {
+        Map,
+        Set,
+        List,
+    }
+    let kind = context.read(value, |read| {
+        let NativeRead::View(view) = read else {
+            return Ok(None);
+        };
+        let layout = view.layout()?;
+        if !layout.is_sequence() {
+            return Ok(None);
+        }
+        Ok(match layout.rils_type() {
+            Type::Named { name, arguments }
+                if (name == "HashMap" || name == "BTreeMap") && arguments.len() == 2 =>
+            {
+                Some(CollectionDebugKind::Map)
+            }
+            Type::Named { name, arguments }
+                if (name == "HashSet" || name == "BTreeSet") && arguments.len() == 1 =>
+            {
+                Some(CollectionDebugKind::Set)
+            }
+            Type::Named { name, arguments } if name == "BinaryHeap" && arguments.len() == 1 => {
+                Some(CollectionDebugKind::List)
+            }
+            _ => None,
+        })
+    })?;
+    match kind {
+        Some(CollectionDebugKind::Map) => {
+            write_collection_map(context, buffer, value)?;
+            Ok(true)
+        }
+        Some(CollectionDebugKind::Set) => {
+            write_collection_set(context, buffer, value)?;
+            Ok(true)
+        }
+        Some(CollectionDebugKind::List) => {
+            write_collection_list(context, buffer, value)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn sequence_len_and_lease<C: NativeCallContext>(
+    context: &C,
+    value: &C::Value,
+) -> Result<(usize, rils_value::SequenceIteratorLease), C::Error> {
+    context.read(value, |read| {
+        let NativeRead::View(view) = read else {
+            return Err("collection Debug requires native sequence storage".into());
+        };
+        let lease = view.sequence_borrows()?.begin_iteration()?;
+        Ok((view.sequence_len()?, lease))
+    })
+}
+
+fn write_collection_map<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    receiver: &C::Value,
+) -> Result<(), C::Error> {
+    let (len, _lease) = sequence_len_and_lease(context, receiver)?;
+    buffer.write_debug_map(0..len, |index, write_sep| {
+        let entry = context.project(receiver, DynamicPathStep::Index(index))?;
+        let key = context.project(&entry, DynamicPathStep::Field(0))?;
+        let value = context.project(&entry, DynamicPathStep::Field(1))?;
+        write_child(context, buffer, &key)?;
+        write_sep(": ");
+        write_child(context, buffer, &value)
+    })
+}
+
+fn write_collection_set<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    receiver: &C::Value,
+) -> Result<(), C::Error> {
+    let (len, _lease) = sequence_len_and_lease(context, receiver)?;
+    buffer.write_debug_set(0..len, |index| {
+        let item = context.project(receiver, DynamicPathStep::Index(index))?;
+        write_child(context, buffer, &item)
+    })
+}
+
+fn write_collection_list<C: NativeCallContext>(
+    context: &mut C,
+    buffer: &Rc<FormatterBuffer>,
+    receiver: &C::Value,
+) -> Result<(), C::Error> {
+    let (len, _lease) = sequence_len_and_lease(context, receiver)?;
+    buffer.write_debug_list(0..len, |index| {
+        let item = context.project(receiver, DynamicPathStep::Index(index))?;
+        write_child(context, buffer, &item)
+    })
 }
 
 pub fn format_script<C: NativeCallContext>(
@@ -116,10 +236,12 @@ pub fn format_script<C: NativeCallContext>(
     };
     let buffer = Rc::new(FormatterBuffer::new(spec.alternate));
     if invoke(context, &buffer, value, trait_name)? {
-        Ok(Some(super::finish_rendered(buffer.finish(), spec)))
-    } else {
-        Ok(None)
+        return Ok(Some(super::finish_rendered(buffer.finish(), spec)));
     }
+    if spec.kind == FormatKind::Debug && try_format_native_collection(context, &buffer, value)? {
+        return Ok(Some(super::finish_rendered(buffer.finish(), spec)));
+    }
+    Ok(None)
 }
 
 pub fn native_formatter(buffer: Rc<FormatterBuffer>) -> Result<DynamicValue, String> {
@@ -165,6 +287,21 @@ fn write_native_child<C: NativeCallContext>(
     buffer: &Rc<FormatterBuffer>,
     value: &C::Value,
 ) -> Result<(), C::Error> {
+    if let Some((start, end)) = context.slice_window(value)? {
+        let is_array = context.read(value, |read| match read {
+            NativeRead::View(view) => Ok(matches!(view.layout()?.rils_type(), Type::Array { .. })),
+            _ => Err("slice formatting requires indexed storage".into()),
+        })?;
+        return buffer.write_debug_list(start..end, |index| {
+            let step = if is_array {
+                DynamicPathStep::Field(index)
+            } else {
+                DynamicPathStep::Index(index)
+            };
+            let item = context.project(value, step)?;
+            write_child(context, buffer, &item)
+        });
+    }
     if let Some(output) = context.invoke_native(value, "Display::fmt", &[])? {
         let text = context.read(&output, read_text)?;
         buffer.write_str(&text);
@@ -186,6 +323,7 @@ fn write_native_child<C: NativeCallContext>(
             NativeRead::Leaf(leaf) => registry
                 .render_leaf(&leaf, &spec)
                 .unwrap_or_else(|| Ok(format!("<{}>", leaf.rils_type()))),
+            NativeRead::Str(text) => render_str(text, &spec),
             NativeRead::Host(ty) => Ok(format!("<{ty}>")),
         }
     })?;
@@ -224,14 +362,35 @@ fn format_child<C: NativeCallContext>(
                     Some(result) => result?,
                     None => write!(formatter, "<{}>", leaf.rils_type()),
                 },
+                NativeRead::Str(text) => format_str(text, formatter, spec)?,
                 NativeRead::Host(ty) => write!(formatter, "<{ty}>"),
             })
         })
         .map_err(|_| fmt::Error)?
 }
 
+fn format_str(
+    text: &str,
+    formatter: &mut fmt::Formatter<'_>,
+    spec: &FormatSpec,
+) -> Result<fmt::Result, String> {
+    let owned = text.to_owned();
+    <crate::stdlib::string::format::NativeFormat as rils_native::LeafFormatPolicy<String>>::format(
+        &owned, formatter, spec,
+    )
+}
+
+fn render_str(text: &str, spec: &FormatSpec) -> Result<String, String> {
+    struct Adapter<'a>(&'a str, &'a FormatSpec);
+    impl fmt::Display for Adapter<'_> {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            format_str(self.0, formatter, self.1).unwrap_or(Err(fmt::Error))
+        }
+    }
+    let rendered = Adapter(text, spec).to_string();
+    Ok(super::finish_rendered(rendered, spec))
+}
+
 fn read_text(value: NativeRead<'_>) -> Result<String, String> {
-    value.with_rust::<String, _>(Clone::clone).or_else(|_| {
-        value.with_rust::<crate::stdlib::string::String, _>(|text| text.as_ref().clone())
-    })
+    crate::stdlib::str_slice::context::with_text(&value, str::to_owned)
 }

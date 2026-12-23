@@ -71,7 +71,13 @@ fn accepts(expected: &Type, value: &Value) -> bool {
         ) if value.as_reference().is_some() => {
             let reference = value.as_reference().unwrap();
             (!*expected_mutable || reference.mutable)
-                && reference.accepts_referent(expected_inner).unwrap_or(false)
+                && (reference.accepts_referent(expected_inner).unwrap_or(false)
+                    || (!*expected_mutable
+                        && matches!(expected_inner.as_ref(), Type::Str)
+                        && (reference.accepts_referent(&Type::String).unwrap_or(false)
+                            || reference
+                                .accepts_referent(&Type::named("PathBuf"))
+                                .unwrap_or(false))))
         }
         (_, Value::HostObject(object)) => accepts_host(expected, object),
         (expected, Value::Native(object)) => merge_types(
@@ -93,6 +99,25 @@ fn accepts(expected: &Type, value: &Value) -> bool {
 fn constrain(expected: &Type, value: &Value) -> Option<Value> {
     if !expected.accepts(value) {
         return None;
+    }
+    if let Type::Reference { mutable, inner } = expected
+        && let Some(reference) = value.as_reference()
+    {
+        if !*mutable && matches!(inner.as_ref(), Type::Str) && !reference.is_str_slice() {
+            let len = reference.with_str(str::len).ok()?;
+            let sliced = reference.slice_str(0, len).ok()?;
+            return Some(Value::from_reference(std::rc::Rc::new(sliced)));
+        }
+        if matches!(inner.as_ref(), Type::Slice(_))
+            && (!reference.is_slice_view() || (!*mutable && reference.mutable))
+        {
+            let sliced = reference.coerce_slice(*mutable).ok()?;
+            return Some(Value::from_reference(std::rc::Rc::new(sliced)));
+        }
+        if !*mutable && reference.mutable {
+            let downgraded = reference.reborrow(false).ok()?;
+            return Some(Value::from_reference(std::rc::Rc::new(downgraded)));
+        }
     }
     Some(value.clone())
 }

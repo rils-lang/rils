@@ -57,7 +57,18 @@ pub(super) fn expand_layout(path: Path, module: ItemMod) -> TokenStream {
 }
 
 fn descriptor_methods(definition: &Definition) -> syn::Result<Vec<proc_macro2::TokenStream>> {
-    definition.methods().filter(|method| method.item.sig.receiver().is_some() && !method.requires_owned_frame()).map(|method| {
+    definition
+        .methods()
+        .filter(|method| {
+            method.item.sig.receiver().is_some()
+                && !method.requires_owned_frame()
+                && !method
+                    .item
+                    .attrs
+                    .iter()
+                    .any(|attr| attr.path().is_ident("rils_context"))
+        })
+        .map(|method| {
         let name = &method.item.sig.ident;
         let symbol = method.symbol();
         let arity = method.item.sig.inputs.len() - 1;
@@ -120,23 +131,43 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
             Some(name) => quote!(Some(#name)),
             None => quote!(None),
         };
-        let owned = method.requires_owned_frame();
-        let (kind, receiver, start) = if method.item.sig.receiver().is_some_and(|receiver| receiver.reference.is_none()) {
-            (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Owned)), 1)
-        } else if method.item.sig.receiver().is_some() {
-            (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Shared)), 1)
+        let has_context = method.context_handler()?.is_some();
+        let owned = method.requires_owned_frame() || has_context;
+        let (kind, receiver, start) = if let Some(receiver) = method.item.sig.receiver() {
+            if receiver.reference.is_none() {
+                (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Owned)), 1)
+            } else if receiver.mutability.is_some() {
+                (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Mutable)), 1)
+            } else {
+                (quote!(crate::BuiltinMemberKind::Method), quote!(Some(crate::ReceiverMode::Shared)), 1)
+            }
         } else {
             (quote!(crate::BuiltinMemberKind::AssociatedFunction), quote!(None), 0)
         };
+        let borrows_from_receiver_only = method
+            .item
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("rils_receiver_only_borrow"));
         let docs = super::documentation(&method.item.attrs);
         let names = super::parameter_names(&method.item.sig);
         let parameters = method.item.sig.inputs.iter().skip(start).map(|input| {
             let FnArg::Typed(parameter) = input else { return Err(Error::new_spanned(input, "unexpected receiver")); };
             type_patterns::tokens(&parameter.ty)
         }).collect::<syn::Result<Vec<_>>>()?;
-        let result = match &method.item.sig.output {
-            ReturnType::Default => quote!(TypePattern::Unit),
-            ReturnType::Type(_, ty) => type_patterns::tokens(ty)?,
+        let result = if let Some(attr) = method
+            .item
+            .attrs
+            .iter()
+            .find(|attr| attr.path().is_ident("rils_return"))
+        {
+            let ty: syn::Type = attr.parse_args()?;
+            type_patterns::tokens(&ty)?
+        } else {
+            match &method.item.sig.output {
+                ReturnType::Default => quote!(TypePattern::Unit),
+                ReturnType::Type(_, ty) => type_patterns::tokens(ty)?,
+            }
         };
         Ok(quote! {
             crate::BuiltinMember {
@@ -149,6 +180,7 @@ pub(super) fn expand_metadata(path: Path, module: ItemMod) -> TokenStream {
                 native_symbol: Some(#id_path),
                 native_bridge: #owned,
                 required: true,
+                borrows_from_receiver_only: #borrows_from_receiver_only,
                 type_parameters: &[],
                 documentation: #docs,
             }
@@ -192,13 +224,42 @@ pub(super) fn expand_native(path: Path, module: ItemMod) -> TokenStream {
 pub(super) fn native_tokens(path: Path, module: ItemMod) -> syn::Result<proc_macro2::TokenStream> {
     let definition = Definition::parse(path, module)?;
     let owned = owned::tokens(&definition)?;
-    let methods = definition.methods().filter(|method| !method.requires_owned_frame()).map(|method| {
-        let name = &method.item.sig.ident;
+    let mut context_entries = Vec::new();
+    let mut context_owned_entries = Vec::new();
+    let mut borrowed_entries = Vec::new();
+    for method in definition.methods() {
         let id_path = method.symbol();
         let arity = method.item.sig.inputs.len();
+        if let Some(handler) = method.context_handler()? {
+            let owned_receiver = method
+                .item
+                .sig
+                .receiver()
+                .is_some_and(|receiver| receiver.reference.is_none());
+            let body = quote! {
+                if arguments.len() == #arity {
+                    #handler(context, arguments)
+                } else {
+                    Err(format!("native method `{}` expects {} arguments, found {}", #id_path, #arity, arguments.len()).into())
+                }
+            };
+            if owned_receiver {
+                context_owned_entries.push((id_path, body));
+            } else {
+                context_entries.push((id_path, body));
+            }
+            continue;
+        }
+        if method.requires_owned_frame() {
+            continue;
+        }
+        let name = &method.item.sig.ident;
         let shared = method.item.sig.receiver().is_some();
         if let Some(input) = method.item.sig.inputs.iter().nth(usize::from(shared)) {
-            return Err(Error::new_spanned(input, "unsupported borrowed string argument"));
+            return Err(Error::new_spanned(
+                input,
+                "unsupported borrowed string argument",
+            ));
         }
         let call = method.invoke(shared.then(|| quote!(receiver)), []);
         let output = quote!(crate::runtime_builtins::output::value(#call));
@@ -211,13 +272,27 @@ pub(super) fn native_tokens(path: Path, module: ItemMod) -> syn::Result<proc_mac
         } else {
             output
         };
-        Ok((id_path.clone(), quote!((|| -> Result<crate::Value, String> {
+        borrowed_entries.push((id_path.clone(), quote!((|| -> Result<crate::Value, String> {
                 if arguments.len() != #arity {
                     return Err(format!("{} expects {} arguments, found {}", stringify!(#name), #arity, arguments.len()));
                 }
                 #call
-            })())))
-    }).collect::<syn::Result<Vec<_>>>()?;
-    let borrowed = Table::Borrowed.emit(methods);
-    Ok(quote! { #owned #borrowed })
+            })())));
+    }
+    let borrowed = if borrowed_entries.is_empty() {
+        proc_macro2::TokenStream::new()
+    } else {
+        Table::Borrowed.emit(borrowed_entries)
+    };
+    let context = if context_entries.is_empty() {
+        proc_macro2::TokenStream::new()
+    } else {
+        Table::Context.emit(context_entries)
+    };
+    let context_owned = if context_owned_entries.is_empty() {
+        proc_macro2::TokenStream::new()
+    } else {
+        Table::ContextOwned.emit(context_owned_entries)
+    };
+    Ok(quote! { #owned #borrowed #context #context_owned })
 }

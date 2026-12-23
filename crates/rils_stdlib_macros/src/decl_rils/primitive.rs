@@ -19,12 +19,29 @@ struct Mapping {
     primitive: Ident,
 }
 
+struct ExportedMethod {
+    method: ImplItemFn,
+    instances: Option<Vec<Ident>>,
+}
+
+impl ExportedMethod {
+    fn applies(&self, mapping: &Mapping) -> bool {
+        self.instances
+            .as_ref()
+            .is_none_or(|names| names.contains(&mapping.primitive))
+    }
+
+    fn is_instance_specific(&self) -> bool {
+        self.instances.is_some()
+    }
+}
+
 struct Definition {
     path: Path,
     float: bool,
     family: Vec<Mapping>,
     module: ItemMod,
-    methods: Vec<ImplItemFn>,
+    methods: Vec<ExportedMethod>,
     traits: Vec<Path>,
     exported_impls: Vec<ItemImpl>,
 }

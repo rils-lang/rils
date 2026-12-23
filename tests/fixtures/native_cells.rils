@@ -1,6 +1,6 @@
-let text: Cell<string> = Cell::new("first");
-let previous = text.replace("second");
-text.set("third");
+let text: Cell<string> = Cell::new("first".to_string());
+let previous = text.replace("second".to_string());
+text.set("third".to_string());
 let value: RefCell<i32> = RefCell::new(40);
 {
     let first = value.borrow_mut();

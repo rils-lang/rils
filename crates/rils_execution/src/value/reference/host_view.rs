@@ -5,7 +5,7 @@ use super::ReferenceValue;
 use crate::host_value::RilsHostType;
 
 impl ReferenceValue {
-    pub(crate) fn with_host_ref<T: RilsHostType, R>(
+    pub(crate) fn with_host_ref<T: RilsHostType + ?Sized, R>(
         &self,
         callback: impl FnOnce(&T) -> R,
     ) -> Result<R, String> {
@@ -15,7 +15,7 @@ impl ReferenceValue {
         )
     }
 
-    fn with_host_ref_inner<T: RilsHostType, R>(
+    fn with_host_ref_inner<T: RilsHostType + ?Sized, R>(
         &self,
         callback: impl FnOnce(&T) -> R,
         visited: &mut std::collections::HashSet<*const ReferenceValue>,
@@ -39,6 +39,7 @@ impl ReferenceValue {
             }
             Read::View(view) => T::with_composed_ref(view, callback),
             Read::Leaf(leaf) => T::with_leaf_ref(&leaf, callback),
+            Read::Str(text) => T::with_str_slice(text, callback),
             Read::Host(object) => Err(format!(
                 "host object {} has no registered Rust borrow view",
                 object.type_definition.name

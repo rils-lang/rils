@@ -27,15 +27,34 @@ pub(super) enum CopyDeclaration {
     Instances(HashSet<Type>),
 }
 impl CopyDeclaration {
-    fn new(policy: &CopyPolicy, nominal: bool, name: &str) -> Self {
+    fn new(
+        policy: &CopyPolicy,
+        nominal: bool,
+        name: &str,
+        shared_resolvers: &mut Vec<(
+            *const std::cell::RefCell<DeclarationTypeResolver>,
+            Rc<DeclarationTypeResolver>,
+        )>,
+    ) -> Self {
         match policy {
             CopyPolicy::Nominal => Self::Fixed(nominal),
             CopyPolicy::Declared(declarations) => {
-                let declarations = declarations.borrow();
-                if declarations.declares_trait(name, "Copy") {
-                    Self::Declared(Rc::new(declarations.clone()))
+                let ptr = Rc::as_ptr(declarations);
+                if let Some((_, shared)) = shared_resolvers.iter().find(|(p, _)| *p == ptr) {
+                    if shared.declares_trait(name, "Copy") {
+                        Self::Declared(Rc::clone(shared))
+                    } else {
+                        Self::Fixed(false)
+                    }
                 } else {
-                    Self::Fixed(false)
+                    let borrowed = declarations.borrow();
+                    if borrowed.declares_trait(name, "Copy") {
+                        let shared = Rc::new(borrowed.clone());
+                        shared_resolvers.push((ptr, Rc::clone(&shared)));
+                        Self::Declared(shared)
+                    } else {
+                        Self::Fixed(false)
+                    }
                 }
             }
             CopyPolicy::Instances(instances) if instances.is_empty() => Self::Fixed(false),
@@ -60,7 +79,13 @@ pub(super) struct StructDeclaration {
     pub copy: CopyDeclaration,
 }
 impl StructDeclaration {
-    pub fn new(definition: &StructType) -> Self {
+    pub fn new(
+        definition: &StructType,
+        shared_resolvers: &mut Vec<(
+            *const std::cell::RefCell<DeclarationTypeResolver>,
+            Rc<DeclarationTypeResolver>,
+        )>,
+    ) -> Self {
         Self {
             name: definition.name.clone(),
             parameters: definition
@@ -71,16 +96,21 @@ impl StructDeclaration {
             fields: definition
                 .fields
                 .iter()
-                .map(|f| (f.name.clone(), f.type_annotation.clone()))
+                .map(|f| (field_name(f), f.type_annotation.clone()))
                 .collect(),
             opaque: definition.opaque_native,
             copy: CopyDeclaration::new(
                 &definition.copy_policy.borrow(),
                 definition.implemented_traits.borrow().contains("Copy"),
                 &definition.name,
+                shared_resolvers,
             ),
         }
     }
+}
+
+fn field_name(field: &crate::ast::NamedField) -> String {
+    field.name.clone()
 }
 
 #[derive(Clone, PartialEq)]
@@ -97,7 +127,13 @@ pub(super) struct EnumDeclaration {
     pub copy: CopyDeclaration,
 }
 impl EnumDeclaration {
-    pub fn new(definition: &EnumType) -> Self {
+    pub fn new(
+        definition: &EnumType,
+        shared_resolvers: &mut Vec<(
+            *const std::cell::RefCell<DeclarationTypeResolver>,
+            Rc<DeclarationTypeResolver>,
+        )>,
+    ) -> Self {
         Self {
             name: definition.name.clone(),
             parameters: definition
@@ -128,6 +164,7 @@ impl EnumDeclaration {
                 &definition.copy_policy.borrow(),
                 definition.implemented_traits.borrow().contains("Copy"),
                 &definition.name,
+                shared_resolvers,
             ),
         }
     }

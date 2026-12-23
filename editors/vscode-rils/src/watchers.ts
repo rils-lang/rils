@@ -25,7 +25,7 @@ export function watchManifests(context: vscode.ExtensionContext, client: Languag
     for (const watcher of watchers) watcher.dispose();
     watchers = [];
     for (const folder of vscode.workspace.workspaceFolders ?? []) {
-      watch(new vscode.RelativePattern(folder, "**/*.rilhm"));
+      watch(new vscode.RelativePattern(folder, "**/*.rilshm"));
       watch(new vscode.RelativePattern(folder, "**/rils.toml"));
     }
     // Explicit overrides can live outside all workspace folders.

@@ -1,0 +1,5 @@
+fn check() -> string {
+    let b = Box::new("hello".to_string());
+    *b
+}
+check()

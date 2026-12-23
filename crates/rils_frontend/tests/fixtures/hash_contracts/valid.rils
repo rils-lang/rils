@@ -15,6 +15,6 @@ let unused: HashMap<f64, i32> = HashMap::new();
 let mut map: Scores<model::Key> = Scores::new();
 put(&mut map, model::Key { value: 1 });
 let mut set: HashSet<(i32, Option<string>)> = HashSet::new();
-set.insert((1, Some("key")));
-let query = (1, Some("key"));
+set.insert((1, Some("key".to_string())));
+let query = (1, Some("key".to_string()));
 empty(&unused) && user.value == 1.5 && contains(&set, &query)

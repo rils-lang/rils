@@ -2,7 +2,7 @@ use super::*;
 
 mod bound_members;
 mod contextual_callable;
-mod control;
+pub(super) mod control;
 mod member;
 mod values;
 
@@ -32,6 +32,65 @@ impl Interpreter {
         environment: EnvironmentRef,
     ) -> Result<Value, RuntimeError> {
         self.tick(expression.span())?;
+        if let Some(mutable) = self
+            .semantic_expression_ids
+            .as_ref()
+            .and_then(|ids| ids.get(expression))
+            .and_then(|id| self.typeck_results.as_ref()?.implicit_reborrow(id))
+        {
+            if self.is_storage_place_root(expression, &environment) {
+                return self
+                    .resolve_deref_operand(
+                        expression,
+                        &environment,
+                        expression.span(),
+                        false,
+                        mutable,
+                    )?
+                    .borrow(mutable, expression.span());
+            }
+            let value = self.evaluate_raw(expression, environment)?;
+            if let Some(reference) = value.as_reference() {
+                let reborrowed = reference
+                    .reborrow(mutable)
+                    .map_err(|message| RuntimeError::new(message, expression.span()))?;
+                return Ok(Value::from_reference(Rc::new(reborrowed)));
+            }
+            return Ok(value);
+        }
+        self.evaluate_raw(expression, environment)
+    }
+
+    fn is_storage_place_root(&self, expression: &Expr, environment: &EnvironmentRef) -> bool {
+        let mut current = expression;
+        loop {
+            match current {
+                Expr::Member { object, .. } | Expr::Index { object, .. } => current = object,
+                Expr::Unary {
+                    operator: UnaryOp::Dereference,
+                    operand,
+                    ..
+                } => current = operand,
+                Expr::Variable { name, .. } => {
+                    let env = environment.borrow();
+                    return env.slot(name).is_some() || env.guard_ref(name).is_some();
+                }
+                Expr::Path { segments, .. } => {
+                    return environment
+                        .borrow()
+                        .data_owner(&segments.join("::"))
+                        .is_some();
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn evaluate_raw(
+        &mut self,
+        expression: &Expr,
+        environment: EnvironmentRef,
+    ) -> Result<Value, RuntimeError> {
         let constructs_storage = matches!(
             expression,
             Expr::Call { .. }
@@ -41,6 +100,7 @@ impl Interpreter {
                 | Expr::Tuple { .. }
                 | Expr::Array { .. }
                 | Expr::If { .. }
+                | Expr::IfLet { .. }
                 | Expr::Match { .. }
                 | Expr::Block(_)
         );
@@ -49,6 +109,7 @@ impl Interpreter {
         let value = match expression {
             Expr::Call { .. }
             | Expr::If { .. }
+            | Expr::IfLet { .. }
             | Expr::Match { .. }
             | Expr::Block(_)
             | Expr::Try { .. } => self.evaluate_control(expression, environment),
@@ -126,9 +187,7 @@ impl Interpreter {
                         })?,
                     )),
                     Literal::Float(value) => Value::from(rils_execution::value::native_f64(*value)),
-                    Literal::String(value) => {
-                        Value::from(rils_execution::value::native_string(value.clone()))
-                    }
+                    Literal::String(value) => Value::from_static_str(value.as_str()),
                 })
             }
             Expr::Tuple { .. } | Expr::Array { .. } => {
@@ -137,14 +196,24 @@ impl Interpreter {
             Expr::Try { .. } => self.evaluate_control(expression, environment),
             Expr::Variable { name, span } => take_variable(&environment, name, *span),
             Expr::Path { segments, span } | Expr::GenericPath { segments, span, .. } => {
-                let concrete_owner = if let Expr::GenericPath { arguments, .. } = expression
+                let concrete_owner = if let Expr::GenericPath {
+                    owner_arguments, ..
+                } = expression
+                    && !owner_arguments.is_empty()
                     && let Some((member, owner)) = segments.split_last()
                     && !owner.is_empty()
                 {
-                    let target = environment.borrow().resolve_declaration_type(&Type::Named {
+                    let raw_owner = Type::Named {
                         name: owner.join("::"),
-                        arguments: arguments.clone(),
-                    });
+                        arguments: owner_arguments.clone(),
+                    };
+                    if let Some(path) = environment.borrow().inaccessible_type(&raw_owner) {
+                        return Err(RuntimeError::new(
+                            format!("type path `{path}` is private"),
+                            *span,
+                        ));
+                    }
+                    let target = environment.borrow().resolve_declaration_type(&raw_owner);
                     let declared_owner = matches!(&target, Type::Named { name, .. }
                         if environment.borrow().is_declared_type(name))
                         || rils_frontend::standard_library::builtin_type_arguments(&target)
@@ -153,20 +222,40 @@ impl Interpreter {
                 } else {
                     None
                 };
-                let value = if let Some((target, member)) = concrete_owner {
-                    super::call::path::resolve_bound_type_path(
-                        &target,
-                        member,
-                        &environment,
-                        *span,
-                    )?
+                let value = if let Some((target, member)) = concrete_owner.as_ref() {
+                    super::call::path::resolve_bound_type_path(target, member, &environment, *span)?
                 } else {
                     self.resolve_path(segments, &environment, *span)?
                 };
-                if let Expr::GenericPath { arguments, .. } = expression
+                if let Expr::GenericPath {
+                    owner_arguments,
+                    arguments,
+                    ..
+                } = expression
                     && let Some(function) = value.as_callable::<UserFunction>()
                 {
-                    return self.specialize_user_function(function, arguments, &environment, *span);
+                    let owner_target = match concrete_owner {
+                        Some((target, _)) => Some(target),
+                        None if !owner_arguments.is_empty() => {
+                            let (_, owner) = segments.split_last().expect("generic path owner");
+                            Some(expand_source_type(
+                                &Type::Named {
+                                    name: owner.join("::"),
+                                    arguments: owner_arguments.clone(),
+                                },
+                                &environment,
+                                *span,
+                            )?)
+                        }
+                        None => None,
+                    };
+                    return self.specialize_user_function(
+                        function,
+                        owner_target.as_ref(),
+                        arguments,
+                        &environment,
+                        *span,
+                    );
                 }
                 Ok(value)
             }
@@ -184,14 +273,49 @@ impl Interpreter {
                 &environment,
                 *span,
             ),
-            Expr::Member { object, name, span } => {
+            Expr::Member {
+                object,
+                name,
+                arguments,
+                span,
+            } => {
                 let field = self.field_access(expression, name);
-                if field.declared.is_some() {
+                let value = if field.declared.is_some() {
                     let owner = self.value_place(object, &environment, *span)?;
-                    self.read_field(owner, &field, &environment, *span)
+                    let owner = self.peel_place_deref_traits(
+                        owner,
+                        false,
+                        |ty| {
+                            let env = environment.borrow();
+                            let decls = env.declaration_types();
+                            !decls.has_direct_field(ty, name) && decls.deref_step(ty).is_some()
+                        },
+                        &environment,
+                        *span,
+                    )?;
+                    self.read_field(owner, &field, &environment, *span)?
                 } else {
-                    self.evaluate_member(object, &field, *span, environment)
+                    self.evaluate_member(object, &field, *span, environment.clone())?
+                };
+                if !arguments.is_empty()
+                    && let Some(bound) = value.as_callable::<crate::value::BoundMethod>()
+                {
+                    let specialized = self.specialize_user_function(
+                        bound.function.clone(),
+                        None,
+                        arguments,
+                        &environment,
+                        *span,
+                    )?;
+                    let function = specialized
+                        .into_callable::<UserFunction>()
+                        .expect("specialized user function");
+                    return Ok(Value::from_callable(Rc::new(BoundMethod {
+                        receiver: bound.receiver.clone(),
+                        function,
+                    })));
                 }
+                Ok(value)
             }
             Expr::Index { span, .. } => {
                 let place = self.value_place(expression, &environment, *span)?;
@@ -214,7 +338,7 @@ impl Interpreter {
                 span,
             } => {
                 let value = self.evaluate(value, environment.clone())?;
-                let place = self.resolve_place(target, &environment, *span)?;
+                let place = self.resolve_place_for_write(target, &environment, *span)?;
                 place.assign(value, *span)?;
                 Ok(Value::from(rils_execution::value::native_unit()))
             }
@@ -223,7 +347,7 @@ impl Interpreter {
                 target,
                 span,
             } => self
-                .resolve_place(target, &environment, *span)?
+                .resolve_place_with_mutability(target, &environment, *span, !*mutable, *mutable)?
                 .borrow(*mutable, *span),
             Expr::Unary {
                 operator,
@@ -232,7 +356,13 @@ impl Interpreter {
             } => {
                 if *operator == UnaryOp::Dereference {
                     return self
-                        .resolve_place(expression, &environment, *span)?
+                        .resolve_place_with_mutability(
+                            expression,
+                            &environment,
+                            *span,
+                            true,
+                            false,
+                        )?
                         .read(*span);
                 }
                 let value = self.evaluate(operand, environment.clone())?;
@@ -313,10 +443,14 @@ impl Interpreter {
                 }
                 let left = self.evaluate(left, environment.clone())?;
                 let right = self.evaluate(right, environment.clone())?;
+                let is_shift = matches!(operator, BinaryOp::ShiftLeft | BinaryOp::ShiftRight);
                 if let Some((trait_name, method)) =
                     rils_builtins::binary_operator_contract(*operator)
                     && !Type::of_value(&left).is_some_and(|ty| {
-                        ty.is_numeric() && Type::of_value(&right).as_ref() == Some(&ty)
+                        ty.is_numeric()
+                            && Type::of_value(&right).as_ref() == Some(&ty)
+                            && (!is_shift
+                                || ty == Type::Integer(rils_frontend::types::IntegerType::U32))
                     })
                     && let Some(rhs) = Type::of_value(&right)
                 {
@@ -363,26 +497,25 @@ impl Interpreter {
                     .syntax_constructor("range", vec![start, end])
                     .map_err(|message| RuntimeError::new(message, *span))
             }
-            Expr::Call { .. } | Expr::If { .. } | Expr::Match { .. } | Expr::Block(_) => {
-                self.evaluate_control(expression, environment)
-            }
+            Expr::Closure { .. } => self.evaluate_closure(expression, environment),
+            Expr::Call { .. }
+            | Expr::If { .. }
+            | Expr::IfLet { .. }
+            | Expr::Match { .. }
+            | Expr::Block(_) => self.evaluate_control(expression, environment),
         }
     }
 
-    pub(super) fn flow_value(&mut self, flow: Flow) -> Value {
+    pub(super) fn flow_value(&mut self, flow: Flow, span: Span) -> Result<Value, RuntimeError> {
         match flow {
-            Flow::Value(value) => value,
+            Flow::Value(value) => Ok(value),
             Flow::Return(value) => {
-                self.pending_return = Some(value.clone());
-                value
+                self.pending_return = Some(value);
+                Err(RuntimeError::new(CONTROL_FLOW_SIGNAL, span))
             }
-            Flow::Break(value) => {
-                self.pending_loop_flow = Some(Flow::Break(value.clone()));
-                value
-            }
-            Flow::Continue => {
-                self.pending_loop_flow = Some(Flow::Continue);
-                Value::from(rils_execution::value::native_unit())
+            flow @ (Flow::Break(_) | Flow::Continue) => {
+                self.pending_loop_flow = Some(flow);
+                Err(RuntimeError::new(CONTROL_FLOW_SIGNAL, span))
             }
         }
     }
@@ -429,6 +562,11 @@ pub(super) fn take_variable(
     name: &str,
     span: Span,
 ) -> Result<Value, RuntimeError> {
+    if let Some(reference) = environment.borrow().guard_ref(name) {
+        return reference
+            .read()
+            .map_err(|message| RuntimeError::new(message, span));
+    }
     environment.borrow().take(name).map_err(|error| {
         let message = match error {
             AccessError::Undefined => format!("undefined variable `{name}`"),

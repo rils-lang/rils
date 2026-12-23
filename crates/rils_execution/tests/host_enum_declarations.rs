@@ -56,8 +56,7 @@ fn equivalent_host_enum_contracts_keep_the_installed_declaration_and_local_trait
         let Value::Dynamic(object) = codec.from_native(bytes).unwrap() else {
             panic!("native host enum");
         };
-        let Some(rils_execution::declaration::Declaration::EnumType(restored)) =
-            definition(&object)
+        let Some(rils_execution::value::Declaration::EnumType(restored)) = definition(&object)
         else {
             panic!("host declaration");
         };

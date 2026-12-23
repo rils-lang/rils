@@ -16,6 +16,13 @@ pub trait SetSearch<Q> {
     fn contains(&self, value: &Q, policy: KeyPolicy) -> Self::SearchOutput;
 }
 
+pub trait SetGet<Q> {
+    type GetOutput<'a>
+    where
+        Self: 'a;
+    fn get(&self, value: &Q, policy: KeyPolicy) -> Self::GetOutput<'_>;
+}
+
 pub trait SetRelations {
     type RelationOutput;
     fn is_subset(&self, other: &Self, policy: KeyPolicy) -> Self::RelationOutput;
@@ -67,6 +74,24 @@ pub trait MapSearch<Q> {
     fn contains_key(&self, key: &Q, policy: KeyPolicy) -> Self::SearchOutput;
 }
 
+pub trait MapGet<Q> {
+    type GetOutput<'a>
+    where
+        Self: 'a;
+    type GetKeyValueOutput<'a>
+    where
+        Self: 'a;
+    fn get(&self, key: &Q, policy: KeyPolicy) -> Self::GetOutput<'_>;
+    fn get_key_value(&self, key: &Q, policy: KeyPolicy) -> Self::GetKeyValueOutput<'_>;
+}
+
+pub trait MapGetMut<Q> {
+    type GetMutOutput<'a>
+    where
+        Self: 'a;
+    fn get_mut(&mut self, key: &Q, policy: KeyPolicy) -> Self::GetMutOutput<'_>;
+}
+
 pub trait MapClone<Q> {
     type CloneOutput;
     fn get_cloned(&self, key: &Q, policy: KeyPolicy) -> Self::CloneOutput;
@@ -86,4 +111,20 @@ pub trait MapBoundary {
 pub trait MapValues {
     type ValuesOutput;
     fn values_cloned(&self) -> Self::ValuesOutput;
+}
+
+pub trait SequencePopBoundary {
+    type PopBoundaryOutput;
+    fn pop_first(&mut self) -> Self::PopBoundaryOutput;
+    fn pop_last(&mut self) -> Self::PopBoundaryOutput;
+}
+
+pub trait MapRetain<F> {
+    type RetainOutput;
+    fn retain(&mut self, predicate: F) -> Self::RetainOutput;
+}
+
+pub trait SequenceRetain<F> {
+    type RetainOutput;
+    fn retain(&mut self, predicate: F) -> Self::RetainOutput;
 }

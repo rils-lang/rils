@@ -1,0 +1,21 @@
+fn recurse_with_big_frame(depth: i32, acc: &mut i64, side: &mut i64) -> i64 {
+    let mut pad: [i64; 128] = [depth as i64; 128];
+    pad[0] = pad[0] + 1i64;
+    if depth <= 0 {
+        *acc = *acc + pad[0] + pad[127];
+        *side = *side + 7i64;
+        return *acc;
+    }
+    let inner = recurse_with_big_frame(depth - 1, acc, side);
+    *acc = *acc + pad[127];
+    inner + pad[0]
+}
+
+fn run() -> i64 {
+    let mut root_acc = 10i64;
+    let mut root_side = 5i64;
+    let sum = recurse_with_big_frame(96, &mut root_acc, &mut root_side);
+    sum + root_acc + root_side
+}
+
+run()

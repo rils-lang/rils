@@ -134,8 +134,24 @@ impl StorageSlot {
         self.value.take().ok_or(AccessError::Moved)
     }
 
+    /// Unconditionally extracts the stored value when dismantling a temporary bridge slot.
+    #[inline]
+    pub fn into_inner_value(self) -> Option<Value> {
+        self.value
+    }
+
+    /// Returns a raw reference to the stored value without traversing children.
+    #[inline]
+    pub fn peek_raw(&self) -> Option<&Value> {
+        self.value.as_ref()
+    }
+
     pub fn is_mutable(&self) -> bool {
         self.mutable
+    }
+
+    pub fn is_local(&self) -> bool {
+        self.origin == StorageOrigin::Local
     }
 
     pub fn add_reference(&mut self) {
@@ -198,6 +214,8 @@ impl StorageSlot {
 
 pub struct Environment {
     values: HashMap<String, StorageRef>,
+    guard_refs: HashMap<String, Rc<crate::value::ReferenceValue>>,
+    def_spans: HashMap<crate::source::Span, StorageRef>,
     names: HashMap<String, Declaration>,
     type_bindings: HashMap<String, Type>,
     type_bounds: HashMap<String, Vec<Type>>,
@@ -279,9 +297,19 @@ impl Environment {
         self.declarations.definitions()
     }
 
+    pub fn cached_native_context(&self) -> crate::runtime_builtins::NativeOwnedContext {
+        self.declarations.cached_native_context()
+    }
+
+    pub fn invalidate_layout_cache(&self) {
+        self.declarations.invalidate_layout_cache();
+    }
+
     pub fn global() -> EnvironmentRef {
         Rc::new(RefCell::new(Self {
             values: HashMap::new(),
+            guard_refs: HashMap::new(),
+            def_spans: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
             type_bounds: HashMap::new(),
@@ -300,6 +328,8 @@ impl Environment {
         let declarations = parent.borrow().declarations.clone();
         Rc::new(RefCell::new(Self {
             values: HashMap::new(),
+            guard_refs: HashMap::new(),
+            def_spans: HashMap::new(),
             names: HashMap::new(),
             type_bindings: HashMap::new(),
             type_bounds: HashMap::new(),
@@ -400,7 +430,9 @@ impl Environment {
         self.declarations.copy_policy()
     }
 
-    pub fn declaration_types(&self) -> rils_frontend::semantic::DeclarationTypeResolver {
+    pub fn declaration_types(
+        &self,
+    ) -> std::sync::Arc<rils_frontend::semantic::DeclarationTypeResolver> {
         self.declarations.resolver()
     }
 
@@ -420,6 +452,25 @@ impl Environment {
 
     pub fn inaccessible_type(&self, ty: &Type) -> Option<String> {
         self.declarations.inaccessible_type(ty, &self.module_path)
+    }
+
+    pub fn set_root_boundary(&mut self, boundary: bool) {
+        self.root_boundary = boundary;
+    }
+
+    pub fn is_root_boundary(&self) -> bool {
+        self.root_boundary
+    }
+
+    pub fn global_root(environment: &EnvironmentRef) -> EnvironmentRef {
+        let mut current = environment.clone();
+        loop {
+            let parent = current.borrow().parent.clone();
+            let Some(parent) = parent else {
+                return current;
+            };
+            current = parent;
+        }
     }
 
     pub fn root(environment: &EnvironmentRef) -> EnvironmentRef {
@@ -455,10 +506,10 @@ impl Environment {
             {
                 break scope.module_path.len();
             }
-            if scope.root_boundary {
+            let parent = scope.parent.clone();
+            if scope.root_boundary && scope.module_path.is_empty() {
                 break 0;
             }
-            let parent = scope.parent.clone();
             drop(scope);
             let Some(parent) = parent else {
                 break 0;
@@ -501,9 +552,15 @@ impl Environment {
 
     pub fn parent_module(environment: &EnvironmentRef) -> Option<EnvironmentRef> {
         let current = Self::current_module(environment)?;
+        if current.borrow().root_boundary {
+            return None;
+        }
         let mut candidate = current.borrow().parent.clone();
         while let Some(environment) = candidate {
             if environment.borrow().module {
+                return Some(environment);
+            }
+            if environment.borrow().root_boundary {
                 return Some(environment);
             }
             candidate = environment.borrow().parent.clone();
@@ -558,6 +615,27 @@ impl Environment {
     pub fn define_slot(&mut self, name: String, slot: StorageRef) {
         self.names.remove(&name);
         self.values.insert(name, slot);
+    }
+
+    pub fn record_def_span(&mut self, span: crate::source::Span, name: &str) {
+        if let Some(slot) = self.values.get(name) {
+            self.def_spans.insert(span, slot.clone());
+        }
+    }
+
+    pub fn clear_by_def_span(&self, span: crate::source::Span) -> bool {
+        if let Some(slot) = self.def_spans.get(&span) {
+            if let Ok(mut guard) = slot.try_borrow_mut() {
+                guard.clear();
+            }
+            return true;
+        }
+        if self.root_boundary {
+            return false;
+        }
+        self.parent
+            .as_ref()
+            .is_some_and(|parent| parent.borrow().clear_by_def_span(span))
     }
 
     pub fn module_data_slot(
@@ -623,11 +701,30 @@ impl Environment {
         slot.borrow_mut().take()
     }
 
+    pub fn define_guard_ref(&mut self, name: String, reference: Rc<crate::value::ReferenceValue>) {
+        self.guard_refs.insert(name, reference);
+    }
+
+    pub fn guard_ref(&self, name: &str) -> Option<Rc<crate::value::ReferenceValue>> {
+        if let Some(reference) = self.guard_refs.get(name) {
+            return Some(Rc::clone(reference));
+        }
+        if self.values.contains_key(name) || self.names.contains_key(name) {
+            return None;
+        }
+        self.parent
+            .as_ref()
+            .and_then(|parent| parent.borrow().guard_ref(name))
+    }
+
     pub fn slot(&self, name: &str) -> Option<StorageRef> {
         self.resolve_slot(name).ok()
     }
 
     fn resolve_slot(&self, name: &str) -> Result<StorageRef, AccessError> {
+        if self.guard_refs.contains_key(name) {
+            return Err(AccessError::Undefined);
+        }
         if let Some(slot) = self.values.get(name) {
             return Ok(slot.clone());
         }

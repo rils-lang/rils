@@ -118,6 +118,176 @@ impl Server {
         let declaration = rils_builtins::builtin(&export.canonical_path)?;
         Some((declaration, token.span))
     }
+
+    /// Resolve a module segment in a qualified path or `use` import (for example
+    /// `fs` in `std::fs::read_to_string`, `use std::fs;`, or aliased `fs::read_to_string`).
+    pub(super) fn qualified_module_hover(
+        &self,
+        doc: &Document,
+        offset: usize,
+        allow_standalone: bool,
+    ) -> Option<(Value, Span)> {
+        let (resolved, span) = qualified_module_path_at(doc, offset, allow_standalone)?;
+
+        if !rils_builtins::builtin_module_members(&resolved).is_empty()
+            || rils_builtins::builtin_module_documentation(&resolved).is_some()
+        {
+            let context = resolved
+                .rsplit_once("::")
+                .map(|(parent, _)| parent.to_owned());
+            let name = resolved.rsplit("::").next().unwrap_or(&resolved);
+            let doc_text = rils_builtins::builtin_module_documentation(&resolved).unwrap_or("");
+            return Some((
+                super::navigation::hover_contents(context, &format!("mod {name}"), doc_text),
+                span,
+            ));
+        }
+
+        let host = self.host_for_source(doc.source_id);
+        let host_prefix = format!("{resolved}::");
+        let is_host_module = host
+            .modules()
+            .any(|m| m.name == resolved || m.name.starts_with(&host_prefix))
+            || host.types().any(|t| t.name.starts_with(&host_prefix))
+            || host.functions().any(|f| f.name.starts_with(&host_prefix));
+        if is_host_module {
+            let context = resolved
+                .rsplit_once("::")
+                .map(|(parent, _)| parent.to_owned());
+            let name = resolved.rsplit("::").next().unwrap_or(&resolved);
+            return Some((
+                super::navigation::hover_contents(context, &format!("mod {name}"), ""),
+                span,
+            ));
+        }
+
+        let export = self.resolve_qualified_module_export(doc, offset, &resolved)?;
+        let is_dependency_root = export.module_path.is_empty()
+            && self
+                .project_for_source(doc.source_id)
+                .and_then(|project| self.project_semantics(project))
+                .is_some_and(|index| index.module_graph().is_dependency_package(&export.name));
+        if is_dependency_root {
+            let crate_doc = self
+                .dependency_crate_doc(doc.source_id, &export.name)
+                .unwrap_or_default();
+            return Some((
+                super::navigation::hover_contents(None, &export.name, &crate_doc),
+                span,
+            ));
+        }
+        let context = (!export.module_path.is_empty()).then(|| export.module_path.clone());
+        let module_doc = self.export_doc(doc.source_id, &export).unwrap_or_default();
+        Some((
+            super::navigation::hover_contents(
+                context,
+                &format!("mod {}", export.name),
+                &module_doc,
+            ),
+            span,
+        ))
+    }
+
+    /// Resolve goto-definition for a module segment in a `use` import or qualified path,
+    /// jumping to the target module file (for file modules / dependency roots) or inline `mod`.
+    pub(super) fn qualified_module_definition(
+        &self,
+        doc: &Document,
+        offset: usize,
+        allow_standalone: bool,
+    ) -> Option<Value> {
+        let (resolved, _) = qualified_module_path_at(doc, offset, allow_standalone)?;
+        let export = self.resolve_qualified_module_export(doc, offset, &resolved)?;
+        if let Some(target_module) = export.target_module.as_deref()
+            && let Some(project) = self.project_for_source(doc.source_id)
+            && let Some(index) = self.project_semantics(project)
+            && let Some(source) = index
+                .module_graph()
+                .modules()
+                .find(|module| module.path == target_module)
+                .and_then(|module| module.source)
+            && let Some(target_uri) = self.document_uri_for_source(source)
+        {
+            return Some(json!({
+                "uri": target_uri,
+                "range": {
+                    "start": { "line": 0, "character": 0 },
+                    "end": { "line": 0, "character": 0 }
+                }
+            }));
+        }
+        let span = export.span?;
+        let target_uri = self.document_uri_for_source(span.source)?;
+        let target_doc = self.documents.get(target_uri)?;
+        Some(json!({
+            "uri": target_uri,
+            "range": range(&target_doc.text, span)
+        }))
+    }
+
+    fn resolve_qualified_module_export(
+        &self,
+        doc: &Document,
+        offset: usize,
+        resolved: &str,
+    ) -> Option<rils_frontend::analysis::ExternalModuleExport> {
+        let declarations = self.completion_declarations(doc)?;
+        let file_module = self.document_module(doc.source_id);
+        let module = self
+            .editor_analysis(doc)?
+            .lexical_module(doc.source_id, offset)
+            .unwrap_or(&file_module);
+        let resolved_segments: Vec<String> = resolved.split("::").map(str::to_owned).collect();
+        let export = declarations.resolve_export(module, &resolved_segments)?;
+        (export.kind == SymbolKind::Module).then(|| export.clone())
+    }
+}
+
+fn qualified_module_path_at(
+    doc: &Document,
+    offset: usize,
+    allow_standalone: bool,
+) -> Option<(String, Span)> {
+    use TokenKind as K;
+    let tokens = doc.tokens()?;
+    let mut index = tokens.partition_point(|t| t.span.end <= offset);
+    if !tokens
+        .get(index)
+        .is_some_and(|t| t.span.start <= offset && matches!(t.kind, K::Identifier(_)))
+        && index > 0
+        && tokens[index - 1].span.end == offset
+        && matches!(tokens[index - 1].kind, K::Identifier(_))
+    {
+        index -= 1;
+    }
+    let token = tokens.get(index)?;
+    if token.span.start > offset || !matches!(token.kind, K::Identifier(_)) {
+        return None;
+    }
+    let mut start = index;
+    while start >= 2
+        && tokens[start - 1].kind == K::ColonColon
+        && matches!(
+            tokens[start - 2].kind,
+            K::Identifier(_) | K::Crate | K::Super
+        )
+    {
+        start -= 2;
+    }
+    let has_following_colon = tokens
+        .get(index + 1)
+        .is_some_and(|next| next.kind == K::ColonColon);
+    if start == index && !has_following_colon && !allow_standalone {
+        return None;
+    }
+    let segments: Vec<_> = tokens[start..=index]
+        .iter()
+        .step_by(2)
+        .map(|t| text_at(&doc.text, t.span).to_owned())
+        .collect();
+    let raw_path = segments.join("::");
+    let resolved = resolve_path_alias_at(&doc.text, &raw_path, offset);
+    Some((resolved, token.span))
 }
 
 fn document(path: &str) -> Option<&'static BuiltinDocument> {

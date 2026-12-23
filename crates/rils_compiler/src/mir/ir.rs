@@ -1,26 +1,32 @@
 use crate::{
     ast::{BinaryOp, UnaryOp},
     hir::{
-        FunctionId, HirIteratorMethods, HirLiteral, HirPattern, HirTraitImplementation,
-        HirTypeDefinition, LocalId, TypeId,
+        FieldAccess, FunctionId, HirIteratorMethods, HirLiteral, HirTraitImplementation,
+        HirTypeDefinition, LocalId, NumericUnaryKind, TypeId,
     },
     source::{SourceFile, Span},
-    types::{IntegerType, Type},
+    types::{FloatType, IntegerType, Type},
 };
+
+pub use crate::hir::{FieldAccess as MirFieldAccess, NumericUnaryKind as MirNumericUnaryKind};
 
 pub type BlockId = usize;
 pub type Register = usize;
 pub type ConstantId = usize;
 
+#[derive(Clone)]
 pub struct MirPlace {
     pub local: LocalId,
     pub projections: Vec<MirProjection>,
 }
 
+#[derive(Clone)]
 pub enum MirProjection {
     Field(String),
     RecordField { type_id: TypeId, index: usize },
+    TupleField(usize),
     Index(Register),
+    Deref,
 }
 
 pub struct MirProgram {
@@ -33,6 +39,7 @@ pub struct MirProgram {
     pub entry: FunctionId,
 }
 
+#[derive(Clone)]
 pub struct MirFunction {
     pub capability: rils_frontend::semantic::CallableKind,
     pub parameter_capabilities: Vec<Option<rils_frontend::semantic::CallableKind>>,
@@ -41,31 +48,32 @@ pub struct MirFunction {
     pub blocks: Vec<BasicBlock>,
     pub constants: Vec<HirLiteral>,
     pub register_count: usize,
+    pub register_types: Vec<Type>,
     pub local_count: usize,
     pub local_mutability: Vec<bool>,
+    pub local_types: Vec<Type>,
     pub parameter_count: usize,
-    pub parameter_types: Vec<Option<Type>>,
-    pub return_type: Option<Type>,
+    pub parameter_types: Vec<Type>,
+    pub return_type: Type,
     pub capture_count: usize,
+    pub captured_locals: Vec<LocalId>,
     pub span: Span,
 }
 
+#[derive(Clone)]
 pub struct BasicBlock {
     pub instructions: Vec<SpannedInstruction>,
     pub terminator: Option<SpannedTerminator>,
 }
 
+#[derive(Clone)]
 pub struct SpannedInstruction {
     pub instruction: MirInstruction,
     pub span: Span,
 }
 
+#[derive(Clone)]
 pub enum MirInstruction {
-    ApplyStorage {
-        destination: Register,
-        source: Register,
-        expected: Type,
-    },
     LoadConstant {
         destination: Register,
         constant: ConstantId,
@@ -85,6 +93,15 @@ pub enum MirInstruction {
         mutable: bool,
     },
     Reborrow {
+        destination: Register,
+        source: Register,
+        mutable: bool,
+    },
+    CoerceStr {
+        destination: Register,
+        source: Register,
+    },
+    CoerceSlice {
         destination: Register,
         source: Register,
         mutable: bool,
@@ -114,10 +131,12 @@ pub enum MirInstruction {
         module_slot: Option<usize>,
         local: LocalId,
         source: Register,
-        type_annotation: Option<Type>,
     },
     DropLocal {
         local: LocalId,
+    },
+    DropRegister {
+        register: Register,
     },
     BorrowLocal {
         destination: Register,
@@ -150,18 +169,21 @@ pub enum MirInstruction {
         destination: Register,
         source: Register,
     },
-    Move {
-        destination: Register,
-        source: Register,
-    },
     Unary {
         destination: Register,
         operator: UnaryOp,
         operand: Register,
     },
+    NumericUnary {
+        destination: Register,
+        operator: UnaryOp,
+        operand: Register,
+        kind: NumericUnaryKind,
+    },
     Cast {
         destination: Register,
         source: Register,
+        from: IntegerType,
         target: IntegerType,
     },
     Binary {
@@ -169,7 +191,20 @@ pub enum MirInstruction {
         left: Register,
         operator: BinaryOp,
         right: Register,
-        integer: Option<IntegerType>,
+    },
+    IntegerBinary {
+        destination: Register,
+        left: Register,
+        operator: BinaryOp,
+        right: Register,
+        integer: IntegerType,
+    },
+    FloatBinary {
+        destination: Register,
+        left: Register,
+        operator: BinaryOp,
+        right: Register,
+        float: FloatType,
     },
     Call {
         destination: Register,
@@ -191,7 +226,8 @@ pub enum MirInstruction {
     CallNative {
         destination: Register,
         symbol: String,
-        return_type: Option<crate::types::Type>,
+        parameter_types: Vec<Type>,
+        return_type: Type,
         arguments: Vec<Register>,
     },
     ConstructRecord {
@@ -258,24 +294,45 @@ pub enum MirInstruction {
         destination: Register,
         source: Register,
     },
-    MatchPattern {
+    ReadTag {
         destination: Register,
         source: Register,
-        pattern: HirPattern,
+        type_id: TypeId,
+    },
+    ProjectField {
+        destination: Register,
+        source: Register,
+        type_id: TypeId,
+        variant: Option<usize>,
+        field: usize,
+        access: FieldAccess,
+    },
+    ProjectElement {
+        destination: Register,
+        source: Register,
+        index: usize,
+        access: FieldAccess,
     },
 }
 
+#[derive(Clone)]
 pub struct SpannedTerminator {
     pub terminator: MirTerminator,
     pub span: Span,
 }
 
+#[derive(Clone)]
 pub enum MirTerminator {
     Goto(BlockId),
     Branch {
         condition: Register,
         then_block: BlockId,
         else_block: BlockId,
+    },
+    SwitchTag {
+        tag: Register,
+        targets: Vec<(u32, BlockId)>,
+        default: BlockId,
     },
     IteratorNext {
         iterator: Register,

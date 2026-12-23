@@ -12,16 +12,16 @@
 | [可运行示例](../examples/README.md) | 按主题组织的脚本示例 |
 | [项目模型](project.md) | `rils.toml`、入口与模块加载 |
 | [依赖与打包](project-dependencies-and-packaging.md) | 包依赖、prelude 与编译产物 |
-| [Analyzer 与编辑器](analyzer.md) | 工作区分析、标准库声明包与编辑器能力 |
+| [Analyzer 与编辑器](analyzer.md) | 工作区分析、内建虚拟文档与编辑器能力 |
 
 ## 嵌入宿主
 
 | 主题 | 内容 |
 | --- | --- |
-| [Rust 嵌入](rust-embedding.md) | 求值、编译、结果访问、执行限制与宿主扩展 |
-| [C API 与 C#](capi/README.md) | C ABI、句柄、绑定与托管接口 |
-| [Host Manifest](capi/host-manifest.md) | 宿主类型、方法和能力契约 |
-| [Unity 集成](unity-interoperability.md) | 独立 Unity 包、生命周期与跨语言边界 |
+| [Rust 嵌入](rust-embedding.md) | 求值、编译、结果访问、执行限制与强类型宿主扩展 |
+| [Host Manifest](host-manifest.md) | 宿主类型、方法和能力契约的二进制与交换格式 |
+
+独立仓库维护的生态组件与宿主集成见 [rils-up](https://github.com/rils-lang/rils-up)（工具链管理器）、[rils-capi](https://github.com/rils-lang/rils-capi)（C ABI 与 C# 绑定）和 [RilsForUnity](https://github.com/rils-lang/RilsForUnity)（Unity 集成）。
 
 ## 实现与维护
 
@@ -36,7 +36,9 @@
 | [文档维护](documentation.md) | README、专题、变更记录与待办的分工 |
 | [发布与分支流程](release-process.md) | 小任务收尾、分支合入与发布验证 |
 
-标准库扩展细节继续放在其所属 crate 的文档中：
+标准库与宿主派生宏扩展细节继续放在其所属 crate 的文档中：
 [标准库声明](../crates/rils_stdlib/README.md)、
 [声明宏](../crates/rils_stdlib_macros/README.md)、
-[原生值与布局](../crates/rils_value/README.md)。
+[内建目录](../crates/rils_builtins/README.md)、
+[原生值与布局](../crates/rils_value/README.md)、
+[宿主派生宏](../crates/rils_host_macros/README.md)。

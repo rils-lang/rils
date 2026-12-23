@@ -79,8 +79,8 @@ pub fn bind_payload(value: &Value, expected: Branch) -> Result<Value, String> {
     }
 }
 
-/// `?` consumes only Ok. Err keeps the original storage until the caller's
-/// return declaration supplies the destination's complete generic arguments.
+/// `?` consumes only Ok/Some. Err/None keeps the original storage until the
+/// caller's return declaration supplies the destination's complete generic arguments.
 pub fn try_result(
     value: Value,
     structs: &[Rc<StructType>],
@@ -97,4 +97,30 @@ pub fn try_result(
         }
     }
     super::dynamic_result::take_owned_with_definitions(value, structs, enums)
+}
+
+/// `?` consumes `Result::Ok` or `Option::Some`, returning `Ok(inner)`, and
+/// returns `Err(carrier)` for `Result::Err` or `Option::None` so the enclosing
+/// function can propagate it into its return type.
+pub fn try_operand(
+    value: Value,
+    structs: &[Rc<StructType>],
+    enums: &[Rc<EnumType>],
+) -> Result<Result<Value, Value>, String> {
+    match branch(&value)? {
+        Some(Branch::Err | Branch::None) => Ok(Err(value)),
+        Some(Branch::Ok) => {
+            super::dynamic_result::take_owned_with_definitions(value, structs, enums)
+        }
+        Some(Branch::Some) => {
+            match super::dynamic_option::take_owned_with_definitions(value, structs, enums)? {
+                Some(item) => Ok(Ok(item)),
+                None => Err("Option::Some had no payload".into()),
+            }
+        }
+        _ => Err(format!(
+            "the `?` operator can only be applied to `Result` or `Option`, found {}",
+            value.type_name()
+        )),
+    }
 }

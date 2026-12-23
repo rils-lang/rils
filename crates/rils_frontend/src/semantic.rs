@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
-    BodyId, DefId, ExprId, ImplId, SourceId, Span, Type,
+    BodyId, DefId, ExprId, ImplId, PatternId, SourceId, Span, Type,
     analysis::SymbolOccurrence,
     ast::{Expr, Program, Stmt},
     types::FunctionSignature,
@@ -15,10 +15,10 @@ pub use capabilities::{
 mod calls;
 mod patterns;
 pub(crate) use calls::{resolve_program_calls, resolve_project_calls};
-pub use patterns::{MatchPattern, ResolvedPattern, VariantId};
+pub use patterns::{MatchPattern, ResolvedBinding, ResolvedPattern, VariantId, split_rest};
 mod declaration_types;
 use callable_lookup::*;
-pub(crate) use declaration_types::associated_signature_bindings;
+pub(crate) use declaration_types::{ImplMatcher, associated_signature_bindings, resolve_impl_self};
 mod documents;
 mod expression_ids;
 mod function_references;
@@ -26,7 +26,7 @@ pub(crate) use function_references::FunctionReferences;
 pub(crate) use function_references::callee_span;
 use function_references::{callee_definition, lexical_callee_definition};
 mod syntax_ids;
-mod visit;
+pub(crate) mod visit;
 
 pub use declaration_types::{
     DeclarationTypeResolver, SourceMethodId, TraitObligation, requires_storage_declaration,
@@ -76,6 +76,7 @@ pub struct DefinitionData {
 pub struct DefMap {
     definitions: HashMap<DefId, DefinitionData>,
     resolutions: HashMap<Span, DefId>,
+    methods: HashMap<SourceMethodId, DefId>,
     external_functions: HashMap<Span, crate::analysis::ExternalFunction>,
     bodies: HashMap<Span, BodyId>,
     definition_bodies: HashMap<DefId, BodyId>,
@@ -121,6 +122,9 @@ impl DefMap {
                 .resolutions
                 .insert(symbol.span, symbol.definition_id.unwrap_or(id));
         }
+        for (method, definition) in owners.methods {
+            result.methods.insert(method, definition);
+        }
         for (definition, body_span) in owners.bodies {
             let body = BodyId(definition);
             result.bodies.insert(body_span, body);
@@ -138,6 +142,10 @@ impl DefMap {
 
     pub fn resolution(&self, span: Span) -> Option<DefId> {
         self.resolutions.get(&span).copied()
+    }
+
+    pub fn method_resolution(&self, method: &SourceMethodId) -> Option<DefId> {
+        self.methods.get(method).copied()
     }
 
     pub fn external_function(&self, span: Span) -> Option<&crate::analysis::ExternalFunction> {
@@ -171,6 +179,7 @@ impl DefMap {
     pub(crate) fn extend(&mut self, other: Self) {
         self.definitions.extend(other.definitions);
         self.resolutions.extend(other.resolutions);
+        self.methods.extend(other.methods);
         self.external_functions.extend(other.external_functions);
         self.bodies.extend(other.bodies);
         self.definition_bodies.extend(other.definition_bodies);
@@ -180,12 +189,17 @@ impl DefMap {
 
 #[derive(Default)]
 pub(crate) struct SemanticOwnerIds {
+    methods: Vec<(SourceMethodId, DefId)>,
     bodies: Vec<(DefId, Span)>,
     impls: Vec<(Span, ImplId)>,
     next_impl_by_source: HashMap<SourceId, u32>,
 }
 
 impl SemanticOwnerIds {
+    pub(crate) fn record_method(&mut self, method: SourceMethodId, definition: DefId) {
+        self.methods.push((method, definition));
+    }
+
     pub(crate) fn record_body(&mut self, definition: DefId, span: Span) {
         self.bodies.push((definition, span));
     }
@@ -224,8 +238,9 @@ pub enum ResolvedCall {
     BuiltinImpl {
         implementation: String,
         method: String,
-        receiver: rils_builtins::ReceiverMode,
+        receiver: Option<rils_builtins::ReceiverMode>,
         target: Type,
+        trait_type: Option<Type>,
     },
     TraitDefault {
         trait_name: &'static str,
@@ -287,10 +302,9 @@ pub struct ResolvedField {
 /// inferred types and resolved callees instead of repeating name lookup.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TypeckResults {
-    // An arm's expression ID also identifies its pattern in cloned function bodies.
-    // Only arms with resolved constants or contextual literals need a replacement pattern.
-    pub(crate) resolved_patterns: HashMap<ExprId, std::sync::Arc<crate::ast::Pattern>>,
-    executable_patterns: HashMap<ExprId, std::sync::Arc<ResolvedPattern>>,
+    // Only patterns with resolved constants or contextual literals need a replacement pattern.
+    pub(crate) resolved_patterns: HashMap<PatternId, std::sync::Arc<crate::ast::Pattern>>,
+    executable_patterns: HashMap<PatternId, std::sync::Arc<ResolvedPattern>>,
     pub callable_capabilities: CallableCapabilities,
     pub(crate) function_signatures: HashMap<Span, Type>,
     expression_ids: ExpressionIds,
@@ -298,6 +312,8 @@ pub struct TypeckResults {
     resolved_calls: HashMap<ExprId, ResolvedCall>,
     resolved_values: HashMap<ExprId, DefId>,
     resolved_fields: HashMap<ExprId, ResolvedField>,
+    pub(crate) implicit_reborrows: HashMap<ExprId, bool>,
+    pub(crate) early_drops: HashMap<Span, Vec<Span>>,
 }
 
 impl TypeckResults {
@@ -326,22 +342,22 @@ impl TypeckResults {
         self.expression_types.get(&id)
     }
 
-    pub fn arm_pattern<'a>(
+    pub fn resolved_pattern<'a>(
         &'a self,
-        identities: &ExpressionIdentityMap,
-        arm: &'a crate::ast::MatchArm,
+        identities: &PatternIdentityMap,
+        pattern: &'a crate::ast::Pattern,
     ) -> &'a crate::ast::Pattern {
         if self.resolved_patterns.is_empty() {
-            return &arm.pattern;
+            return pattern;
         }
         identities
-            .get(&arm.expression)
+            .get(pattern)
             .and_then(|id| self.resolved_patterns.get(&id))
-            .map_or(&arm.pattern, std::sync::Arc::as_ref)
+            .map_or(pattern, std::sync::Arc::as_ref)
     }
 
-    pub fn executable_pattern(&self, arm: ExprId) -> Option<&ResolvedPattern> {
-        self.executable_patterns.get(&arm).map(AsRef::as_ref)
+    pub fn executable_pattern(&self, pattern: PatternId) -> Option<&ResolvedPattern> {
+        self.executable_patterns.get(&pattern).map(AsRef::as_ref)
     }
 
     /// Inferred declaration signature keyed by the immutable source body.
@@ -358,7 +374,16 @@ impl TypeckResults {
             .iter()
             .filter_map(|(id, ty)| Some((*id, self.expression_span(*id)?, ty)))
             .filter(|(_, span, _)| span.source == source && span.end == end)
-            .max_by_key(|(_, span, _)| span.start)
+            .max_by_key(|(id, span, ty)| (span.start, **ty != Type::Unknown, *id))
+            .map(|(id, _, ty)| (id, ty))
+    }
+
+    pub fn expression_type_for_span(&self, target: Span) -> Option<(ExprId, &Type)> {
+        self.expression_types
+            .iter()
+            .filter_map(|(id, ty)| Some((*id, self.expression_span(*id)?, ty)))
+            .filter(|(_, span, _)| *span == target)
+            .max_by_key(|(id, _, ty)| (**ty != Type::Unknown, *id))
             .map(|(id, _, ty)| (id, ty))
     }
 
@@ -384,6 +409,18 @@ impl TypeckResults {
 
     pub fn resolved_field(&self, id: ExprId) -> Option<&ResolvedField> {
         self.resolved_fields.get(&id)
+    }
+
+    pub fn implicit_reborrow(&self, id: ExprId) -> Option<bool> {
+        self.implicit_reborrows.get(&id).copied()
+    }
+
+    pub fn early_drops_after(&self, stmt_span: Span) -> &[Span] {
+        self.early_drops.get(&stmt_span).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn has_early_drops(&self) -> bool {
+        !self.early_drops.is_empty()
     }
 
     pub fn resolved_call_containing(
@@ -412,6 +449,8 @@ impl TypeckResults {
         self.resolved_calls.extend(other.resolved_calls);
         self.resolved_values.extend(other.resolved_values);
         self.resolved_fields.extend(other.resolved_fields);
+        self.implicit_reborrows.extend(other.implicit_reborrows);
+        self.early_drops.extend(other.early_drops);
     }
 
     pub(crate) fn resolve_call(&mut self, id: ExprId, call: ResolvedCall) {
@@ -431,7 +470,13 @@ fn qualified_name(namespace: &[String], name: &str) -> String {
     }
 }
 
-fn contextual_name(namespace: &[String], self_type: Option<&str>, name: &str) -> String {
+fn contextual_name(
+    packages: &crate::exports::PackageScopes,
+    namespace: &[String],
+    source: SourceId,
+    self_type: Option<&str>,
+    name: &str,
+) -> String {
     if name == "Self" {
         return self_type.unwrap_or(name).to_owned();
     }
@@ -440,17 +485,33 @@ fn contextual_name(namespace: &[String], self_type: Option<&str>, name: &str) ->
             .map(|self_type| format!("{self_type}::{suffix}"))
             .unwrap_or_else(|| name.to_owned());
     }
-    if let Some(name) = name.strip_prefix("crate::") {
-        return name.to_owned();
+    let pkg_root = packages.package_root_for(namespace, source);
+    if let Some(rest) = name.strip_prefix("crate::") {
+        return if pkg_root.is_empty() {
+            rest.to_owned()
+        } else {
+            format!("{}::{rest}", pkg_root.join("::"))
+        };
     }
-    if let Some(name) = name.strip_prefix("self::") {
-        return qualified_name(namespace, name);
+    if let Some(rest) = name.strip_prefix("self::") {
+        let base = if namespace.is_empty() && !pkg_root.is_empty() {
+            pkg_root.as_slice()
+        } else {
+            namespace
+        };
+        return qualified_name(base, rest);
     }
     if name.starts_with("super::") {
-        let mut parent = namespace.to_vec();
+        let mut parent = if namespace.is_empty() && !pkg_root.is_empty() {
+            pkg_root.clone()
+        } else {
+            namespace.to_vec()
+        };
         let mut remainder = name;
         while let Some(stripped) = remainder.strip_prefix("super::") {
-            parent.pop();
+            if parent.len() > pkg_root.len() {
+                parent.pop();
+            }
             remainder = stripped;
         }
         return qualified_name(&parent, remainder);

@@ -28,6 +28,33 @@ mod mapped {
         }
     }
 
+    #[rils_impl]
+    impl ::core::ops::BitAnd for Bool {
+        type Output = Self;
+        /// Computes the bitwise AND of two booleans without short-circuiting.
+        fn bitand(self, rhs: Self) -> Self {
+            Self(self.0 & rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl ::core::ops::BitOr for Bool {
+        type Output = Self;
+        /// Computes the bitwise OR of two booleans without short-circuiting.
+        fn bitor(self, rhs: Self) -> Self {
+            Self(self.0 | rhs.0)
+        }
+    }
+
+    #[rils_impl]
+    impl ::core::ops::BitXor for Bool {
+        type Output = Self;
+        /// Computes the bitwise XOR of two booleans.
+        fn bitxor(self, rhs: Self) -> Self {
+            Self(self.0 ^ rhs.0)
+        }
+    }
+
     /// A Unicode scalar value.
     #[rils_struct]
     #[rils_impl(Clone, Copy, Eq, PartialEq, PartialOrd, Ord, Hash)]

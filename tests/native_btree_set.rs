@@ -20,7 +20,7 @@ fn assert_both(source: &str, expected: Value) {
 fn typed_btree_sets_use_native_storage_in_both_backends() {
     for source in [
         "let values: BTreeSet<i32> = BTreeSet::new(); values",
-        "let mut values: BTreeSet<string> = BTreeSet::new(); values.insert(\"second\"); values.insert(\"first\"); values",
+        "let mut values: BTreeSet<string> = BTreeSet::new(); values.insert(\"second\".to_string()); values.insert(\"first\".to_string()); values",
     ] {
         assert!(
             matches!(eval_value(source).unwrap(), Value::Dynamic(_)),

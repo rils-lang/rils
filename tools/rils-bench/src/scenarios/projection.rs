@@ -53,8 +53,10 @@ pub(super) fn benchmark(
         },
         case: format!("native-{}-i32-depth-{depth}", storage.name()),
         integer_type: Some("i32"),
+        float_type: None,
         image_bytes: None,
         storage: None,
+        phase_runner: None,
         run: Box::new(move || {
             let mut sum = 0i64;
             let expected = work as i64 * (work as i64 + 1) / 2;

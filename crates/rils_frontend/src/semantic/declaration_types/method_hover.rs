@@ -128,10 +128,9 @@ impl DeclarationTypeResolver {
                 Type::named(builtin_path(rils_builtins::builtin(trait_name)?))
             }
             MethodDispatch::Dot(Some(crate::ResolvedCall::BuiltinImpl {
-                implementation,
-                target,
+                trait_type: Some(trait_type),
                 ..
-            })) => crate::builtin_impl_trait(implementation, target)?,
+            })) => trait_type.clone(),
             MethodDispatch::Dot(_) => {
                 let target = target?;
                 if let Some(selection) = self.inherent_call(target, member, arguments, result) {
@@ -310,7 +309,12 @@ impl DeclarationTypeResolver {
         if let Type::Named { name, .. } = target
             && self.is_declared_type(name)
         {
-            return if name.starts_with("crate::") {
+            return if name.starts_with("crate::")
+                || name
+                    .split("::")
+                    .next()
+                    .is_some_and(|first| self.is_dependency_package(first))
+            {
                 name.clone()
             } else {
                 format!("crate::{name}")

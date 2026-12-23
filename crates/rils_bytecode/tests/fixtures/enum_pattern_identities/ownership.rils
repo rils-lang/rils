@@ -1,6 +1,6 @@
 use core::option::Option::{Some as Present, None as Absent};
 fn take(value: Option<string>) -> string {
-    match value { Present(text) => text, Absent => "empty" }
+    match value { Present(text) => text, Absent => "empty".to_string() }
 }
 fn update() -> i32 {
     let mut value: Option<i32> = Present(1);
@@ -15,9 +15,9 @@ fn from_parameter(value: &Option<string>, fallback: &string) -> &string {
     match value { Present(text) => text, Absent => fallback }
 }
 fn borrowed_result() -> bool {
-    let value: Option<string> = Present("kept");
-    let fallback = "fallback";
+    let value: Option<string> = Present("kept".to_string());
+    let fallback = "fallback".to_string();
     let result = from_parameter(&value, &fallback);
     result.len() == 4
 }
-take(Present("owned")) == "owned" && update() == 42 && nested() && borrowed_result()
+take(Present("owned".to_string())) == "owned" && update() == 42 && nested() && borrowed_result()

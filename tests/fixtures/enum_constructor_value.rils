@@ -1,8 +1,8 @@
 enum Message { Text(string), Pair(i32, string), Empty }
 let make_text = Message::Text;
-let text = make_text("owned");
+let text = make_text("owned".to_string());
 let make_pair = Message::Pair;
-let pair = make_pair(42, "pair");
+let pair = make_pair(42, "pair".to_string());
 let empty = Message::Empty;
 let text_ok = match text { Message::Text(value) => value == "owned", _ => false };
 let pair_ok = match pair { Message::Pair(number, label) => number == 42 && label == "pair", _ => false };

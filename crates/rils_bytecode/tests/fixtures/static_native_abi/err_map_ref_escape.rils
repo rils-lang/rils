@@ -1,0 +1,7 @@
+fn leak() -> HashMap<i32, &mut i32> {
+    let mut inner = 7;
+    let mut map: HashMap<i32, &mut i32> = HashMap::new();
+    map.insert(1, &mut inner);
+    map
+}
+leak()

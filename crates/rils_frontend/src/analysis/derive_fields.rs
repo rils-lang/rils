@@ -78,6 +78,7 @@ pub(super) fn analyze(
                 // concrete instantiations still go through the obligation solver.
                 let assumptions = parameters
                     .iter()
+                    .filter(|parameter| !parameter.is_const)
                     .map(|parameter| {
                         let mut bounds = parameter.bounds.clone();
                         bounds.extend(derive.field_traits.iter().map(|bound| Type::named(*bound)));

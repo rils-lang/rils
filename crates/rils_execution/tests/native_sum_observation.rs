@@ -210,8 +210,7 @@ fn formatting_non_clone_records_and_vectors_reads_original_bytes() {
                     record,
                     vec![
                         DynamicValue::from_rust(probe, Probe(drops.clone())).unwrap(),
-                        DynamicValue::from_rust(string, NativeString::from("owned".to_owned()))
-                            .unwrap(),
+                        DynamicValue::from_rust(string, NativeString::from("owned")).unwrap(),
                     ],
                 )
                 .unwrap(),

@@ -1,22 +1,22 @@
 struct Item { text: string }
 impl Clone for Item {
-    fn clone(&self) -> Self { Item { text: "custom" } }
+    fn clone(&self) -> Self { Item { text: "custom".to_string() } }
 }
 
 fn check() -> bool {
     let mut items = Vec::new();
-    items.push(Item { text: "source" });
+    items.push(Item { text: "source".to_string() });
     let item_copy = items[0].clone();
     let text_copy = items[0].text.clone();
-    let tuple = ("tuple",);
-    let array = ["array"];
+    let tuple = ("tuple".to_string(),);
+    let array = ["array".to_string()];
     let tuple_copy = tuple.0.clone();
     let array_copy = array[0].clone();
     let referenced_copy = {
         let reference = &items;
         reference[0].text.clone()
     };
-    items[0].text = "changed";
+    items[0].text = "changed".to_string();
     item_copy.text == "custom"
         && text_copy == "source"
         && referenced_copy == "source"

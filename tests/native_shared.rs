@@ -37,7 +37,7 @@ fn shared_handles_match_in_interpreter_and_vm() {
 fn shared_handle_can_be_held_by_an_option() {
     for source in [
         "let owner: core::rc::Rc<i32> = core::rc::Rc::new(40); owner",
-        "let owner: core::rc::Rc<string> = core::rc::Rc::new(\"text\"); owner",
+        "let owner: core::rc::Rc<string> = core::rc::Rc::new(\"text\".to_string()); owner",
         "struct Item { value: i32 } let owner: core::rc::Rc<Item> = core::rc::Rc::new(Item { value: 5 }); owner",
     ] {
         assert!(

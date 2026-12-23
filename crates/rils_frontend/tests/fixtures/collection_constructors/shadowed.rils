@@ -1,18 +1,18 @@
 mod model {
     pub struct Vec {}
-    impl Vec { fn new() -> i32 { 1i32 } }
+    impl Vec { pub fn new() -> i32 { 1i32 } }
     pub struct VecDeque {}
-    impl VecDeque { fn new() -> i32 { 2i32 } }
+    impl VecDeque { pub fn new() -> i32 { 2i32 } }
     pub struct BinaryHeap {}
-    impl BinaryHeap { fn new() -> i32 { 3i32 } }
+    impl BinaryHeap { pub fn new() -> i32 { 3i32 } }
     pub struct HashMap {}
-    impl HashMap { fn new() -> i32 { 4i32 } }
+    impl HashMap { pub fn new() -> i32 { 4i32 } }
     pub struct BTreeMap {}
-    impl BTreeMap { fn new() -> i32 { 5i32 } }
+    impl BTreeMap { pub fn new() -> i32 { 5i32 } }
     pub struct HashSet {}
-    impl HashSet { fn new() -> i32 { 6i32 } }
+    impl HashSet { pub fn new() -> i32 { 6i32 } }
     pub struct BTreeSet {}
-    impl BTreeSet { fn new() -> i32 { 7i32 } }
+    impl BTreeSet { pub fn new() -> i32 { 7i32 } }
 }
 mod consumer {
     use crate::model::{Vec, VecDeque, BinaryHeap, HashMap, BTreeMap, HashSet, BTreeSet};

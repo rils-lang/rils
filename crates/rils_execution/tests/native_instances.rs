@@ -439,8 +439,7 @@ fn storage_take_rejects_partial_moves_and_reassignment_keeps_the_descriptor() {
     let Value::Dynamic(object) = &value else {
         panic!("reassignment lost native declaration")
     };
-    let Some(rils_execution::declaration::Declaration::StructType(actual)) = definition(object)
-    else {
+    let Some(rils_execution::value::Declaration::StructType(actual)) = definition(object) else {
         panic!("struct identity")
     };
     assert!(Rc::ptr_eq(&actual, &declarations.structs[1]));
@@ -673,31 +672,43 @@ fn generic_enum_variants_and_nested_sum_sequence_paths_track_partial_moves() {
         "Listed",
         vec![],
         vec![("items", {
-            let array = declarations
-                .context()
-                .construct_array(
-                    &Type::Array {
-                        element: Box::new(item_type.clone()),
-                        length: 1,
-                    },
-                    vec![declarations.owned("listed")],
-                )
-                .unwrap();
             let context = rils_execution::runtime_builtins::NativeOwnedContext {
                 structs: declarations.structs.clone(),
                 enums: declarations.enums.clone(),
                 ..Default::default()
             };
-            rils_execution::runtime_builtins::call_native_owned_symbol(
-                rils_builtins::builtin_member("Vec", "from")
+            let vec_ty = Type::Named {
+                name: "Vec".into(),
+                arguments: vec![item_type.clone()],
+            };
+            let vec_value = rils_execution::runtime_builtins::call_native_constructor_symbol(
+                rils_builtins::builtin_member("Vec", "new")
                     .unwrap()
                     .native_symbol
                     .unwrap(),
-                vec![array],
+                Vec::new(),
+                &context,
+                Some(&vec_ty),
+            )
+            .unwrap()
+            .unwrap();
+            let slot = Rc::new(RefCell::new(
+                rils_execution::environment::StorageSlot::uninitialized(true),
+            ));
+            slot.borrow_mut().initialize(vec_value);
+            let receiver =
+                Value::from_reference(Rc::new(ReferenceValue::new_storage(slot.clone(), true)));
+            rils_execution::runtime_builtins::call_native_owned_symbol(
+                rils_builtins::builtin_member("Vec", "push")
+                    .unwrap()
+                    .native_symbol
+                    .unwrap(),
+                vec![receiver, declarations.owned("listed")],
                 &context,
             )
             .unwrap()
-            .unwrap()
+            .unwrap();
+            slot.borrow_mut().take().unwrap()
         })],
     );
     let nested = place(&listed)
@@ -772,7 +783,7 @@ fn root_references_keep_declarations_and_local_origins() {
     environment.borrow_mut().define("record", value, true, None);
     let storage = environment.borrow().slot("record").unwrap();
     let reference = Rc::new(ReferenceValue::new_storage(storage.clone(), true));
-    let Some(rils_execution::declaration::Declaration::StructType(definition)) =
+    let Some(rils_execution::value::Declaration::StructType(definition)) =
         reference.native_type_definition().unwrap()
     else {
         panic!("native definition")
@@ -926,12 +937,13 @@ fn generic_instance_fields_keep_reference_and_callback_identities() {
         vec![("item", Value::from_reference(reference.clone()))],
     );
     assert!(value.contains_local_reference(&environment));
-    let copied = value.clone_owned().unwrap();
-    drop(value);
-    let Some(extracted) = (place(&copied).field("item").unwrap().take().unwrap()).as_reference()
+    assert!(!value.is_copy());
+    assert!(value.clone_owned().is_err());
+    let Some(extracted) = (place(&value).field("item").unwrap().take().unwrap()).as_reference()
     else {
         panic!("reference")
     };
+    drop(value);
     assert!(Rc::ptr_eq(&extracted, &reference));
     extracted
         .write(Value::from(rils_execution::value::native_i32(42)))
@@ -1029,8 +1041,7 @@ fn native_codec_moves_retain_exact_declarations_and_explicit_copy_policy() {
             let Value::Dynamic(object) = &value else {
                 panic!("native instance");
             };
-            let Some(rils_execution::declaration::Declaration::EnumType(definition)) =
-                definition(object)
+            let Some(rils_execution::value::Declaration::EnumType(definition)) = definition(object)
             else {
                 panic!("retained enum declaration");
             };

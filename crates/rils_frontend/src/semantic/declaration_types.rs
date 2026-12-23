@@ -12,12 +12,15 @@ mod associated_owner;
 mod bound_identity;
 mod bound_projections;
 mod builtin_impls;
+mod cache;
 mod completion;
 mod defaults;
+mod deref;
 mod derived_fields;
 mod functions;
 mod impl_matching;
-pub(crate) use impl_matching::associated_signature_bindings;
+pub(crate) use impl_matching::{ImplMatcher, associated_signature_bindings};
+pub(crate) use receivers::resolve_impl_self;
 mod incremental;
 mod inheritance;
 mod layout_contract;
@@ -89,8 +92,8 @@ pub struct DeclarationTypeResolver {
     type_parameters: HashMap<String, defaults::TypeParameters>,
     exposed_types: HashMap<String, String>,
     aliases: HashMap<String, Alias>,
-    imports: HashMap<String, Vec<(String, String)>>,
-    globs: HashMap<String, Vec<String>>,
+    imports: HashMap<String, Vec<(String, String, Option<String>)>>,
+    globs: HashMap<String, Vec<(String, Option<String>)>>,
     private_paths: HashMap<String, crate::exports::ExportVisibility>,
     data: crate::constant_data::DataDeclarations,
     module_lets: HashMap<String, ModuleLet>,
@@ -113,6 +116,7 @@ pub struct DeclarationTypeResolver {
     host_flags: HashSet<String>,
     symbols: HashMap<String, (crate::Span, crate::analysis::SymbolKind)>,
     external_symbols: HashMap<String, crate::analysis::SymbolKind>,
+    caches: cache::SharedCaches,
 }
 
 impl DeclarationTypeResolver {
@@ -133,27 +137,31 @@ impl DeclarationTypeResolver {
 
     /// Runtime host declarations carry the same identity-token Copy contract.
     pub fn extend_host_type(&mut self, name: &str, copy: bool) {
-        self.types.insert(name.to_owned());
+        let mut changed = self.types.insert(name.to_owned());
         if copy {
-            self.host_types.insert(name.to_owned());
+            changed |= self.host_types.insert(name.to_owned());
+        }
+        if changed {
+            self.invalidate_caches();
         }
     }
     /// Host nominal types use the same canonical identities as source types.
     pub fn extend_host_contract(&mut self, host: &rils_host::HostContract) {
-        self.host_types
-            .extend(host.types().map(|declaration| declaration.name.clone()));
-        self.host_flags.extend(
-            host.types()
-                .filter(|declaration| {
-                    declaration
-                        .enum_definition
-                        .as_ref()
-                        .is_some_and(|definition| definition.flags)
-                })
-                .map(|declaration| declaration.name.clone()),
-        );
-        self.types
-            .extend(host.types().map(|declaration| declaration.name.clone()));
+        let mut changed = false;
+        for declaration in host.types() {
+            changed |= self.host_types.insert(declaration.name.clone());
+            changed |= self.types.insert(declaration.name.clone());
+            if declaration
+                .enum_definition
+                .as_ref()
+                .is_some_and(|definition| definition.flags)
+            {
+                changed |= self.host_flags.insert(declaration.name.clone());
+            }
+        }
+        if changed {
+            self.invalidate_caches();
+        }
     }
 
     /// Whether a canonical path denotes a source type declaration.
@@ -179,28 +187,105 @@ impl DeclarationTypeResolver {
             })
     }
 
+    pub fn resolve_module_path(&self, current: &[String], path: &[String]) -> Option<String> {
+        self.resolve_module_path_in(&self.exports, current, path)
+    }
+
+    pub fn resolve_module_path_in(
+        &self,
+        exports: &crate::exports::ExportTable,
+        current: &[String],
+        path: &[String],
+    ) -> Option<String> {
+        crate::exports::resolve_module_path_in_package(
+            exports,
+            &self.packages,
+            current,
+            crate::SourceId::UNKNOWN,
+            path,
+        )
+    }
+
+    pub fn resolve_export(
+        &self,
+        current: &[String],
+        path: &[String],
+    ) -> Option<&crate::analysis::ExternalModuleExport> {
+        self.resolve_export_in(&self.exports, current, path)
+    }
+
+    pub fn resolve_export_in<'a>(
+        &self,
+        exports: &'a crate::exports::ExportTable,
+        current: &[String],
+        path: &[String],
+    ) -> Option<&'a crate::analysis::ExternalModuleExport> {
+        crate::exports::resolve_export_in_package(
+            exports,
+            &self.packages,
+            current,
+            crate::SourceId::UNKNOWN,
+            path,
+        )
+    }
+
+    pub fn is_dependency_package(&self, name: &str) -> bool {
+        self.packages.is_dependency(name)
+    }
+
+    pub fn dependency_packages(&self) -> impl Iterator<Item = &str> {
+        self.packages.dependencies().iter().map(String::as_str)
+    }
+
+    pub fn package_for_source(&self, source: crate::SourceId) -> Option<&str> {
+        self.packages.package_for_source(source)
+    }
+
+    pub fn package_root<'a>(&self, module: &'a [String]) -> &'a [String] {
+        self.packages.package_root(module)
+    }
+
+    pub fn package_root_for(&self, module: &[String], source: crate::SourceId) -> Vec<String> {
+        self.packages.package_root_for(module, source)
+    }
+
     pub(crate) fn imported_value_type(&self, module: &[String], path: &[String]) -> Option<Type> {
-        crate::exports::resolve_export(&self.exports, module, path)?
-            .inferred_type
-            .clone()
+        self.resolve_export(module, path)?.inferred_type.clone()
     }
 
     pub(crate) fn extend_exports(&mut self, exports: &crate::exports::ExportTable) {
         let bindings = std::sync::Arc::make_mut(&mut self.exports);
         for (module, entries) in exports {
             let destination = bindings.entry(module.clone()).or_default();
+            if destination.is_empty() {
+                destination.extend(entries.iter().cloned());
+                continue;
+            }
+            let mut by_key =
+                HashMap::<(String, String), Vec<usize>>::with_capacity(destination.len());
+            for (index, existing) in destination.iter().enumerate() {
+                by_key
+                    .entry((existing.name.clone(), existing.canonical_path.clone()))
+                    .or_default()
+                    .push(index);
+            }
             for entry in entries {
-                if let Some(existing) = destination.iter_mut().find(|existing| {
-                    existing.name == entry.name
-                        && existing.canonical_path == entry.canonical_path
-                        && existing.visibility == entry.visibility
+                let key = (entry.name.clone(), entry.canonical_path.clone());
+                if let Some(slot) = by_key.get(&key).and_then(|indices| {
+                    indices
+                        .iter()
+                        .copied()
+                        .find(|&i| destination[i].visibility == entry.visibility)
                 }) {
-                    *existing = entry.clone();
+                    destination[slot] = entry.clone();
                 } else {
+                    let next = destination.len();
                     destination.push(entry.clone());
+                    by_key.entry(key).or_default().push(next);
                 }
             }
         }
+        let mut types_changed = false;
         for (module, declarations) in exports {
             for export in declarations {
                 if let Some(identity) = &export.external_function {
@@ -227,7 +312,7 @@ impl DeclarationTypeResolver {
                         || (crate::standard_library::builtin_type_name(&canonical).is_none()
                             && crate::standard_library::builtin_trait_name(&canonical).is_none())
                     {
-                        self.types.insert(canonical);
+                        types_changed |= self.types.insert(canonical);
                     }
                 }
             }
@@ -252,11 +337,17 @@ impl DeclarationTypeResolver {
             for (name, canonical) in exposed {
                 let path = crate::exports::join_path(module, name);
                 if let Some(canonical) = canonical {
-                    self.exposed_types.insert(path, canonical.into());
-                } else {
-                    self.exposed_types.remove(&path);
+                    if self.exposed_types.get(&path).map(String::as_str) != Some(canonical) {
+                        self.exposed_types.insert(path, canonical.into());
+                        types_changed = true;
+                    }
+                } else if self.exposed_types.remove(&path).is_some() {
+                    types_changed = true;
                 }
             }
+        }
+        if types_changed {
+            self.invalidate_caches();
         }
     }
 
@@ -270,7 +361,26 @@ impl DeclarationTypeResolver {
         programs: impl IntoIterator<Item = (&'a [String], &'a Program)>,
         graph: &crate::ModuleGraph,
     ) -> Self {
-        Self::from_programs_in_packages(programs, crate::exports::PackageScopes::for_graph(graph))
+        let programs = programs.into_iter().collect::<Vec<_>>();
+        let mut packages = crate::exports::PackageScopes::for_graph(graph);
+        if graph.modules().next().is_some() {
+            let prelude_sources = programs
+                .iter()
+                .filter(|(module, _)| module.is_empty())
+                .flat_map(|(_, program)| {
+                    program
+                        .statements
+                        .iter()
+                        .map(|statement| statement.span().source)
+                })
+                .filter(|source| {
+                    *source != crate::SourceId::UNKNOWN
+                        && graph.module_for_source(*source).is_none()
+                })
+                .collect();
+            packages.set_prelude_sources(prelude_sources);
+        }
+        Self::from_programs_in_packages(programs, packages)
     }
 
     fn from_programs_in_packages<'a>(
@@ -354,13 +464,13 @@ impl DeclarationTypeResolver {
             }
             if let Some(visibility) = statement.visibility().filter(|v| !v.is_public()) {
                 let name = match statement {
-                    Stmt::Let { name, .. }
-                    | Stmt::Struct { name, .. }
+                    Stmt::Let { pattern, .. } => pattern.simple_binding().map(|(name, _, _)| name),
+                    Stmt::Struct { name, .. }
                     | Stmt::Enum { name, .. }
                     | Stmt::Trait { name, .. }
                     | Stmt::TypeAlias { name, .. }
                     | Stmt::Function { name, .. }
-                    | Stmt::Module { name, .. } => Some(name),
+                    | Stmt::Module { name, .. } => Some(name.as_str()),
                     _ => None,
                 };
                 if let Some(name) = name {
@@ -374,38 +484,35 @@ impl DeclarationTypeResolver {
             match statement {
                 Stmt::Let {
                     kind,
-                    name,
-                    name_span,
-                    mutable,
+                    pattern,
                     type_annotation: Some(ty),
                     initializer,
                     ..
                 } if *kind != crate::ast::BindingKind::Local => {
-                    self.data.insert(
-                        crate::exports::join_path(&namespace, name),
-                        module,
-                        *name_span,
-                        kind.clone(),
-                        *mutable,
-                        ty,
-                        initializer,
-                    );
+                    if let Some((name, name_span, mutable)) = pattern.simple_binding() {
+                        self.data.insert(
+                            crate::exports::join_path(&namespace, name),
+                            module,
+                            name_span,
+                            kind.clone(),
+                            mutable,
+                            ty,
+                            initializer,
+                        );
+                    }
                 }
-                Stmt::Let {
-                    name,
-                    name_span,
-                    mutable,
-                    ..
-                } => {
-                    self.module_lets.insert(
-                        crate::exports::join_path(&namespace, name),
-                        ModuleLet {
-                            session_type: None,
-                            owner: module.to_vec(),
-                            span: *name_span,
-                            mutable: *mutable,
-                        },
-                    );
+                Stmt::Let { pattern, .. } => {
+                    pattern.for_each_binding(&mut |name, name_span, mutable| {
+                        self.module_lets.insert(
+                            crate::exports::join_path(&namespace, name),
+                            ModuleLet {
+                                session_type: None,
+                                owner: module.to_vec(),
+                                span: name_span,
+                                mutable,
+                            },
+                        );
+                    });
                 }
                 Stmt::Impl {
                     target,
@@ -420,6 +527,8 @@ impl DeclarationTypeResolver {
                     self.implementations
                         .push(obligations::ImplementationDeclaration {
                             builtin_id: None,
+                            builtin_trait_key: None,
+                            builtin_target_key: None,
                             target: target.clone(),
                             trait_type: Type::Named {
                                 name: trait_name.clone(),
@@ -438,6 +547,12 @@ impl DeclarationTypeResolver {
                                             method.name_span,
                                         ),
                                     )
+                                })
+                                .collect(),
+                            method_parameters: methods
+                                .iter()
+                                .map(|method| {
+                                    (method.name.clone(), method.generic_parameters.clone())
                                 })
                                 .collect(),
                             field_traits: derived_fields::for_implementation(
@@ -475,18 +590,25 @@ impl DeclarationTypeResolver {
                     trait_name: None,
                     generic_parameters,
                     methods,
+                    span,
                     ..
                 } => {
                     self.inherent_methods
                         .push(receivers::InherentImplementation {
+                            span: *span,
                             parameters: generic_parameters.clone(),
                             target: target.clone(),
                             methods: methods
                                 .iter()
                                 .map(|method| {
+                                    let scope = self.packages.binding(
+                                        &method.visibility,
+                                        module,
+                                        method.name_span.source,
+                                    );
                                     (
                                         method.name.clone(),
-                                        method_signature::InherentMethod::from(method),
+                                        method_signature::InherentMethod::new(method, scope),
                                     )
                                 })
                                 .collect(),
@@ -526,6 +648,7 @@ impl DeclarationTypeResolver {
                                         field.name.clone(),
                                         visibility::DeclaredField {
                                             index,
+                                            span: field.span,
                                             visibility: field.visibility.clone(),
                                             scope,
                                         },
@@ -600,17 +723,40 @@ impl DeclarationTypeResolver {
                                     .binding(visibility, module, import.span.source),
                             );
                         }
-                        let path = import.path.join("::");
+                        let origin_package = module
+                            .is_empty()
+                            .then(|| {
+                                self.packages
+                                    .package_for_source(import.span.source)
+                                    .map(str::to_owned)
+                            })
+                            .flatten();
+                        let path = if let Some(pkg) = &origin_package {
+                            if import.path.first().map(String::as_str) == Some("crate")
+                                || import.path.first().map(String::as_str) == Some("self")
+                            {
+                                let mut rewritten = vec![pkg.clone()];
+                                rewritten.extend(import.path.iter().skip(1).cloned());
+                                rewritten.join("::")
+                            } else {
+                                import.path.join("::")
+                            }
+                        } else {
+                            import.path.join("::")
+                        };
                         match import.kind {
                             UseImportKind::Single => {
                                 self.imports.entry(namespace.clone()).or_default().push((
                                     import.binding_name().expect("single import").to_owned(),
                                     path,
+                                    origin_package,
                                 ))
                             }
-                            UseImportKind::Glob => {
-                                self.globs.entry(namespace.clone()).or_default().push(path)
-                            }
+                            UseImportKind::Glob => self
+                                .globs
+                                .entry(namespace.clone())
+                                .or_default()
+                                .push((path, origin_package)),
                         }
                     }
                 }
@@ -685,14 +831,21 @@ impl DeclarationTypeResolver {
         visiting: &mut HashSet<String>,
         namespace: DeclarationNamespace,
     ) -> Option<String> {
+        let pkg_root = self.packages.package_root(module);
         if namespace != DeclarationNamespace::Function
+            && pkg_root.is_empty()
             && name.starts_with("crate::")
+            && !name
+                .strip_prefix("crate::")
+                .and_then(|rest| rest.split("::").next())
+                .is_some_and(|dep| self.packages.is_dependency(dep))
             && self.types.contains(name)
         {
             return Some(name.to_owned());
         }
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        let candidates = crate::exports::module_candidates(module, &segments);
+        let candidates =
+            crate::exports::module_candidates_in_package(&self.packages, module, &segments);
         let anchored = matches!(
             segments.first().map(String::as_str),
             Some("crate" | "self" | "super")
@@ -720,7 +873,7 @@ impl DeclarationTypeResolver {
         }
         let mut candidates = HashSet::new();
         if let Some(imports) = self.imports.get(&module.join("::")) {
-            for (binding, target) in imports {
+            for (binding, target, origin_package) in imports {
                 if segments.first() == Some(binding) {
                     let import_key = format!("import:{}:{binding}", module.join("::"));
                     if !visiting.insert(import_key.clone()) {
@@ -737,7 +890,10 @@ impl DeclarationTypeResolver {
                     } else {
                         format!("{target}::{suffix}")
                     };
-                    if let Some(path) = self.declaration_path(&target, module, visiting, namespace)
+                    let origin_module = origin_package.as_deref().map(|pkg| vec![pkg.to_owned()]);
+                    let lookup_module = origin_module.as_deref().unwrap_or(module);
+                    if let Some(path) =
+                        self.declaration_path(&target, lookup_module, visiting, namespace)
                     {
                         candidates.insert(path);
                     }
@@ -749,10 +905,15 @@ impl DeclarationTypeResolver {
             && segments.len() == 1
             && let Some(globs) = self.globs.get(&module.join("::"))
         {
-            for glob in globs {
-                if let Some(path) =
-                    self.declaration_path(&format!("{glob}::{name}"), module, visiting, namespace)
-                {
+            for (glob, origin_package) in globs {
+                let origin_module = origin_package.as_deref().map(|pkg| vec![pkg.to_owned()]);
+                let lookup_module = origin_module.as_deref().unwrap_or(module);
+                if let Some(path) = self.declaration_path(
+                    &format!("{glob}::{name}"),
+                    lookup_module,
+                    visiting,
+                    namespace,
+                ) {
                     candidates.insert(path);
                 }
             }
@@ -762,13 +923,50 @@ impl DeclarationTypeResolver {
             return candidates.into_iter().next();
         }
         if candidates.is_empty()
-            && !module.is_empty()
+            && module.len() > pkg_root.len()
             && !matches!(
                 segments.first().map(String::as_str),
                 Some("crate" | "self" | "super")
             )
         {
             return self.declaration_path(name, &module[..module.len() - 1], visiting, namespace);
+        }
+        if candidates.is_empty() && !pkg_root.is_empty() {
+            let can_access_first = segments
+                .first()
+                .is_some_and(|first| self.packages.can_access_root_package(pkg_root, first));
+            if namespace != DeclarationNamespace::Function
+                && can_access_first
+                && let Some(canonical) = self.exposed_types.get(name)
+            {
+                return Some(canonical.clone());
+            }
+            if can_access_first
+                && match namespace {
+                    DeclarationNamespace::Function => self.functions.contains_key(name),
+                    DeclarationNamespace::Type => self.types.contains(name),
+                    DeclarationNamespace::Symbol => self.symbols.contains_key(name),
+                }
+            {
+                return Some(name.to_owned());
+            }
+            if can_access_first
+                && segments.first() != pkg_root.first()
+                && segments
+                    .first()
+                    .is_some_and(|first| self.packages.is_dependency(first))
+                && let Some(resolved) = self.declaration_path(name, &[], visiting, namespace)
+            {
+                return Some(resolved);
+            }
+            if namespace == DeclarationNamespace::Type && self.host_types.contains(name) {
+                return Some(name.to_owned());
+            }
+            if namespace == DeclarationNamespace::Function
+                && self.external_symbols.get(name) == Some(&crate::analysis::SymbolKind::Function)
+            {
+                return Some(name.to_owned());
+            }
         }
         if candidates.is_empty() && namespace == DeclarationNamespace::Type {
             crate::standard_library::builtin_type_name(name)

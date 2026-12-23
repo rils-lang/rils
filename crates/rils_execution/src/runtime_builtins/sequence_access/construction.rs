@@ -3,7 +3,7 @@ use crate::{
     Type, Value, runtime_builtins::NativeOwnedContext, value::record_codec::NativeRecordCodec,
 };
 use rils_stdlib::storage::{EntrySchema, OwnedSequence};
-use rils_value::{DynamicValue, OwnedElements};
+use rils_value::DynamicValue;
 use std::rc::Rc;
 
 pub(crate) fn construct_empty(
@@ -32,35 +32,41 @@ pub(crate) fn construct_empty(
     )
 }
 
-pub(crate) fn construct_array(
+pub(crate) fn construct_with_capacity(
     arguments: Vec<Value>,
-    owner: &str,
+    schema: &EntrySchema,
     context: &NativeOwnedContext,
     expected: Option<&Type>,
-    call: impl FnOnce(OwnedElements) -> Result<OwnedSequence, String>,
+    call: impl FnOnce(usize) -> OwnedSequence,
 ) -> Result<Value, String> {
+    let owner = schema.owner;
     if arguments.len() != 1 {
-        return Err(format!("{owner} constructor expects one owned array"));
-    }
-    let Value::Dynamic(object) = arguments.into_iter().next().expect("arity checked") else {
-        return Err("sequence constructor requires an owned array".into());
-    };
-    let Type::Array { element, .. } = object.descriptor().layout().rils_type() else {
-        return Err("sequence constructor requires an owned array".into());
-    };
-    let ty = Type::Named {
-        name: owner.into(),
-        arguments: vec![*element.clone()],
-    };
-    if let Some(expected) = expected
-        && crate::types::merge_types(expected, &ty).is_none()
-    {
         return Err(format!(
-            "sequence constructor produces {ty}, expected {expected}"
+            "{owner}::with_capacity expects 1 argument, found {}",
+            arguments.len()
         ));
     }
-    let (items, codec) = crate::value::native_array::into_cursor(object, context)?;
-    let layout = codec.resolve_layout(&ty, &context.hosts)?;
-    let payload = DynamicValue::sequence_from_elements(layout, call(items)?.into_elements())?;
-    crate::value::native_instance::from_native(payload, Rc::new(codec))
+    let capacity = arguments[0].get_cloned::<usize>()?;
+    let ty = expected.filter(|ty| ty.is_concrete_type()).ok_or_else(|| format!(
+        "cannot infer the type arguments of `{owner}::with_capacity(...)`; add a type annotation or explicit type arguments"
+    ))?;
+    let layout = context.layout(ty)?;
+    schema.validate(&layout)?;
+    let sequence = call(capacity);
+    let initial_capacity = sequence.initial_capacity();
+    let mut payload = DynamicValue::sequence_from_elements(layout, sequence.into_elements())?;
+    if initial_capacity > 0 {
+        payload
+            .view_mut()
+            .with_sequence_backend::<rils_stdlib::storage::Contiguous, _>(|storage| {
+                storage.reserve_exact_initial(initial_capacity)
+            })?;
+    }
+    crate::value::native_instance::from_native(
+        payload,
+        Rc::new(NativeRecordCodec::with_definitions(
+            &context.structs,
+            &context.enums,
+        )),
+    )
 }

@@ -6,7 +6,7 @@ mod defaults;
 mod helpers;
 mod host;
 mod member;
-pub(super) use member::take_struct_field;
+pub(super) use member::{borrow_temporary_receiver, take_struct_field};
 mod native_trait;
 pub(super) mod path;
 mod trait_defaults;
@@ -50,14 +50,53 @@ impl Interpreter {
             return self.call_host(&function, arguments, span);
         }
         if let Some(selector) = callee.as_callable::<TraitMethodSelector>()
+            && selector.trait_name != Type::Unknown
+            && selector
+                .environment
+                .borrow()
+                .declaration_types()
+                .trait_receiver_mode(&selector.trait_name, &selector.method_name)
+                .is_none()
+        {
+            return self.call_receiverless_trait_selector(
+                &selector,
+                arguments,
+                span,
+                environment,
+                expected,
+            );
+        }
+        if let Some(function) = callee.as_callable::<crate::value::NativeFunction>()
+            && let NativeFunctionBody::Symbol(symbol) = function.body
+            && let Some(dst_name) = symbol
+                .strip_prefix("core::integer::")
+                .and_then(|rest| rest.strip_suffix("::try_from"))
+            && let [arg] = arguments.as_slice()
+            && let Some(Type::Float(float_kind)) = Type::of_value(arg)
+        {
+            let suffix = match float_kind {
+                crate::types::FloatType::F32 => "try_from_f32",
+                crate::types::FloatType::F64 => "try_from_f64",
+            };
+            let target_symbol = format!("core::integer::{dst_name}::{suffix}");
+            return if crate::runtime_builtins::requires_owned_native_call(&target_symbol) {
+                self.call_native_owned_symbol(
+                    &target_symbol,
+                    arguments,
+                    expected,
+                    span,
+                    environment,
+                )
+            } else {
+                self.call_native_symbol(&target_symbol, &arguments, span)
+            };
+        }
+        if let Some(selector) = callee.as_callable::<TraitMethodSelector>()
             && let Some(receiver) = arguments.first()
             && let Some(function) =
                 self.selected_source_trait_function(&selector, receiver, span)?
         {
             return self.call_user_function_with_types(function, arguments, span, expected, &[]);
-        }
-        if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
-            return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
         }
         if let Some(selector) = callee.as_callable::<TraitMethodSelector>()
             && let Some(receiver) = arguments.first()
@@ -65,6 +104,9 @@ impl Interpreter {
                 self.selected_builtin_impl_function(&selector, receiver, span)?
         {
             return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
+        if let Some(symbol) = native_trait::owned_symbol(&callee, &arguments, span)? {
+            return self.call_native_owned_symbol(symbol, arguments, expected, span, environment);
         }
         if let Some(method) = callee.as_callable::<crate::value::BuiltinBoundMethod>()
             && matches!(method.method, BuiltinMethod::Native(symbol) if crate::runtime_builtins::requires_owned_native_call(symbol))
@@ -339,6 +381,26 @@ impl Interpreter {
                 let selector = callable_value
                     .into_callable::<crate::value::TraitMethodSelector>()
                     .expect("checked call target");
+                if selector
+                    .environment
+                    .borrow()
+                    .declaration_types()
+                    .trait_receiver_mode(&selector.trait_name, &selector.method_name)
+                    .is_none()
+                {
+                    let owned = arguments
+                        .iter()
+                        .map(Value::clone_owned)
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|message| RuntimeError::new(message, span))?;
+                    return self.call_receiverless_trait_selector(
+                        &selector,
+                        owned,
+                        span,
+                        selector.environment.clone(),
+                        None,
+                    );
+                }
                 let selector_trait_name = match &selector.trait_name {
                     Type::Named { name, .. } => name.clone(),
                     other => other.to_string(),
@@ -421,11 +483,11 @@ impl Interpreter {
             let candidates = environment
                 .borrow()
                 .generic_member_candidates(&Type::Variable(owner.clone()), member);
-            if let [(Type::Named { name, .. }, _)] = candidates.as_slice() {
+            if let [(Type::Named { name, arguments }, _)] = candidates.as_slice() {
                 return path::resolve_qualified_path(
                     &target,
                     name,
-                    &[],
+                    arguments,
                     member,
                     &environment,
                     span,
@@ -524,15 +586,384 @@ impl Interpreter {
         )?;
         if let Some(function) = value.as_callable::<UserFunction>()
             && function.owner_type.is_some()
-            && let Type::Named { arguments, .. } = expand_type_aliases(
+        {
+            let target = expand_type_aliases(
                 &target.substitute(&environment.borrow().type_bindings()),
                 environment,
                 span,
-            )?
-        {
-            return self.specialize_user_function(function, &arguments, environment, span);
+            )?;
+            if matches!(target, Type::Named { .. }) {
+                return self.specialize_user_function(
+                    function,
+                    Some(&target),
+                    &[],
+                    environment,
+                    span,
+                );
+            }
         }
         Ok(value)
+    }
+
+    fn call_receiverless_trait_selector(
+        &mut self,
+        selector: &TraitMethodSelector,
+        arguments: Vec<Value>,
+        span: Span,
+        environment: EnvironmentRef,
+        expected: Option<&Type>,
+    ) -> Result<Value, RuntimeError> {
+        let selector_trait_name = match &selector.trait_name {
+            Type::Named { name, .. } => name.clone(),
+            other => other.to_string(),
+        };
+        let builtin_trait =
+            rils_frontend::standard_library::builtin_trait_name(&selector_trait_name);
+        if builtin_trait == Some("Default") && selector.method_name == "default" {
+            check_arity("Default::default", 0, 0, arguments.len(), span)?;
+            let target = selector
+                .target
+                .as_ref()
+                .or(expected)
+                .ok_or_else(|| {
+                    RuntimeError::new(
+                        "`Default::default()` requires a type context; use `<Type as Default>::default()`",
+                        span,
+                    )
+                })?;
+            let target = expand_type_aliases(target, &selector.environment, span)?;
+            return self.default_value(&target, &selector.environment, span);
+        }
+        let declarations = selector.environment.borrow().declaration_types();
+        let mut target = match &selector.target {
+            Some(target) => {
+                let bindings = selector.environment.borrow().type_bindings();
+                Some(target.substitute(&bindings))
+            }
+            None => expected.map(|ty| {
+                if matches!(builtin_trait, Some("TryFrom" | "FromStr"))
+                    && let Type::Result(ok, _) = ty
+                {
+                    ok.as_ref().clone()
+                } else {
+                    ty.clone()
+                }
+            }),
+        };
+        if let (
+            Some(Type::Named {
+                name: target_name,
+                arguments: target_args,
+            }),
+            Some(expected_ty),
+        ) = (&target, expected)
+            && target_args.is_empty()
+        {
+            let expected_target = if matches!(builtin_trait, Some("TryFrom" | "FromStr"))
+                && let Type::Result(ok, _) = expected_ty
+            {
+                ok.as_ref()
+            } else {
+                expected_ty
+            };
+            if let Type::Named {
+                name: exp_name,
+                arguments: exp_args,
+            } = expected_target
+                && !exp_args.is_empty()
+                && (exp_name == target_name
+                    || rils_frontend::standard_library::builtin_owner_name(expected_target)
+                        == rils_frontend::standard_library::builtin_owner_name(
+                            target.as_ref().expect("target"),
+                        ))
+            {
+                target = Some(expected_target.clone());
+            }
+        }
+        let Some(mut target) = target else {
+            return Err(RuntimeError::new(
+                format!(
+                    "`{}::{}` requires a concrete target type context",
+                    selector_trait_name, selector.method_name
+                ),
+                span,
+            ));
+        };
+        if let Type::Named {
+            name: owner_name,
+            arguments: owner_args,
+        } = &mut target
+            && owner_args.is_empty()
+        {
+            if let Some(params) = declarations.type_parameter_names(owner_name) {
+                owner_args.extend(
+                    params
+                        .into_iter()
+                        .map(|p| Type::Variable(format!("#owner:{owner_name}:{p}"))),
+                );
+            } else if let Some(builtin) =
+                rils_frontend::standard_library::builtin_named_declaration(owner_name)
+            {
+                owner_args.extend(
+                    builtin
+                        .type_parameters
+                        .iter()
+                        .map(|p| Type::Variable(format!("#owner:{owner_name}:{p}"))),
+                );
+            }
+        }
+        if selector.trait_name == Type::Unknown
+            && let Some((implementation, None)) =
+                declarations.builtin_impl_method(&target, None, &selector.method_name)
+        {
+            let function =
+                self.builtin_impl_function(implementation, &target, None, &selector.method_name)?;
+            return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
+        let arg_types = arguments
+            .iter()
+            .map(|value| Type::of_value(value).unwrap_or(Type::Unknown))
+            .collect::<Vec<_>>();
+        let has_concrete_trait_args = matches!(
+            &selector.trait_name,
+            Type::Named { arguments, .. }
+                if !arguments.is_empty() && arguments.iter().all(Type::is_concrete_type)
+        );
+        let (resolved_target, resolved_trait) = if has_concrete_trait_args
+            && target.is_concrete_type()
+        {
+            (target, declarations.resolve_canonical(&selector.trait_name))
+        } else {
+            let candidates = declarations
+                .associated_trait_call_candidates(&target, &selector.method_name, &arg_types, expected)
+                .into_iter()
+                .filter(|(_, candidate_trait, _)| {
+                    matches!(candidate_trait, Type::Named { name, .. } if name == &selector_trait_name
+                        || rils_frontend::standard_library::builtin_trait_name(name).is_some_and(|l| {
+                            builtin_trait == Some(l)
+                        }))
+                })
+                .collect::<Vec<_>>();
+            match candidates.as_slice() {
+                [(resolved_target, resolved_trait, _)] => {
+                    (resolved_target.clone(), resolved_trait.clone())
+                }
+                [] => {
+                    return Err(RuntimeError::new(
+                        format!(
+                            "type `{target}` does not implement `{}::{}` for arguments",
+                            selector_trait_name, selector.method_name
+                        ),
+                        span,
+                    ));
+                }
+                _ => {
+                    return Err(RuntimeError::new(
+                        format!(
+                            "`{}::{}` is ambiguous for `{target}`; use a qualified trait path",
+                            selector_trait_name, selector.method_name
+                        ),
+                        span,
+                    ));
+                }
+            }
+        };
+        if let Some(function) = selector.environment.borrow().source_trait_method(
+            &resolved_target,
+            &resolved_trait,
+            &selector.method_name,
+        ) {
+            return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
+        if let Some((implementation, None)) = declarations.builtin_impl_method(
+            &resolved_target,
+            Some(&resolved_trait),
+            &selector.method_name,
+        ) {
+            let function = self.builtin_impl_function(
+                implementation,
+                &resolved_target,
+                Some(&resolved_trait),
+                &selector.method_name,
+            )?;
+            return self.call_user_function_with_types(function, arguments, span, expected, &[]);
+        }
+        if let Some(value) = self.call_numeric_conversion(
+            &resolved_target,
+            &resolved_trait,
+            &selector.method_name,
+            &arguments,
+            span,
+            &environment,
+        )? {
+            return Ok(value);
+        }
+        if let Some(trait_name) = builtin_trait
+            && let Some(member) = rils_frontend::standard_library::builtin_trait_member_for_type(
+                &resolved_target,
+                trait_name,
+                &selector.method_name,
+            )
+            && let Some(symbol) = member.native_symbol
+        {
+            if member.native_bridge {
+                return self.call_native_owned_symbol(
+                    symbol,
+                    arguments,
+                    expected,
+                    span,
+                    environment,
+                );
+            }
+            return self.call_native_symbol(symbol, &arguments, span);
+        }
+        Err(RuntimeError::new(
+            format!(
+                "type `{resolved_target}` does not implement `{resolved_trait}::{}`",
+                selector.method_name
+            ),
+            span,
+        ))
+    }
+
+    fn call_numeric_conversion(
+        &mut self,
+        target: &Type,
+        required: &Type,
+        member: &str,
+        arguments: &[Value],
+        span: Span,
+        environment: &EnvironmentRef,
+    ) -> Result<Option<Value>, RuntimeError> {
+        let Type::Named {
+            name,
+            arguments: trait_args,
+        } = required
+        else {
+            return Ok(None);
+        };
+        let [source] = trait_args.as_slice() else {
+            return Ok(None);
+        };
+        let [arg] = arguments else {
+            return Ok(None);
+        };
+        let Some(trait_name) = rils_frontend::standard_library::builtin_trait_name(name) else {
+            return Ok(None);
+        };
+        if trait_name == "From"
+            && member == "from"
+            && rils_builtins::numeric_from_supported(target, source)
+        {
+            return match (target, source) {
+                (Type::Integer(dst), Type::Integer(_)) => {
+                    crate::numeric::cast_integer(arg.clone(), *dst)
+                        .map(Some)
+                        .map_err(|message| RuntimeError::new(message, span))
+                }
+                (Type::Float(crate::types::FloatType::F32), Type::Integer(_)) => self
+                    .call_native_owned_symbol(
+                        "core::integer::to_f32",
+                        arguments.to_vec(),
+                        Some(target),
+                        span,
+                        environment.clone(),
+                    )
+                    .map(Some),
+                (Type::Float(crate::types::FloatType::F64), Type::Integer(_)) => self
+                    .call_native_owned_symbol(
+                        "core::integer::to_f64",
+                        arguments.to_vec(),
+                        Some(target),
+                        span,
+                        environment.clone(),
+                    )
+                    .map(Some),
+                (
+                    Type::Float(crate::types::FloatType::F64),
+                    Type::Float(crate::types::FloatType::F32),
+                ) => self
+                    .call_native_owned_symbol(
+                        "core::float::to_f64",
+                        arguments.to_vec(),
+                        Some(target),
+                        span,
+                        environment.clone(),
+                    )
+                    .map(Some),
+                (Type::Integer(dst), Type::Bool) => {
+                    let b = arg.get_cloned::<bool>().map_err(|_| {
+                        RuntimeError::new("expected `bool` for integer `From<bool>`", span)
+                    })?;
+                    let value = match *dst {
+                        crate::types::IntegerType::I8 => {
+                            Value::from(crate::numeric::native_i8(i8::from(b)))
+                        }
+                        crate::types::IntegerType::I16 => {
+                            Value::from(crate::numeric::native_i16(i16::from(b)))
+                        }
+                        crate::types::IntegerType::I32 => {
+                            Value::from(crate::numeric::native_i32(i32::from(b)))
+                        }
+                        crate::types::IntegerType::I64 => {
+                            Value::from(crate::numeric::native_i64(i64::from(b)))
+                        }
+                        crate::types::IntegerType::I128 => {
+                            Value::from(crate::numeric::native_i128(i128::from(b)))
+                        }
+                        crate::types::IntegerType::Isize => {
+                            Value::from(crate::numeric::native_isize(isize::from(b)))
+                        }
+                        crate::types::IntegerType::U8 => {
+                            Value::from(crate::numeric::native_u8(u8::from(b)))
+                        }
+                        crate::types::IntegerType::U16 => {
+                            Value::from(crate::numeric::native_u16(u16::from(b)))
+                        }
+                        crate::types::IntegerType::U32 => {
+                            Value::from(crate::numeric::native_u32(u32::from(b)))
+                        }
+                        crate::types::IntegerType::U64 => {
+                            Value::from(crate::numeric::native_u64(u64::from(b)))
+                        }
+                        crate::types::IntegerType::U128 => {
+                            Value::from(crate::numeric::native_u128(u128::from(b)))
+                        }
+                        crate::types::IntegerType::Usize => {
+                            Value::from(crate::numeric::native_usize(usize::from(b)))
+                        }
+                    };
+                    Ok(Some(value))
+                }
+                _ => Ok(None),
+            };
+        }
+        if trait_name == "TryFrom"
+            && member == "try_from"
+            && rils_builtins::numeric_try_from_error(target, source).is_some()
+            && let Type::Integer(dst) = target
+        {
+            let suffix = match source {
+                Type::Integer(_) => "try_from",
+                Type::Float(crate::types::FloatType::F32) => "try_from_f32",
+                Type::Float(crate::types::FloatType::F64) => "try_from_f64",
+                _ => return Ok(None),
+            };
+            let symbol = format!("core::integer::{}::{suffix}", dst.name());
+            return if crate::runtime_builtins::requires_owned_native_call(&symbol) {
+                self.call_native_owned_symbol(
+                    &symbol,
+                    arguments.to_vec(),
+                    None,
+                    span,
+                    environment.clone(),
+                )
+                .map(Some)
+            } else {
+                self.call_native_symbol(&symbol, arguments, span).map(Some)
+            };
+        }
+        Ok(None)
     }
 
     pub(super) fn resolve_member(

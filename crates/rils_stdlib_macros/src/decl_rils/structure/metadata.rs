@@ -67,6 +67,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                     native_symbol: None,
                     native_bridge: false,
                     required: false,
+                    borrows_from_receiver_only: false,
                     type_parameters: &[],
                     documentation: #docs,
                 }
@@ -130,18 +131,37 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                     )
                 };
             let names = crate::decl_rils::parameter_names(&method.sig);
+            let is_key_ref = method
+                .attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("rils_key_ref"));
+            let borrows_from_receiver_only = method
+                .attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("rils_receiver_only_borrow"));
             let parameters = method
                 .sig
                 .inputs
                 .iter()
                 .skip(parameter_start)
-                .map(|input| match input {
+                .enumerate()
+                .map(|(index, input)| match input {
                     FnArg::Typed(parameter) => {
                         let ty = if let Some(implementation) = implementation {
                             normalize_trait_type(&parameter.ty, implementation)?
                         } else {
                             *parameter.ty.clone()
                         };
+                        if is_key_ref
+                            && index == 0
+                            && let Type::Reference(reference) = &ty
+                            && reference.mutability.is_none()
+                            && let Type::Path(path) = reference.elem.as_ref()
+                            && let Some(ident) = path.path.get_ident()
+                        {
+                            let key_name = ident.to_string();
+                            return Ok(quote!(TypePattern::KeyRef(#key_name)));
+                        }
                         type_patterns::with_generics(&ty, &method.sig.generics)
                     }
                     _ => Err(Error::new_spanned(input, "unexpected receiver")),
@@ -191,6 +211,7 @@ pub(super) fn metadata_tokens(definition: &Definition) -> syn::Result<proc_macro
                     native_symbol: Some(#id_path),
                     native_bridge: #native_bridge,
                     required: true,
+                    borrows_from_receiver_only: #borrows_from_receiver_only,
                     type_parameters: &[#(#generics),*],
                     documentation: #method_docs,
                 }

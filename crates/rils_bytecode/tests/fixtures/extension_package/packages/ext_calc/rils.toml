@@ -1,0 +1,10 @@
+[project]
+name = "ext_calc"
+src = "src"
+
+[lib]
+prelude = "src/prelude.rils"
+
+[host]
+manifests = ["manifest/ext_calc.rilshm"]
+capabilities = ["ext::calc"]

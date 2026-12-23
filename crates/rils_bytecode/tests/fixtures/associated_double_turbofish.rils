@@ -1,0 +1,99 @@
+trait Converter {
+    fn convert<U: Default>(&self, extra: U) -> (i32, U);
+    fn empty<U: Default>() -> U;
+}
+
+mod sub {
+    pub struct Holder<T> {
+        pub value: T,
+    }
+
+    impl<T: Copy + Default> Holder<T> {
+        pub fn make<U: Default>() -> (T, U) {
+            (T::default(), U::default())
+        }
+
+        pub fn pair<U: Copy>(&self, extra: U) -> (T, U) {
+            (self.value, extra)
+        }
+
+        pub fn replace_and_tag<U: Copy>(&mut self, next: T, tag: U) -> (T, U) {
+            self.value = next;
+            (self.value, tag)
+        }
+
+        pub fn via_self<U: Default>() -> (T, U) {
+            Self::make::<U>()
+        }
+    }
+}
+
+struct Pair<T, U> {
+    first: T,
+    second: U,
+}
+
+impl<T: Copy, U: Copy> Pair<T, U> {
+    fn tag<V: Default>(&self) -> (T, U, V) {
+        (self.first, self.second, V::default())
+    }
+}
+
+type IntPair<U> = Pair<i32, U>;
+
+struct NonGeneric {}
+
+impl NonGeneric {
+    fn produce<U: Default>() -> U {
+        U::default()
+    }
+}
+
+struct Boxed<T> {
+    value: T,
+}
+
+impl<T: Copy> Converter for Boxed<T> {
+    fn convert<U: Default>(&self, extra: U) -> (i32, U) {
+        (9i32, extra)
+    }
+
+    fn empty<U: Default>() -> U {
+        U::default()
+    }
+}
+
+let mut holder = sub::Holder { value: 10i32 };
+let a = crate::sub::Holder::<i32>::make::<bool>();
+let b = sub::Holder::<i32>::pair::<char>(&holder, 'k');
+let c = sub::Holder::pair::<char>(&holder, 'm');
+let d = sub::Holder::<i32>::pair(&holder, true);
+let e = sub::Holder::<i32>::replace_and_tag::<bool>(&mut holder, 25i32, true);
+let f = sub::Holder::<i32>::via_self::<bool>();
+let g = NonGeneric::produce::<i32>();
+
+let p = Pair { first: 7i32, second: true };
+let h = IntPair::<bool>::tag::<i32>(&p);
+
+let boxed = Boxed { value: 3i32 };
+let i = Boxed::<i32>::convert::<bool>(&boxed, true);
+let j = Boxed::<i32>::empty::<char>();
+
+let make_fn = crate::sub::Holder::<i32>::make::<bool>;
+let k = make_fn();
+let pair_fn: fn(&sub::Holder<i32>, char) -> (i32, char) = sub::Holder::pair::<char>;
+let l = pair_fn(&holder, 'z');
+
+a == (0i32, false)
+    && b == (10i32, 'k')
+    && c == (10i32, 'm')
+    && d == (10i32, true)
+    && e == (25i32, true)
+    && holder.value == 25i32
+    && f == (0i32, false)
+    && g == 0i32
+    && h == (7i32, true, 0i32)
+    && i == (9i32, true)
+    && j == '\0'
+    && k == (0i32, false)
+    && l == (25i32, 'z')

@@ -8,6 +8,7 @@ mod builtin_methods;
 mod builtins;
 mod call;
 mod construction;
+mod deref;
 mod evaluation;
 mod execution;
 mod fields;
@@ -70,6 +71,7 @@ enum Flow {
 }
 
 const TRY_RETURN_SIGNAL: &str = "#rils_try_return";
+const CONTROL_FLOW_SIGNAL: &str = "#rils_control_flow";
 
 pub struct Interpreter {
     globals: EnvironmentRef,
@@ -79,9 +81,14 @@ pub struct Interpreter {
     function_depth: usize,
     pending_return: Option<Value>,
     pending_loop_flow: Option<Flow>,
+    pending_exit_code: Option<i32>,
     output_handler: Rc<crate::OutputHandler>,
+    error_output_handler: Rc<crate::OutputHandler>,
     host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
-    semantic_expression_ids: Option<rils_frontend::semantic::ExpressionIdentityMap>,
+    env: rils_execution::EnvConfig,
+    std_permissions: rils_project::StdPermissions,
+    semantic_expression_ids: Option<Rc<rils_frontend::semantic::ExpressionIdentityMap>>,
+    semantic_pattern_ids: Option<Rc<rils_frontend::semantic::PatternIdentityMap>>,
     typeck_results: Option<Rc<rils_frontend::TypeckResults>>,
     field_lookups: RefCell<HashMap<rils_frontend::ExprId, rils_value::FieldLookup>>,
     builtin_default_functions: RefCell<HashMap<call::BuiltinDefaultKey, Rc<UserFunction>>>,
@@ -111,9 +118,14 @@ impl Interpreter {
             function_depth: 0,
             pending_return: None,
             pending_loop_flow: None,
+            pending_exit_code: None,
             output_handler: crate::output::default_output_handler(),
+            error_output_handler: crate::output::default_error_output_handler(),
             host_value_formatter: None,
+            env: rils_execution::EnvConfig::default(),
+            std_permissions: rils_project::StdPermissions::AllowAll,
             semantic_expression_ids: None,
+            semantic_pattern_ids: None,
             typeck_results: None,
             field_lookups: RefCell::default(),
             builtin_default_functions: RefCell::new(HashMap::new()),
@@ -137,8 +149,72 @@ impl Interpreter {
         self.limits = limits;
     }
 
+    pub fn set_args(&mut self, args: Vec<String>) {
+        self.env.args = Some(Rc::from(args));
+    }
+
+    pub fn clear_args(&mut self) {
+        self.env.args = None;
+    }
+
+    pub fn set_env_vars(&mut self, vars: std::collections::BTreeMap<String, String>) {
+        self.env.vars = Some(Rc::new(vars));
+    }
+
+    pub fn clear_env_vars(&mut self) {
+        self.env.vars = None;
+    }
+
+    pub fn set_std_permissions(&mut self, permissions: rils_project::StdPermissions) {
+        self.std_permissions = permissions;
+    }
+
+    pub fn std_permissions(&self) -> &rils_project::StdPermissions {
+        &self.std_permissions
+    }
+
+    pub fn take_pending_exit_code(&mut self) -> Option<i32> {
+        self.pending_exit_code.take()
+    }
+
+    pub(super) fn native_error(
+        &mut self,
+        symbol: &str,
+        message: String,
+        span: Span,
+    ) -> RuntimeError {
+        if matches!(symbol, "std::process::exit" | "std::process::abort")
+            && let Some(code) = rils_execution::decode_exit_error(&message)
+        {
+            self.pending_exit_code = Some(code);
+            return RuntimeError::new(format!("process exited with status code {code}"), span);
+        }
+        RuntimeError::new(message, span)
+    }
+
+    pub(super) fn check_std_capability(
+        &self,
+        symbol: &str,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        let Some(capability) = rils_builtins::native_symbol_capability(symbol) else {
+            return Ok(());
+        };
+        if capability.starts_with("std::") && !self.std_permissions.allows(capability) {
+            return Err(RuntimeError::new(
+                format!("capability `{capability}` required by `{symbol}` is not authorized"),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_output_handler(&mut self, handler: Rc<crate::OutputHandler>) {
         self.output_handler = handler;
+    }
+
+    pub(crate) fn set_error_output_handler(&mut self, handler: Rc<crate::OutputHandler>) {
+        self.error_output_handler = handler;
     }
 
     pub(crate) fn set_host_value_formatter(
@@ -321,14 +397,25 @@ impl Interpreter {
             rils_frontend::semantic::DeclarationTypeResolver::from_programs([(&[][..], program)]),
         );
         self.field_lookups.get_mut().clear();
-        self.semantic_expression_ids =
-            Some(rils_frontend::semantic::ExpressionIdentityMap::allocate(
+        self.semantic_expression_ids = Some(Rc::new(
+            rils_frontend::semantic::ExpressionIdentityMap::allocate(
                 program,
                 crate::SourceId::UNKNOWN,
-            ));
+            ),
+        ));
+        self.semantic_pattern_ids = Some(Rc::new(
+            rils_frontend::semantic::PatternIdentityMap::allocate(
+                program,
+                crate::SourceId::UNKNOWN,
+            ),
+        ));
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
-        let result = self.execute_inner(program, &analysis.module_imports);
+        let env = self.env.clone();
+        let result = rils_execution::with_env_config(&env, || {
+            self.execute_inner(program, &analysis.module_imports)
+        });
         self.semantic_expression_ids = None;
+        self.semantic_pattern_ids = None;
         self.typeck_results = None;
         result
     }
@@ -346,7 +433,14 @@ impl Interpreter {
             .chain(syntax.modules().map(|(id, program)| {
                 let path = graph
                     .module(id)
-                    .map(|module| module.path.split("::").map(str::to_owned).collect())
+                    .map(|module| {
+                        module
+                            .path
+                            .split("::")
+                            .filter(|segment| !segment.is_empty())
+                            .map(str::to_owned)
+                            .collect()
+                    })
                     .unwrap_or_default();
                 (path, program)
             }))
@@ -363,8 +457,13 @@ impl Interpreter {
             ),
         );
         let mut expression_ids = rils_frontend::semantic::ExpressionIdentityMap::default();
+        let mut pattern_ids = rils_frontend::semantic::PatternIdentityMap::default();
         for program in syntax.roots() {
             expression_ids.extend(rils_frontend::semantic::ExpressionIdentityMap::allocate(
+                program,
+                crate::SourceId::UNKNOWN,
+            ));
+            pattern_ids.extend(rils_frontend::semantic::PatternIdentityMap::allocate(
                 program,
                 crate::SourceId::UNKNOWN,
             ));
@@ -377,9 +476,13 @@ impl Interpreter {
             expression_ids.extend(rils_frontend::semantic::ExpressionIdentityMap::allocate(
                 program, source,
             ));
+            pattern_ids.extend(rils_frontend::semantic::PatternIdentityMap::allocate(
+                program, source,
+            ));
         }
         self.field_lookups.get_mut().clear();
-        self.semantic_expression_ids = Some(expression_ids);
+        self.semantic_expression_ids = Some(Rc::new(expression_ids));
+        self.semantic_pattern_ids = Some(Rc::new(pattern_ids));
         self.typeck_results = Some(Rc::new(analysis.typeck_results.clone()));
         let previous_semantics_verified =
             std::mem::replace(&mut self.frontend_semantics_verified, true);
@@ -392,7 +495,8 @@ impl Interpreter {
             analysis.def_map.impls().collect(),
         );
 
-        let result = (|| {
+        let env = self.env.clone();
+        let result = rils_execution::with_env_config(&env, || {
             self.steps = 0;
             self.pending_return = None;
             self.pending_loop_flow = None;
@@ -414,9 +518,10 @@ impl Interpreter {
                 RuntimeError::new("project entry function is not initialized", definition.span)
             })?;
             self.call(main, &[], definition.span)
-        })();
+        });
 
         self.semantic_expression_ids = None;
+        self.semantic_pattern_ids = None;
         self.typeck_results = None;
         self.frontend_semantics_verified = previous_semantics_verified;
         self.frontend_verified_trait_impls = previous_verified_trait_impls;

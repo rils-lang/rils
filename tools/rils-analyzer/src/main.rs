@@ -18,7 +18,7 @@ use rils_frontend::{
     parser::{ParseCapabilities, parse},
 };
 use rils_host::{HOST_CONTRACT_ABI_VERSION, HostContract};
-use rils_project::{LanguagePackageKind, Project, ProjectOrigin};
+use rils_project::Project;
 use serde_json::{Value, json};
 
 type AnyError = Box<dyn Error + Send + Sync>;
@@ -34,6 +34,7 @@ mod host_contexts;
 mod host_manifests;
 use host_contexts::HostContexts;
 mod lifecycle;
+mod mod_tree;
 mod server_state;
 use server_state::{Document, Server};
 mod project_completion;
@@ -52,27 +53,26 @@ fn project_session_name(project: &Project) -> String {
 
 mod builtin_documents;
 mod completion;
+mod doc_comments;
+mod doc_links;
 mod inlay_hints;
 mod navigation;
+mod rename;
 mod signature_help;
 mod support;
 mod symbols;
 mod text_changes;
 mod workspace;
+mod workspace_symbols;
 
 use support::*;
 
-use workspace::language_package_root;
 #[cfg(test)]
 use workspace::workspace_projects;
 
 #[cfg(test)]
 #[path = "../tests/unit/analyzer.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "../tests/unit/language_package.rs"]
-mod language_package_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/workspace.rs"]
@@ -89,3 +89,15 @@ mod edit_revision_tests;
 #[cfg(test)]
 #[path = "../tests/unit/inherited_members.rs"]
 mod inherited_member_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/workspace_symbol_and_rename.rs"]
+mod workspace_symbol_and_rename_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/explicit_mod_and_package_roots.rs"]
+mod explicit_mod_and_package_roots_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/doc_comments.rs"]
+mod doc_comment_tests;

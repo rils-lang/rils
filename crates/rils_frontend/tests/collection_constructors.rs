@@ -32,9 +32,14 @@ fn assert_initializers(source: &str, expected: impl Fn(&str) -> Type) {
             statements.extend(&body.statements);
         }
         let Stmt::Let {
-            name, initializer, ..
+            pattern,
+            initializer,
+            ..
         } = statement
         else {
+            continue;
+        };
+        let Some((name, ..)) = pattern.simple_binding() else {
             continue;
         };
         count += 1;

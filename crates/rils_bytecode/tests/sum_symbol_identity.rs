@@ -14,9 +14,14 @@ fn sum_members_keep_their_declared_owner_across_backends() {
     let mut checked = 0;
     for statement in &program.statements {
         let Stmt::Let {
-            name, initializer, ..
+            pattern,
+            initializer,
+            ..
         } = statement
         else {
+            continue;
+        };
+        let Some((name, ..)) = pattern.simple_binding() else {
             continue;
         };
         let owner = if name.starts_with("option_") {

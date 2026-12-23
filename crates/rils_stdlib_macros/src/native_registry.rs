@@ -51,10 +51,48 @@ fn collect(folder: &LitStr) -> syn::Result<proc_macro2::TokenStream> {
                         .iter()
                         .any(|attr| attr.path().is_ident("decl_rils")) =>
                 {
+                    let module_prefix = item
+                        .attrs
+                        .iter()
+                        .find(|attr| attr.path().is_ident("decl_rils"))
+                        .map(|attr| attr.parse_args::<syn::Path>())
+                        .transpose()?
+                        .map(|path| {
+                            path.segments
+                                .iter()
+                                .map(|segment| segment.ident.to_string())
+                                .collect::<Vec<_>>()
+                                .join("::")
+                        });
                     let Some((_, declarations)) = item.content else {
                         continue;
                     };
                     for declaration in &declarations {
+                        if let Item::Enum(enumeration) = declaration
+                            && enumeration.generics.params.is_empty()
+                            && enumeration
+                                .attrs
+                                .iter()
+                                .any(|attr| attr.path().is_ident("rils_enum"))
+                            && crate::decl_rils::trait_impls::parse(&enumeration.attrs)?
+                                .iter()
+                                .any(|path| path.is_ident("Hash"))
+                        {
+                            let short_name = enumeration.ident.to_string();
+                            let full_path = match &module_prefix {
+                                Some(prefix) => format!("{prefix}::{short_name}"),
+                                None => short_name.clone(),
+                            };
+                            hashes.push(quote!(rils_native::HashRegistration::variant(|ty| {
+                                matches!(
+                                    ty,
+                                    rils_syntax::Type::Named { name, arguments }
+                                        if arguments.is_empty()
+                                            && (name == #short_name || name == #full_path)
+                                )
+                            })));
+                            continue;
+                        }
                         if let Item::Macro(family) = &declaration
                             && (family.mac.path.is_ident("primitive_integer_family")
                                 || family.mac.path.is_ident("primitive_float_family"))

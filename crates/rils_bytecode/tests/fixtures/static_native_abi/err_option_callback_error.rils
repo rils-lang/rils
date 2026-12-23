@@ -1,0 +1,7 @@
+fn run() -> i32 {
+    let items = [10, 20];
+    fn read_idx(idx: usize) -> i32 { items[idx] }
+    let bad = Some(5usize).map(read_idx);
+    bad.unwrap()
+}
+run()

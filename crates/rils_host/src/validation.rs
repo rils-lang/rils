@@ -88,6 +88,10 @@ pub(super) fn is_portable_host_type(
     match ty {
         Type::Unit => allow_unit,
         Type::Bool | Type::String | Type::Char => true,
+        Type::Reference {
+            mutable: false,
+            inner,
+        } if matches!(inner.as_ref(), Type::Str) => true,
         Type::Integer(_) => true,
         Type::Float(_) => true,
         Type::Named { name, arguments } => {
@@ -117,6 +121,7 @@ pub(super) fn parse_type(contract: &HostContract, name: &str) -> Result<Type, St
         "f64" => Ok(Type::Float(FloatType::F64)),
         "char" => Ok(Type::Char),
         "string" => Ok(Type::String),
+        "&str" => Ok(Type::str_ref()),
         "HostHandle" => Ok(Type::named("HostHandle")),
         _ if contract.types.contains_key(name) => Ok(Type::named(name)),
         _ => Err(format!("unsupported host manifest type `{name}`")),
@@ -143,6 +148,10 @@ pub(super) fn type_name(ty: &Type) -> String {
         Type::Float(FloatType::F64) => "f64".into(),
         Type::Char => "char".into(),
         Type::String => "string".into(),
+        Type::Reference {
+            mutable: false,
+            inner,
+        } if matches!(inner.as_ref(), Type::Str) => "&str".into(),
         Type::Named { name, arguments } if arguments.is_empty() => name.clone(),
         _ => unreachable!("host contract types were validated before serialization"),
     }

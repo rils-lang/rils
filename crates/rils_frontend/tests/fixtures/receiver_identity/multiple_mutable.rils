@@ -1,5 +1,5 @@
 {
-let mut item = Wrapper { value: MutableValue { value: 'a' }, text: "kept" };
+let mut item = Wrapper { value: MutableValue { value: 'a' }, text: "kept".to_string() };
 let first = &mut item;
 let second = &mut item;
 first.action();

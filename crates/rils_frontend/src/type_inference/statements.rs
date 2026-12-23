@@ -16,7 +16,10 @@ impl Inferencer<'_> {
                 Stmt::Expr {
                     terminated: false,
                     ..
-                }
+                } | Stmt::Loop { .. }
+                    | Stmt::While { .. }
+                    | Stmt::WhileLet { .. }
+                    | Stmt::For { .. }
             ) {
                 result = Type::Unit;
             }
@@ -139,41 +142,64 @@ impl Inferencer<'_> {
                 Type::Unit
             }
             Stmt::Let {
-                name,
-                name_span,
+                pattern,
                 type_annotation,
                 initializer,
+                else_branch,
                 ..
             } => {
-                let inferred = self.expression(initializer, returns);
-                if let Some(expected) = type_annotation {
-                    let expected = self.syntax_type(expected);
-                    self.unify(&inferred, &expected);
-                    self.apply_expected_type(initializer, &expected);
+                let annotated_expected = type_annotation.as_ref().map(|ty| self.syntax_type(ty));
+                let inferred = if matches!(initializer, Expr::Closure { .. })
+                    && annotated_expected.is_some()
+                {
+                    self.infer_closure(initializer, annotated_expected.as_ref())
+                } else {
+                    self.expression(initializer, returns)
+                };
+                if let Some(expected) = &annotated_expected {
+                    self.unify(&inferred, expected);
+                    self.apply_expected_type(initializer, expected);
                 }
-                let ty = type_annotation
-                    .as_ref()
-                    .map(|ty| self.syntax_type(ty))
-                    .unwrap_or(inferred);
-                self.define_binding(
-                    name,
-                    *name_span,
-                    Binding {
-                        constructor: None,
-                        ty: ty.clone(),
-                    },
-                );
-                if type_annotation.is_none() {
-                    self.track_inferred_binding(
-                        name,
-                        *name_span,
-                        initializer.span(),
-                        Some(self.expression_ids.id(initializer)),
+                let ty = annotated_expected.unwrap_or(inferred);
+                let resolved_ty = self.resolve_type(&ty);
+                self.maybe_record_pattern_reborrow(initializer, pattern, &resolved_ty);
+                if let Some(else_branch) = else_branch {
+                    self.block(else_branch, returns);
+                }
+                let resolved_pat = self.patterns.resolved_pattern(&self.pattern_ids, pattern);
+                if else_branch.is_none()
+                    && let Some((name, name_span, mutable)) = resolved_pat.simple_binding()
+                    && (mutable
+                        || self
+                            .declaration_types
+                            .variant(name, &self.module_path)
+                            .is_none())
+                {
+                    let name = name.to_owned();
+                    self.define_binding(
+                        &name,
+                        name_span,
+                        Binding {
+                            constructor: None,
+                            ty: ty.clone(),
+                        },
                     );
-                    self.hint_sites.push(HintSite::Binding(*name_span));
-                } else if !ty.is_type_witness() {
-                    self.value_bindings
-                        .push((name.clone(), *name_span, initializer.span()));
+                    if type_annotation.is_none() {
+                        self.track_inferred_binding(
+                            &name,
+                            name_span,
+                            initializer.span(),
+                            Some(self.expression_ids.id(initializer)),
+                        );
+                        if !name.starts_with("#rils_") {
+                            self.hint_sites.push(HintSite::Binding(name_span));
+                        }
+                    } else if !ty.is_type_witness() {
+                        self.value_bindings
+                            .push((name, name_span, initializer.span()));
+                    }
+                } else {
+                    self.infer_pattern_with_hints(pattern, &ty, type_annotation.is_none());
                 }
                 Type::Unit
             }
@@ -220,14 +246,22 @@ impl Inferencer<'_> {
                         &self.module_path,
                     ))
                 });
+                let initial_return = declared_return.clone().unwrap_or_else(|| {
+                    self.declaration_types
+                        .function_by_definition(*name_span)
+                        .and_then(|decl| match decl.signature {
+                            Type::Function { return_type, .. } if *return_type != Type::Unknown => {
+                                Some(*return_type)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(Type::Unknown)
+                });
                 self.scopes.last_mut().expect("scope exists").insert(
                     name.clone(),
                     Binding {
                         constructor: None,
-                        ty: Type::function(
-                            parameter_types.clone(),
-                            declared_return.clone().unwrap_or(Type::Unknown),
-                        ),
+                        ty: Type::function(parameter_types.clone(), initial_return),
                     },
                 );
                 let resolved = self.with_scope_value(|inferencer| {
@@ -263,8 +297,10 @@ impl Inferencer<'_> {
                             );
                         }
                     }
+                    let saved_loops = std::mem::take(&mut inferencer.loop_breaks);
                     let mut explicit_returns = Vec::new();
                     let tail = inferencer.block_contents(body, &mut explicit_returns);
+                    inferencer.loop_breaks = saved_loops;
                     let resolved = declared_return.clone().unwrap_or_else(|| {
                         inferencer.inferred_return(explicit_returns, tail, body.span)
                     });
@@ -283,6 +319,13 @@ impl Inferencer<'_> {
                     })
                     .collect();
                 let signature = Type::function(parameter_types, resolved.clone());
+                let resolved_signature = self.resolve_type(&signature);
+                if self
+                    .declaration_types
+                    .update_inferred_function_signature(*name_span, &resolved_signature)
+                {
+                    self.refined_declaration_signature = true;
+                }
                 self.result
                     .binding_types
                     .insert(*name_span, signature.clone());
@@ -318,10 +361,16 @@ impl Inferencer<'_> {
             Stmt::TypeAlias { .. } => Type::Unit,
             Stmt::Impl {
                 target,
+                trait_name,
                 methods,
                 generic_parameters,
+                span,
                 ..
             } => {
+                let derived = self
+                    .declaration_types
+                    .derived_source_origins()
+                    .contains(span);
                 let target = self.syntax_type(target);
                 for method in methods {
                     let saved_module = self.module_path.clone();
@@ -369,8 +418,11 @@ impl Inferencer<'_> {
                                 ty: target.clone(),
                             },
                         );
+                        let mut initial_parameter_types =
+                            Vec::with_capacity(method.parameters.len());
                         for parameter in &method.parameters {
                             let ty = inferencer.impl_parameter_type(parameter, &target);
+                            initial_parameter_types.push(ty.clone());
                             inferencer.define_binding(
                                 &parameter.name,
                                 parameter.span,
@@ -388,8 +440,10 @@ impl Inferencer<'_> {
                                 );
                             }
                         }
+                        let saved_loops = std::mem::take(&mut inferencer.loop_breaks);
                         let mut method_returns = Vec::new();
                         let tail = inferencer.block_contents(&method.body, &mut method_returns);
+                        inferencer.loop_breaks = saved_loops;
                         let resolved = method
                             .return_type
                             .as_ref()
@@ -401,14 +455,78 @@ impl Inferencer<'_> {
                         let parameter_types = method
                             .parameters
                             .iter()
-                            .map(|parameter| {
-                                inferencer.result.binding_types[&parameter.span].clone()
+                            .zip(initial_parameter_types)
+                            .map(|(parameter, ty)| {
+                                if parameter.name != "self" && parameter.type_annotation.is_none() {
+                                    inferencer.result.binding_types[&parameter.span].clone()
+                                } else {
+                                    ty
+                                }
                             })
                             .collect();
-                        inferencer.result.binding_types.insert(
-                            method.name_span,
-                            Type::function(parameter_types, resolved.clone()),
-                        );
+                        if !derived {
+                            let method_signature =
+                                Type::function(parameter_types, resolved.clone());
+                            let resolved_method_signature =
+                                inferencer.resolve_type(&method_signature);
+                            inferencer
+                                .result
+                                .binding_types
+                                .insert(method.name_span, method_signature);
+                            if inferencer
+                                .declaration_types
+                                .update_inferred_inherent_method_signature(
+                                    method.name_span,
+                                    &resolved_method_signature,
+                                )
+                            {
+                                inferencer.refined_declaration_signature = true;
+                            }
+                            if let Type::Named {
+                                name: owner_name, ..
+                            } = &target
+                                && let Some(definition) = inferencer.types.get_mut(owner_name)
+                                && let Some(existing) = definition.methods.get_mut(
+                                    &crate::semantic::SourceMethodId::new(
+                                        *span,
+                                        trait_name.as_deref().unwrap_or_default(),
+                                        &method.name,
+                                    ),
+                                )
+                                && let (
+                                    Type::Function {
+                                        parameters: Some(existing_params),
+                                        return_type: existing_return,
+                                    },
+                                    Type::Function {
+                                        parameters: Some(inferred_params),
+                                        return_type: inferred_return,
+                                    },
+                                ) = (existing, &resolved_method_signature)
+                            {
+                                if **existing_return == Type::Unknown
+                                    && **inferred_return != Type::Unknown
+                                {
+                                    **existing_return = (**inferred_return).clone();
+                                }
+                                let offset = usize::from(
+                                    method
+                                        .parameters
+                                        .first()
+                                        .is_some_and(|parameter| parameter.name == "self"),
+                                );
+                                if let Some(non_self) = inferred_params.get(offset..)
+                                    && non_self.len() == existing_params.len()
+                                {
+                                    for (slot, inferred) in existing_params.iter_mut().zip(non_self)
+                                    {
+                                        if *slot == Type::Unknown && *inferred != Type::Unknown {
+                                            *slot = inferred.clone();
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if method.return_type.is_none() {
                             inferencer.hint_sites.push(HintSite::Return {
                                 position: method.body.span.start,
@@ -446,16 +564,33 @@ impl Inferencer<'_> {
                 condition, body, ..
             } => {
                 self.expression(condition, returns);
+                self.loop_breaks.push(Some(Vec::new()));
                 self.block(body, returns);
-                Type::Unit
+                self.merge_loop_breaks()
+            }
+            Stmt::WhileLet {
+                pattern,
+                value,
+                body,
+                ..
+            } => {
+                let value_type = self.expression(value, returns);
+                let resolved_value_type = self.resolve_type(&value_type);
+                self.maybe_record_pattern_reborrow(value, pattern, &resolved_value_type);
+                self.loop_breaks.push(Some(Vec::new()));
+                self.with_scope_value(|inferencer| {
+                    inferencer.infer_pattern(pattern, &value_type);
+                    inferencer.block_contents(body, returns);
+                });
+                self.merge_loop_breaks()
             }
             Stmt::Loop { body, .. } => {
+                self.loop_breaks.push(Some(Vec::new()));
                 self.with_scope_value(|inferencer| inferencer.block_contents(body, returns));
-                Type::Unknown
+                self.merge_loop_breaks()
             }
             Stmt::For {
-                binding,
-                binding_span,
+                pattern,
                 iterable,
                 body,
                 ..
@@ -479,25 +614,40 @@ impl Inferencer<'_> {
                         self.result.inference_diagnostics.push((span, error));
                     }
                 }
+                self.loop_breaks.push(Some(Vec::new()));
                 self.with_scope_value(|inferencer| {
-                    inferencer.define_binding(
-                        binding,
-                        *binding_span,
-                        Binding {
-                            constructor: None,
-                            ty: item_type.clone(),
-                        },
-                    );
-                    inferencer.track_inferred_binding(
-                        binding,
-                        *binding_span,
-                        iterable.span(),
-                        None,
-                    );
-                    inferencer.hint_sites.push(HintSite::Binding(*binding_span));
+                    let resolved_pat = inferencer
+                        .patterns
+                        .resolved_pattern(&inferencer.pattern_ids, pattern);
+                    if let Some((binding, binding_span, mutable)) = resolved_pat.simple_binding()
+                        && (mutable
+                            || inferencer
+                                .declaration_types
+                                .variant(binding, &inferencer.module_path)
+                                .is_none())
+                    {
+                        let binding = binding.to_owned();
+                        inferencer.define_binding(
+                            &binding,
+                            binding_span,
+                            Binding {
+                                constructor: None,
+                                ty: item_type.clone(),
+                            },
+                        );
+                        inferencer.track_inferred_binding(
+                            &binding,
+                            binding_span,
+                            iterable.span(),
+                            None,
+                        );
+                        inferencer.hint_sites.push(HintSite::Binding(binding_span));
+                    } else {
+                        inferencer.infer_pattern(pattern, &item_type);
+                    }
                     inferencer.block_contents(body, returns);
                 });
-                Type::Unit
+                self.merge_loop_breaks()
             }
             Stmt::Return { value, .. } => {
                 let return_type = if let Some(value) = value {
@@ -508,10 +658,16 @@ impl Inferencer<'_> {
                 returns.push(return_type);
                 Type::Unit
             }
-            Stmt::Break { value, .. } => value
-                .as_ref()
-                .map(|value| self.expression(value, returns))
-                .unwrap_or(Type::Unit),
+            Stmt::Break { value, .. } => {
+                let ty = value
+                    .as_ref()
+                    .map(|value| self.expression(value, returns))
+                    .unwrap_or(Type::Unit);
+                if let Some(Some(breaks)) = self.loop_breaks.last_mut() {
+                    breaks.push(ty);
+                }
+                Type::Unit
+            }
             Stmt::Continue { .. } => Type::Unit,
             Stmt::Expr {
                 expression,
@@ -529,6 +685,23 @@ impl Inferencer<'_> {
                 ty
             }
         }
+    }
+
+    fn merge_loop_breaks(&mut self) -> Type {
+        let breaks = self.loop_breaks.pop().flatten().unwrap_or_default();
+        let mut iter = breaks.into_iter();
+        let Some(mut ty) = iter.next() else {
+            return Type::Unit;
+        };
+        for next in iter {
+            if let Some(merged) = self.merge_inferred_types(&ty, &next) {
+                ty = merged;
+            } else {
+                ty = Type::Unknown;
+                break;
+            }
+        }
+        ty
     }
 
     pub(super) fn block(&mut self, block: &Block, returns: &mut Vec<Type>) -> Type {

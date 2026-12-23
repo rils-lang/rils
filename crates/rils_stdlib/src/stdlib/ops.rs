@@ -3,7 +3,10 @@
 use rils_stdlib_macros::decl_rils;
 
 pub mod arithmetic;
-pub use arithmetic::{RilsAdd, RilsDiv, RilsMul, RilsRem, RilsSub};
+pub use arithmetic::{
+    RilsAdd, RilsBitAnd, RilsBitOr, RilsBitXor, RilsDiv, RilsMul, RilsRem, RilsShl, RilsShr,
+    RilsSub,
+};
 pub mod unary;
 pub use unary::{RilsNeg, RilsNot};
 
@@ -98,12 +101,31 @@ mod native {
     /// A callable that accepts `Args` and returns `Output`.
     #[rils_trait]
     pub trait Fn<Args, Output>: super::sealed::Fn<Args, Output> + FnMut<Args, Output> {}
+
+    /// Used for immutable dereferencing operations, like `*v`.
+    #[rils_trait]
+    pub trait Deref: ::core::ops::Deref {
+        /// The resulting type after dereferencing.
+        type Target;
+
+        /// Dereferences the value.
+        fn deref(&self) -> &<Self as Deref>::Target;
+    }
+
+    /// Used for mutable dereferencing operations, like `*v = 1`.
+    #[rils_trait]
+    pub trait DerefMut: ::core::ops::DerefMut + Deref {
+        /// Mutably dereferences the value.
+        fn deref_mut(&mut self) -> &mut <Self as Deref>::Target;
+    }
 }
 
 impl<T, Args, Output> native::FnOnce<Args, Output> for T where T: sealed::FnOnce<Args, Output> {}
 impl<T, Args, Output> native::FnMut<Args, Output> for T where T: sealed::FnMut<Args, Output> {}
 impl<T, Args, Output> native::Fn<Args, Output> for T where T: sealed::Fn<Args, Output> {}
 
+pub use native::Deref as RilsDeref;
+pub use native::DerefMut as RilsDerefMut;
 pub use native::Fn as RilsFn;
 pub use native::FnMut as RilsFnMut;
 /// Rust callers cannot implement this exported trait for arbitrary types:

@@ -1,2 +1,0 @@
-let value: Option<i32> = Some(42);
-assert!(value.is_some());

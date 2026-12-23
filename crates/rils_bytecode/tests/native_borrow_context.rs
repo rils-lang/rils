@@ -3,11 +3,11 @@ use std::rc::Rc;
 use rils_bytecode::{BytecodeModule, compile};
 use rils_execution::{
     Value,
-    declaration::Declaration,
     runtime_builtins::{
         NativeOwnedContext, call_native_owned_symbol, call_native_symbol,
         requires_owned_native_call,
     },
+    value::Declaration,
     value::{
         native_i32,
         native_instance::{NativeInstancePlace, value_definition},

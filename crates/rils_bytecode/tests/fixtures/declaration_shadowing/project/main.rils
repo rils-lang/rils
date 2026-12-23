@@ -3,5 +3,5 @@ enum Choice { Outer }
 mod child;
 use child::Item as ChildItem;
 let outer: Item = 42;
-let inner: ChildItem = "text";
+let inner: ChildItem = "text".to_string();
 outer == 42 && child::check(inner) && match Choice::Outer { Choice::Outer => true }

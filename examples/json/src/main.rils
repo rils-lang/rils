@@ -1,0 +1,111 @@
+use json::{JsonDoc, JsonNode, parse, stringify, stringify_pretty};
+
+fn verify_sample_manifest() -> usize {
+    let payload = r#"{
+        "name": "rils",
+        "version": "0.5.0",
+        "publish": ["crates-io"],
+        "ready": true,
+        "deprecated": false,
+        "notes": null,
+        "metrics": {
+            "crates": 17,
+            "ratio": -3.25e+1
+        },
+        "escapes": "line1\n\"quoted\"\\slash\u0041\uD83D\uDE80"
+    }"#;
+
+    let doc = parse(payload).unwrap();
+    let root = doc.root();
+
+    assert!(doc.get_str(root, "name") == Some("rils"));
+    assert!(doc.get_str(root, "version") == Some("0.5.0"));
+    assert!(doc.get_bool(root, "ready") == Some(true));
+    assert!(doc.get_bool(root, "deprecated") == Some(false));
+
+    let notes_id = doc.get_field(root, "notes").unwrap();
+    assert!(doc.is_null(notes_id));
+
+    let publish_id = doc.get_field(root, "publish").unwrap();
+    let publish = doc.as_array(publish_id).unwrap();
+    assert!(publish.len() == 1usize);
+    assert!(doc.as_str(publish[0]) == Some("crates-io"));
+
+    let metrics_id = doc.get_field(root, "metrics").unwrap();
+    assert!(doc.get_number(metrics_id, "crates") == Some("17"));
+    assert!(doc.get_number(metrics_id, "ratio") == Some("-3.25e+1"));
+    assert!(doc.as_object(metrics_id).unwrap().len() == 2usize);
+
+    let escaped = doc.get_str(root, "escapes").unwrap();
+    assert!(escaped == "line1\n\"quoted\"\\slashA\u{1F680}");
+
+    println!(
+        "{}@{} (nodes: {}, crates: {})",
+        doc.get_str(root, "name").unwrap(),
+        doc.get_str(root, "version").unwrap(),
+        doc.len(),
+        doc.get_number(metrics_id, "crates").unwrap()
+    );
+
+    doc.len()
+}
+
+fn verify_error_paths() {
+    assert!(parse("").is_err());
+    assert!(parse("{\"a\": 1} trailing").is_err());
+    assert!(parse("[1, 2,").is_err());
+    assert!(parse("\"unterminated").is_err());
+    assert!(parse("\"bad \\q escape\"").is_err());
+    assert!(parse("{123: \"non-string key\"}").is_err());
+
+    let empty_obj = parse("{}").unwrap();
+    assert!(matches!(empty_obj.node(empty_obj.root()), JsonNode::Object(_)));
+    let empty_arr = parse("[]").unwrap();
+    assert!(matches!(empty_arr.node(empty_arr.root()), JsonNode::Array(_)));
+}
+
+fn verify_mutate_and_stringify() {
+    let mut doc = parse(r#"{"name":"demo","version":"0.1.0","scripts":{"build":"esbuild","vscode:prepublish":"npm run build"}}"#).unwrap();
+    let root = doc.root();
+    doc.set_str_field(root, "version", "0.5.0-preview.0").unwrap();
+    let scripts_id = doc.get_field(root, "scripts").unwrap();
+    assert!(doc.remove_field(scripts_id, "vscode:prepublish"));
+    assert!(!doc.remove_field(scripts_id, "vscode:prepublish"));
+
+    let compact = stringify(&doc);
+    let pretty = stringify_pretty(&doc, 2usize);
+    assert!(pretty.contains("\n  \"version\": \"0.5.0-preview.0\""));
+
+    let reparsed_compact = parse(&compact).unwrap();
+    assert!(reparsed_compact.get_str(reparsed_compact.root(), "version") == Some("0.5.0-preview.0"));
+
+    let reparsed_pretty = parse(&pretty).unwrap();
+    let r_scripts = reparsed_pretty.get_field(reparsed_pretty.root(), "scripts").unwrap();
+    assert!(reparsed_pretty.get_field(r_scripts, "vscode:prepublish").is_none());
+    assert!(reparsed_pretty.get_str(r_scripts, "build") == Some("esbuild"));
+
+    let mut built = JsonDoc::empty_object();
+    let b_root = built.root();
+    built.set_i64_field(b_root, "count", 7i64).unwrap();
+    built.set_f64_field(b_root, "ratio", 2.5f64).unwrap();
+    built.set_f64_field(b_root, "non_finite", (-1.0f64).ln()).unwrap();
+    built.set_bool_field(b_root, "ok", true).unwrap();
+    built.set_null_field(b_root, "empty").unwrap();
+    let imported = built.import_subtree(&reparsed_pretty, r_scripts);
+    built.set_field(b_root, "imported".to_string(), imported).unwrap();
+
+    assert!(built.get_i64(b_root, "count") == Some(7i64));
+    assert!(built.get_f64(b_root, "ratio") == Some(2.5f64));
+    assert!(built.is_null(built.get_field(b_root, "non_finite").unwrap()));
+    assert!(built.get_bool(b_root, "ok") == Some(true));
+    assert!(built.is_null(built.get_field(b_root, "empty").unwrap()));
+    let imp_id = built.get_field(b_root, "imported").unwrap();
+    assert!(built.get_str(imp_id, "build") == Some("esbuild"));
+}
+
+fn main() -> i32 {
+    let nodes = verify_sample_manifest();
+    verify_error_paths();
+    verify_mutate_and_stringify();
+    i32::try_from(nodes).unwrap()
+}

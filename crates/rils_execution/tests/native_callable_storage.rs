@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use rils_execution::{
     Type, Value,
@@ -19,7 +19,6 @@ fn function(captures: Vec<rils_execution::environment::StorageRef>) -> Rc<Byteco
         signature: Type::opaque_function(),
         captures,
         bound_arguments: Vec::new(),
-        type_bindings: HashMap::new(),
     })
 }
 

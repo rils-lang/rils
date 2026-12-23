@@ -23,7 +23,7 @@ impl DeclarationTypeResolver {
     }
     /// Identity of a visible type or trait import, retaining transparent aliases.
     pub fn imported_type_path(&self, path: &[String], module: &[String]) -> Option<&str> {
-        let export = crate::exports::resolve_export(&self.exports, module, path)?;
+        let export = self.resolve_export(module, path)?;
         matches!(export.kind, SymbolKind::Type | SymbolKind::Trait)
             .then_some(export.canonical_path.as_str())
     }
@@ -35,7 +35,7 @@ impl DeclarationTypeResolver {
             return Some(*symbol);
         }
         let segments = name.split("::").map(str::to_owned).collect::<Vec<_>>();
-        crate::exports::module_candidates(module, &segments)
+        crate::exports::module_candidates_in_package(&self.packages, module, &segments)
             .iter()
             .find_map(|path| self.symbols.get(path).copied())
     }
@@ -44,13 +44,17 @@ impl DeclarationTypeResolver {
         let (name, span, kind) = match statement {
             Stmt::Let {
                 kind: crate::ast::BindingKind::Static(_) | crate::ast::BindingKind::Const(_),
-                name,
-                name_span,
+                pattern,
                 ..
-            } => (name, name_span, SymbolKind::Variable),
+            } => {
+                let Some((name, name_span, _)) = pattern.simple_binding() else {
+                    return;
+                };
+                (name, name_span, SymbolKind::Variable)
+            }
             Stmt::Function {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Function),
+            } => (name.as_str(), *name_span, SymbolKind::Function),
             Stmt::Struct {
                 name, name_span, ..
             }
@@ -59,13 +63,13 @@ impl DeclarationTypeResolver {
             }
             | Stmt::TypeAlias {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Type),
+            } => (name.as_str(), *name_span, SymbolKind::Type),
             Stmt::Trait {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Trait),
+            } => (name.as_str(), *name_span, SymbolKind::Trait),
             Stmt::Module {
                 name, name_span, ..
-            } => (name, name_span, SymbolKind::Module),
+            } => (name.as_str(), *name_span, SymbolKind::Module),
             _ => return,
         };
         self.symbols.insert(
@@ -74,7 +78,7 @@ impl DeclarationTypeResolver {
             } else {
                 crate::exports::join_path(&module.join("::"), name)
             },
-            (*span, kind),
+            (span, kind),
         );
     }
 
@@ -84,8 +88,8 @@ impl DeclarationTypeResolver {
             .keys()
             .map(|path| path.rsplit("::").next().unwrap().to_owned())
             .collect::<HashSet<_>>();
-        for depth in 0..=module.len() {
-            for (name, _) in self
+        for depth in self.packages.package_root(module).len()..=module.len() {
+            for (name, _, _) in self
                 .imports
                 .get(&module[..depth].join("::"))
                 .into_iter()

@@ -68,7 +68,12 @@ impl PendingEdits {
                 text.clone(),
                 capabilities,
             );
+            let was_open = server
+                .documents
+                .get(&uri)
+                .is_some_and(|doc| doc.editor.is_open);
             let mut doc = Document::pending(source, text);
+            doc.editor.is_open = was_open;
             if let Some(error) = retained {
                 doc.analysis = Err(error);
             }
@@ -101,8 +106,11 @@ impl PendingEdits {
         }
         for uri in self.loose.drain() {
             let source = server.documents[&uri].source_id;
-            let analysis = server.analyze_source(source, &HashMap::new());
-            server.documents.get_mut(&uri).unwrap().analysis = analysis;
+            let analysis = server.analyze_source(source, Some(&HashMap::new()));
+            let mod_targets = server.standalone_mod_targets(&uri, source);
+            let doc = server.documents.get_mut(&uri).unwrap();
+            doc.analysis = analysis;
+            doc.editor.mod_targets = mod_targets;
         }
         for uri in self.publish.drain() {
             let doc = &server.documents[&uri];

@@ -1,13 +1,15 @@
 //! The boundary between stored script data and execution-only values.
 
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use rils_value::DynamicType;
 
 use crate::{Type, types::merge_types};
 
-use super::{EnumType, HostType, StructType, Value, record_codec::NativeRecordCodec};
+use super::{
+    EnumType, HostType, StructType, Value, record_codec::NativeRecordCodec,
+    record_layout::RecordLayoutResolver,
+};
 
 mod aggregate;
 mod assignment;
@@ -27,6 +29,7 @@ pub struct TypedStorageContext<'a> {
     structs: &'a [Rc<StructType>],
     enums: &'a [Rc<EnumType>],
     hosts: &'a [Rc<HostType>],
+    layout_cache: Option<&'a RefCell<RecordLayoutResolver>>,
 }
 
 impl<'a> TypedStorageContext<'a> {
@@ -39,14 +42,27 @@ impl<'a> TypedStorageContext<'a> {
         enums: &'a [Rc<EnumType>],
         hosts: &'a [Rc<HostType>],
     ) -> Self {
+        Self::with_hosts_and_cache(structs, enums, hosts, None)
+    }
+
+    pub(crate) fn with_hosts_and_cache(
+        structs: &'a [Rc<StructType>],
+        enums: &'a [Rc<EnumType>],
+        hosts: &'a [Rc<HostType>],
+        layout_cache: Option<&'a RefCell<RecordLayoutResolver>>,
+    ) -> Self {
         Self {
             structs,
             enums,
             hosts,
+            layout_cache,
         }
     }
 
     pub fn layout(&self, ty: &Type) -> Result<Rc<rils_value::DynamicLayout>, String> {
+        if let Some(cache) = self.layout_cache {
+            return cache.borrow_mut().resolve(ty);
+        }
         crate::runtime_builtins::resolve_layout(ty, self.structs, self.enums, self.hosts)
     }
 

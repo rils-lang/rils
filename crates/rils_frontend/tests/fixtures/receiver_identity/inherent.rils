@@ -1,6 +1,6 @@
 impl Wrapper<OwnedValue> {
     fn action(&self) -> i32 { 4 }
 }
-let item = Wrapper { value: OwnedValue { value: true }, text: "kept" };
+let item = Wrapper { value: OwnedValue { value: true }, text: "kept".to_string() };
 item.action();
 item.text

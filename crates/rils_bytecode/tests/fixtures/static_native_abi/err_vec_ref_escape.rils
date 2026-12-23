@@ -1,0 +1,7 @@
+fn leak() -> Vec<&i32> {
+    let local = 42;
+    let mut v: Vec<&i32> = Vec::new();
+    v.push(&local);
+    v
+}
+leak()

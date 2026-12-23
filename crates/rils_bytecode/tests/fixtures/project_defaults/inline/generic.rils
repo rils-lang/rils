@@ -17,9 +17,9 @@ mod api {
 }
 fn seed() -> bool { false }
 struct Payload { value: bool }
-let mut holder = api::Holder { value: "owned", number: 0 };
+let mut holder = api::Holder { value: "owned".to_string(), number: 0 };
 holder.reset();
-let text = api::Holder::<string>::pass("text");
-let associated = api::Holder::<string>::associated("associated");
+let text = api::Holder::<string>::pass("text".to_string());
+let associated = api::Holder::<string>::associated("associated".to_string());
 let payload = api::Holder::<string>::identity(api::Payload { value: 12 });
 holder.number == 42 && text == "text" && associated == "associated" && payload.value == 12

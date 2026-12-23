@@ -9,6 +9,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from .large_project import large_project_sample
+from .memory import sample_process_memory
 from .protocol import Client
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -159,7 +161,13 @@ def sample(executable, queries, edits):
             location = client.request("textDocument/definition", definition)
             assert location and location["uri"].lower() == origin.as_uri().lower(), location
         edit = (time.perf_counter() - started) * 1000 / edits
-        return {"cold_ms": cold, "completion_ms": warm, "edit_ms": edit}
+        mem = sample_process_memory(client.process.pid)
+        row = {"cold_ms": cold, "completion_ms": warm, "edit_ms": edit}
+        if mem["rss_bytes"] is not None:
+            row["small_rss_bytes"] = float(mem["rss_bytes"])
+        if mem["peak_rss_bytes"] is not None:
+            row["small_peak_rss_bytes"] = float(mem["peak_rss_bytes"])
+        return row
     finally:
         client.close()
 
@@ -172,14 +180,27 @@ def main():
     parser.add_argument("--queries", type=int, default=20)
     parser.add_argument("--edits", type=int, default=5)
     parser.add_argument("--typing-edits", type=int, default=12)
+    parser.add_argument("--include-large", action="store_true", help="also run the synthetic multi-module RSS benchmark")
+    parser.add_argument("--large-only", action="store_true", help="run only the synthetic multi-module RSS benchmark")
+    parser.add_argument("--large-modules", type=int, default=60, help="number of modules in the large synthetic workspace")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_-]+", args.label):
         parser.error("label must contain only letters, digits, underscores or hyphens")
     if min(args.iterations, args.queries, args.edits, args.typing_edits) < 1:
         parser.error("all sample counts must be positive")
+    if args.large_modules < 2:
+        parser.error("--large-modules must be at least 2")
     executable = args.executable.resolve(strict=True)
-    samples = [sample(executable, args.queries, args.edits) | typing_sample(executable, args.typing_edits)
-               for _ in range(args.iterations)]
+    run_large = args.include_large or args.large_only
+    samples = []
+    for _ in range(args.iterations):
+        row = {}
+        if not args.large_only:
+            row |= sample(executable, args.queries, args.edits)
+            row |= typing_sample(executable, args.typing_edits)
+        if run_large:
+            row |= large_project_sample(executable, ROOT, args.large_modules)
+        samples.append(row)
     record = {
         "label": args.label, "executable": str(executable),
         "executable_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
@@ -189,6 +210,7 @@ def main():
         "queries_per_sample": args.queries, "edits_per_sample": args.edits,
         "typing_fixture": str(BASE64.relative_to(ROOT)), "typing_edits_per_sample": args.typing_edits,
         "typing_interval_ms": 15,
+        "large_modules": args.large_modules if run_large else None,
         "samples": samples,
         "median": {name: statistics.median(row[name] for row in samples) for name in samples[0]},
     }

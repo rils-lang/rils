@@ -1,0 +1,13 @@
+struct NoDebug {
+    value: i32,
+}
+
+#[derive(Debug)]
+struct Wrap<T> {
+    inner: T,
+}
+
+#[derive(Debug)]
+struct Outer {
+    wrapped: Wrap<NoDebug>,
+}

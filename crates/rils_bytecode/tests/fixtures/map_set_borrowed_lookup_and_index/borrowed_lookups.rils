@@ -1,0 +1,153 @@
+fn lookup_hm_temp(m: &HashMap<string, i32>) -> Option<&i32> {
+    let key = string::from("beta");
+    m.get(&key)
+}
+
+fn lookup_bm_mut_temp(m: &mut BTreeMap<string, Vec<i32>>) -> Option<&mut Vec<i32>> {
+    let key = string::from("items");
+    m.get_mut(&key)
+}
+
+fn lookup_set_temp(s: &HashSet<string>) -> Option<&string> {
+    let key = string::from("hello");
+    s.get(&key)
+}
+
+fn run() -> bool {
+let mut ok = true;
+
+// HashMap<string, i32>: get, get_mut, get_key_value with &str and &string
+let mut hm: HashMap<string, i32> = HashMap::new();
+hm.insert(string::from("alpha"), 10);
+hm.insert(string::from("beta"), 20);
+
+let owned = string::from("alpha");
+if let Some(v) = hm.get("alpha") {
+    ok = ok && *v == 10;
+} else {
+    ok = false;
+}
+if let Some(v) = hm.get(&owned) {
+    ok = ok && *v == 10;
+} else {
+    ok = false;
+}
+ok = ok && hm.get("missing").is_none();
+
+if let Some((k, v)) = hm.get_key_value("beta") {
+    ok = ok && *k == "beta" && *v == 20;
+} else {
+    ok = false;
+}
+ok = ok && hm.get_key_value("nope").is_none();
+
+if let Some(v) = lookup_hm_temp(&hm) {
+    ok = ok && *v == 20;
+} else {
+    ok = false;
+}
+
+if let Some(v) = hm.get_mut("beta") {
+    *v = *v + 5;
+} else {
+    ok = false;
+}
+ok = ok && hm.get_mut("missing").is_none();
+if let Some(v) = hm.get("beta") {
+    ok = ok && *v == 25;
+} else {
+    ok = false;
+}
+
+// NLL: borrow released before structural mutation
+hm.insert(string::from("gamma"), 30);
+ok = ok && hm.len() == 3usize;
+ok = ok && hm.remove("alpha") == Some(10);
+
+// HashMap<i32, string>: non-Copy value mutated in place via get_mut
+let mut hms: HashMap<i32, string> = HashMap::new();
+hms.insert(1, string::from("hi"));
+if let Some(s) = hms.get_mut(&1) {
+    s.push_str("!");
+} else {
+    ok = false;
+}
+if let Some((k, v)) = hms.get_key_value(&1) {
+    ok = ok && *k == 1 && *v == "hi!";
+} else {
+    ok = false;
+}
+
+// BTreeMap<string, Vec<i32>>: get, get_mut, get_key_value
+let mut bm: BTreeMap<string, Vec<i32>> = BTreeMap::new();
+bm.insert(string::from("items"), vec![1, 2]);
+bm.insert(string::from("other"), vec![9]);
+
+if let Some(v) = lookup_bm_mut_temp(&mut bm) {
+    v.push(3);
+} else {
+    ok = false;
+}
+if let Some((k, v)) = bm.get_key_value("items") {
+    ok = ok && *k == "items" && v.len() == 3usize && v[2] == 3;
+} else {
+    ok = false;
+}
+ok = ok && bm.get("none").is_none();
+ok = ok && bm.get_mut("none").is_none();
+ok = ok && bm.get_key_value("none").is_none();
+
+// NLL: BTreeMap structural mutation after borrow release
+bm.insert(string::from("z"), vec![42]);
+ok = ok && bm.len() == 3usize;
+
+// HashSet<string> & HashSet<i32>: get
+let mut hs: HashSet<string> = HashSet::new();
+hs.insert(string::from("hello"));
+hs.insert(string::from("world"));
+let owned_hi = string::from("hello");
+if let Some(v) = hs.get("hello") {
+    ok = ok && *v == "hello";
+} else {
+    ok = false;
+}
+if let Some(v) = hs.get(&owned_hi) {
+    ok = ok && *v == "hello";
+} else {
+    ok = false;
+}
+if let Some(v) = lookup_set_temp(&hs) {
+    ok = ok && *v == "hello";
+} else {
+    ok = false;
+}
+ok = ok && hs.get("absent").is_none();
+hs.insert(string::from("more"));
+ok = ok && hs.len() == 3usize;
+
+// BTreeSet<i32> & BTreeSet<string>: get
+let mut bsi: BTreeSet<i32> = BTreeSet::new();
+bsi.insert(10);
+bsi.insert(20);
+if let Some(v) = bsi.get(&20) {
+    ok = ok && *v == 20;
+} else {
+    ok = false;
+}
+ok = ok && bsi.get(&99).is_none();
+bsi.remove(&10);
+ok = ok && bsi.len() == 1usize;
+
+let mut bss: BTreeSet<string> = BTreeSet::new();
+bss.insert(string::from("cat"));
+if let Some(v) = bss.get("cat") {
+    ok = ok && *v == "cat";
+} else {
+    ok = false;
+}
+ok = ok && bss.get("dog").is_none();
+
+ok
+}
+
+run()

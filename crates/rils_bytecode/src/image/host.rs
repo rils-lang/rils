@@ -1,21 +1,35 @@
 use std::{
-    collections::{HashMap, HashSet},
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
 };
 
+use rils_native::{RawNativeError, RawSlot, RawVmContext};
+
 use crate::{types::FunctionSignature, value::Value};
 
-use super::{call_core_import, core_imports, resolve_core_import};
+use super::{
+    call_core_import, core_imports, resolve_core_import,
+    typed_host::{
+        IntoRilsSlot, RawHostFn, RilsHostArgs, TypedFallibleHostHandler, TypedHostHandler,
+    },
+};
 
 pub const BYTECODE_HOST_ABI_VERSION: u32 = rils_host::HOST_CONTRACT_ABI_VERSION;
 
 pub type BytecodeHostHandler = rils_execution::value::HostFunctionHandler;
 
 #[derive(Clone)]
+pub(super) enum HostBindingKind {
+    TypedRaw(Rc<RawHostFn>),
+    DynamicValue(Rc<BytecodeHostHandler>),
+}
+
+#[derive(Clone)]
 pub(super) struct HostBinding {
     pub signature: FunctionSignature,
     pub capability: String,
-    pub function: Rc<BytecodeHostHandler>,
+    pub kind: HostBindingKind,
     pub context: Option<(&'static str, crate::runtime_builtins::NativeServices)>,
 }
 
@@ -27,6 +41,7 @@ pub struct BytecodeHost {
     pub(super) host_value_formatter: Option<Rc<crate::HostValueFormatter>>,
     pub(super) declarations: crate::runtime_builtins::NativeOwnedContext,
     type_contract: Option<crate::HostContract>,
+    env: Rc<RefCell<rils_execution::EnvConfig>>,
 }
 
 impl BytecodeHost {
@@ -38,6 +53,7 @@ impl BytecodeHost {
             host_value_formatter: None,
             declarations: Default::default(),
             type_contract: None,
+            env: Rc::new(RefCell::new(rils_execution::EnvConfig::default())),
         }
     }
 
@@ -178,7 +194,8 @@ impl BytecodeHost {
     }
 
     pub fn enable_standard_io(&mut self) -> Result<(), String> {
-        self.set_shared_output_handler(crate::output::default_output_handler())
+        self.set_shared_output_handler(crate::output::default_output_handler())?;
+        self.set_shared_error_output_handler(crate::output::default_error_output_handler())
     }
 
     pub fn set_output_handler<F>(&mut self, handler: F) -> Result<(), String>
@@ -186,6 +203,21 @@ impl BytecodeHost {
         F: Fn(&str, bool) -> Result<(), String> + 'static,
     {
         self.set_shared_output_handler(Rc::new(handler))
+    }
+
+    pub fn reset_output_handler(&mut self) -> Result<(), String> {
+        self.set_shared_output_handler(crate::output::default_output_handler())
+    }
+
+    pub fn set_error_output_handler<F>(&mut self, handler: F) -> Result<(), String>
+    where
+        F: Fn(&str, bool) -> Result<(), String> + 'static,
+    {
+        self.set_shared_error_output_handler(Rc::new(handler))
+    }
+
+    pub fn reset_error_output_handler(&mut self) -> Result<(), String> {
+        self.set_shared_error_output_handler(crate::output::default_error_output_handler())
     }
 
     pub fn set_host_value_formatter<F>(&mut self, formatter: F)
@@ -203,6 +235,20 @@ impl BytecodeHost {
         &mut self,
         handler: Rc<crate::OutputHandler>,
     ) -> Result<(), String> {
+        self.update_output_services(|services| services.output = Some(handler.clone()))
+    }
+
+    pub(crate) fn set_shared_error_output_handler(
+        &mut self,
+        handler: Rc<crate::OutputHandler>,
+    ) -> Result<(), String> {
+        self.update_output_services(|services| services.error_output = Some(handler.clone()))
+    }
+
+    fn update_output_services(
+        &mut self,
+        mut update: impl FnMut(&mut crate::runtime_builtins::NativeServices),
+    ) -> Result<(), String> {
         for declaration in rils_builtins::BUILTINS
             .iter()
             .filter(|item| item.entry.is_some_and(|entry| entry.output))
@@ -211,15 +257,13 @@ impl BytecodeHost {
                 continue;
             };
             self.enable_standard_capability(capability)?;
+            let symbol = declaration.native_symbol.unwrap_or(declaration.path);
             if let Some(bindings) = self.functions.get_mut(declaration.path) {
                 for binding in bindings {
-                    binding.context = Some((
-                        declaration.native_symbol.unwrap_or(declaration.path),
-                        crate::runtime_builtins::NativeServices {
-                            output: Some(handler.clone()),
-                            formatter: None,
-                        },
-                    ));
+                    let (_, services) = binding
+                        .context
+                        .get_or_insert_with(|| (symbol, Default::default()));
+                    update(services);
                 }
             }
         }
@@ -228,6 +272,76 @@ impl BytecodeHost {
 
     pub fn enable_standard_fs(&mut self) -> Result<(), String> {
         self.enable_standard_capability("std::fs")
+    }
+
+    pub fn enable_standard_env(&mut self) -> Result<(), String> {
+        self.enable_standard_capability("std::env")
+    }
+
+    pub fn enable_standard_process(&mut self) -> Result<(), String> {
+        self.enable_standard_capability("std::process")
+    }
+
+    pub fn enable_standard_time(&mut self) -> Result<(), String> {
+        self.enable_standard_capability("std::time")
+    }
+
+    /// Synchronizes `std::*` host capabilities with `permissions`.
+    ///
+    /// Allowed standard capabilities are enabled (preserving any already-installed custom
+    /// output handler); disallowed standard capabilities are revoked.
+    pub fn apply_std_permissions(
+        &mut self,
+        permissions: &rils_project::StdPermissions,
+    ) -> Result<(), String> {
+        for capability in Self::standard_library_capabilities() {
+            if permissions.allows(capability) {
+                self.enable_standard_capability(capability)?;
+            } else {
+                self.capabilities.remove(capability);
+            }
+        }
+        Ok(())
+    }
+
+    /// Creates a standard host configured with the supplied `std::*` permission policy.
+    pub fn with_std_permissions(
+        permissions: &rils_project::StdPermissions,
+    ) -> Result<Self, String> {
+        let mut host = Self::standard();
+        host.apply_std_permissions(permissions)?;
+        Ok(host)
+    }
+
+    pub fn set_args<I, S>(&mut self, args: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.env.borrow_mut().args = Some(Rc::from(
+            args.into_iter().map(Into::into).collect::<Vec<String>>(),
+        ));
+    }
+
+    pub fn clear_args(&mut self) {
+        self.env.borrow_mut().args = None;
+    }
+
+    pub fn set_env_vars<I, K, V>(&mut self, vars: I)
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        self.env.borrow_mut().vars = Some(Rc::new(
+            vars.into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect::<BTreeMap<String, String>>(),
+        ));
+    }
+
+    pub fn clear_env_vars(&mut self) {
+        self.env.borrow_mut().vars = None;
     }
 
     pub fn enable_standard_library(&mut self) -> Result<(), String> {
@@ -273,10 +387,80 @@ impl BytecodeHost {
         self.functions.entry(name).or_default().push(HostBinding {
             signature,
             capability: capability.into(),
-            function: Rc::new(move |arguments| function(&arguments)),
+            kind: HostBindingKind::DynamicValue(Rc::new(move |arguments| function(&arguments))),
             context: None,
         });
         Ok(())
+    }
+
+    /// Registers a low-level zero-`Value` host function receiving raw linear [`RawSlot`]
+    /// arguments and writing directly into the destination [`RawSlot`].
+    pub fn register_raw_host_function<F>(
+        &mut self,
+        name: impl Into<String>,
+        signature: FunctionSignature,
+        capability: impl Into<String>,
+        function: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(&mut dyn RawVmContext, &[RawSlot], RawSlot) -> Result<(), RawNativeError> + 'static,
+    {
+        let name = name.into();
+        if self.functions.get(&name).is_some_and(|bindings| {
+            bindings
+                .iter()
+                .any(|binding| binding.signature == signature)
+        }) {
+            return Err(format!(
+                "bytecode host function `{name}` is already registered with that signature"
+            ));
+        }
+        self.functions.entry(name).or_default().push(HostBinding {
+            signature,
+            capability: capability.into(),
+            kind: HostBindingKind::TypedRaw(Rc::new(function)),
+            context: None,
+        });
+        Ok(())
+    }
+
+    /// Registers a strongly-typed infallible Rust closure or function whose [`FunctionSignature`]
+    /// is derived from `Args` and `Ret` at compile time, executing directly on linear VM slots
+    /// without `Value` boxing.
+    pub fn register_typed<Args, Ret, F>(
+        &mut self,
+        name: impl Into<String>,
+        capability: impl Into<String>,
+        function: F,
+    ) -> Result<(), String>
+    where
+        Args: RilsHostArgs + 'static,
+        Ret: IntoRilsSlot + 'static,
+        F: TypedHostHandler<Args, Ret> + 'static,
+    {
+        let signature = FunctionSignature::fixed(Args::param_types(), Ret::rils_type());
+        self.register_raw_host_function(name, signature, capability, move |ctx, args, ret| unsafe {
+            function.invoke_raw(ctx, args, ret)
+        })
+    }
+
+    /// Fallible variant of [`BytecodeHost::register_typed`] for Rust functions returning
+    /// `Result<Ret, String>`.
+    pub fn register_typed_fallible<Args, Ret, F>(
+        &mut self,
+        name: impl Into<String>,
+        capability: impl Into<String>,
+        function: F,
+    ) -> Result<(), String>
+    where
+        Args: RilsHostArgs + 'static,
+        Ret: IntoRilsSlot + 'static,
+        F: TypedFallibleHostHandler<Args, Ret> + 'static,
+    {
+        let signature = FunctionSignature::fixed(Args::param_types(), Ret::rils_type());
+        self.register_raw_host_function(name, signature, capability, move |ctx, args, ret| unsafe {
+            function.invoke_raw_fallible(ctx, args, ret)
+        })
     }
 
     fn enable_standard_capability(&mut self, capability: &str) -> Result<(), String> {
@@ -297,11 +481,21 @@ impl BytecodeHost {
                         Default::default(),
                     )
                 });
+            let handler: Rc<BytecodeHostHandler> = if capability == "std::env" {
+                let env = self.env.clone();
+                let inner = function.function.clone();
+                Rc::new(move |arguments| {
+                    let snapshot = env.borrow().clone();
+                    rils_execution::with_env_config(&snapshot, || inner(arguments))
+                })
+            } else {
+                function.function.clone()
+            };
             self.functions.entry(name).or_default().push(HostBinding {
                 context,
                 signature,
                 capability: capability.into(),
-                function: function.function.clone(),
+                kind: HostBindingKind::DynamicValue(handler),
             });
         }
         Ok(())

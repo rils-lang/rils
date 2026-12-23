@@ -5,6 +5,6 @@ let text: fn(string) -> i32 = convert;
 let emit: fn(string) -> () = line;
 let query = std::fs::try_exists;
 number(20);
-text("value");
-emit("ready");
+text("value".to_string());
+emit("ready".to_string());
 query("Cargo.toml");

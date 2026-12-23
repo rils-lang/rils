@@ -57,6 +57,7 @@ mod value {
 
 mod compile;
 mod image;
+mod incremental;
 mod library;
 
 /// Compatibility namespace for the pre-refactor bytecode module path.
@@ -70,8 +71,19 @@ pub use compile::{
 pub use image::{
     BYTECODE_FORMAT_VERSION, BYTECODE_HOST_ABI_VERSION, BYTECODE_LANGUAGE_VERSION, BytecodeError,
     BytecodeFormatError, BytecodeHost, BytecodeImport, BytecodeModule, CompileError,
+    DropLocalEntry, FieldLayout, FramePlan, FromRilsRef, FromRilsSlot, FunctionHandle,
+    IntoRilsSlot, LayoutFlags, LayoutId, LayoutTable, LinkedBytecode, MAX_TYPED_ARGS, PruneMode,
+    PruneOptions, PruneStats, RawCursorVTable, RawHostFn, RawLayoutView, RawNativeError,
+    RawNativeFn, RawSlot, RawVmContext, RefArg, RefStr, RilsArgs, RilsHostArgs, RilsType, SlotPlan,
+    TypedFallibleHostHandler, TypedFn, TypedHostHandler, VariantCaseLayout, VmInstance, VmLayout,
+    VmLayoutKind,
+};
+pub use incremental::{
+    IncrementalBuildOutput, IncrementalBuildStats, IncrementalCacheStatus, IncrementalCompiler,
+    IncrementalLibraryOutput, compile_file_cached, compile_library_cached,
 };
 pub use library::{LibraryFormatError, RilsLibrary};
+pub use rils_frontend::types::Type;
 pub use rils_host::{
     HOST_CONTRACT_ABI_VERSION, HOST_CONTRACT_HASH_ALGORITHM, HOST_MANIFEST_FORMAT_VERSION,
     HOST_MANIFEST_HEADER_SIZE, HOST_MANIFEST_JSON_FORMAT_VERSION, HOST_MANIFEST_JSON_MAX_BYTES,
@@ -80,3 +92,4 @@ pub use rils_host::{
     HostContract, HostEnumDefinition, HostFunctionDeclaration, HostModuleDeclaration, HostReceiver,
     HostThreadAffinity, HostTypeDeclaration, HostTypeTransport, HostValueLayout,
 };
+pub use rils_project::StdPermissions;

@@ -3,14 +3,14 @@ struct Request {
     payload: i32,
 }
 
-fn authenticate(token: Option<string>) -> Result<string, string> {
+fn authenticate(token: Option<string>) -> Result<string, &str> {
     match token {
         Some(value) => Ok(value),
         None => Err("missing token"),
     }
 }
 
-fn process(request: Request) -> Result<i32, string> {
+fn process(request: Request) -> Result<i32, &str> {
     let _identity = authenticate(request.token)?;
     if request.payload >= 0 {
         Ok(request.payload * 2)
@@ -20,7 +20,7 @@ fn process(request: Request) -> Result<i32, string> {
 }
 
 let success = process(Request {
-    token: Some("agent"),
+    token: Some("agent".to_string()),
     payload: 21,
 });
 let rejected = process(Request {

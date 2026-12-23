@@ -31,7 +31,7 @@ fn stdlib_declarations_generate_integer_string_and_generic_option_layouts() {
         string_option,
         DynamicValue::from_rust(
             string_layout,
-            rils_stdlib::stdlib::string::String::from("hello".to_owned()),
+            rils_stdlib::stdlib::string::String::from("hello"),
         )
         .unwrap(),
     )

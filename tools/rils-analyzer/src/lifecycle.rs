@@ -9,13 +9,17 @@ pub(super) fn start() -> Result<(), AnyError> {
         "referencesProvider": true,
         "hoverProvider": true,
         "signatureHelpProvider": {
-            "triggerCharacters": ["(", ","]
+            "triggerCharacters": ["(", "[", "{", ",", ";"]
         },
         "completionProvider": {
             "triggerCharacters": [":", ".", "#", "!", " ", "{", ","]
         },
         "inlayHintProvider": true,
         "documentSymbolProvider": true,
+        "workspaceSymbolProvider": true,
+        "renameProvider": {
+            "prepareProvider": true
+        },
         "semanticTokensProvider": {
             "legend": {
                 "tokenTypes": [
@@ -166,7 +170,7 @@ impl Server {
                             }),
                         )))?;
                 }
-                self.reanalyze_documents();
+                self.reanalyze_loaded_projects();
                 self.publish_all_diagnostics()?;
             }
             _ => {}
@@ -188,6 +192,9 @@ impl Server {
             "textDocument/completion" => self.completion(&request.params),
             "textDocument/inlayHint" => self.inlay_hints(&request.params, builtin_documents),
             "textDocument/documentSymbol" => self.document_symbols(&request.params),
+            "workspace/symbol" => self.workspace_symbols(&request.params),
+            "textDocument/prepareRename" => self.prepare_rename(&request.params),
+            "textDocument/rename" => self.rename(&request.params),
             "textDocument/semanticTokens/full" => self.semantic_tokens(&request.params),
             _ => {
                 self.connection

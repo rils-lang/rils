@@ -1,2 +1,2 @@
-let cell = Cell::new("text");
+let cell = Cell::new("text".to_string());
 Cell::<string>::get(&cell)

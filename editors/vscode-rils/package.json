@@ -2,7 +2,7 @@
   "name": "rils-language",
   "displayName": "Rils Language",
   "description": "Syntax highlighting and language intelligence for the Rust-Inspired Lightweight Script language.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "rils-lang",
   "license": "MIT OR Apache-2.0",
   "repository": {
@@ -62,7 +62,7 @@
           "type": "string",
           "default": "",
           "scope": "resource",
-          "description": "Optional path to a binary .rilhm host manifest, relative to the workspace folder or absolute. When empty, rils.toml and the conventional .rils/manifest directory are detected automatically."
+          "description": "Optional path to a binary .rilshm host manifest, relative to the workspace folder or absolute. When empty, rils.toml and the conventional .rils/manifest directory are detected automatically."
         },
         "rils.server.trace": {
           "type": "string",
@@ -106,6 +106,12 @@
           ],
           "namespace": [
             "entity.name.namespace.rils"
+          ],
+          "keyword": [
+            "keyword.other.self.rils"
+          ],
+          "macro": [
+            "entity.name.function.preprocessor.rils"
           ]
         }
       }

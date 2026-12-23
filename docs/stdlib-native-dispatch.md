@@ -38,13 +38,13 @@ Option/Result、二元 tuple、Vec 和显式 `#[rils_input]` 的公开字段 str
 Rust 集成迁移：`NativeBridge::input` 改收拥有值，借用使用 `with_ref`；生成 helper 与
 底层 `HostFunctionHandler` / `BytecodeHostHandler` 改收 `Vec<Value>`。Engine/BytecodeHost
 借用式注册 API 保持签名。直接调用拥有型标准库函数和带按值参数的字符串方法应使用
-`call_native_owned_symbol`。C ABI 与 v8 编码不变。
+`call_native_owned_symbol`。C ABI 与磁盘编码（当前 v9）保持兼容边界。
 
 Rust 自定义输出映射由 `into_native` 迁移到 `prepare`。`register` 先遍历依赖并注册生成器
 布局，再由 `OutputPlans` 预留计划条目，支持经 Vec/Iter 间接递归的 struct/enum 及相互
 递归。外部 `OutputRef` 持有计划组，内部递归边使用弱引用；惰性结果在转换时调用
 `retain` 保持依赖有效。准备失败或 panic 会回滚本次新增条目，可重试且不留下强引用环。
-未完成计划仍禁止提前执行或读取布局。C ABI 与 v8 编码不变。
+未完成计划仍禁止提前执行或读取布局。C ABI 与磁盘编码保持兼容边界。
 
 旧的逐类型 `Value` 大枚举已经删除。当前 `Value` 保留为三类物理存储的统一载体：
 
@@ -61,7 +61,7 @@ Rust 自定义输出映射由 `into_native` 迁移到 `prepare`。`register` 先
 原生 Rust 回调的 `Fn` / `FnMut` / `FnOnce` 约束由宏生成
 `BuiltinSignature::parameter_capabilities`，参数位置不含 receiver；普通参数不产生能力要求。
 共享前端检查直接调用，解释器和 VM 的原生入口在进入方法体前按实际函数值验证，包含别名及不执行回调的分支。
-导出的声明文档同步显示回调要求。原生导入按规范符号读取同一声明，v8 编码无需增加字段。
+导出的声明文档同步显示回调要求。原生导入按规范符号读取同一声明，无需为每个回调另增字节码字段。
 
 Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declaration::BuiltinType` 直接持有共享 `Type`。例如 `Declaration::BuiltinType(BuiltinType::Integer(kind))` 改为 `Declaration::BuiltinType(Type::Integer(kind))`，浮点和字符串对应 `Type::Float(kind)` 与 `Type::String`；构造和模式匹配均按此迁移。类型声明仍与运行时值分离，此调整不改变 C ABI 或字节码格式。
 
@@ -71,10 +71,9 @@ Rust 声明 API 已删除 `rils_execution::value::BuiltinType` 枚举，`Declara
 
 ### 基础内建入口
 
-`print!`、`println!`、`assert!` 使用声明驱动的上下文入口。
-`rils_builtins/stdlib` 的函数声明通过 `#[entry]` 标记，并可声明
-`#[native_macro(name)]`、`#[arity(min, max)]`（上限可为 `unbounded`）、
-`#[format_args(index)]` 和 `#[output]`。这些信息生成 `BuiltinDeclaration.entry`：
+`print!`、`println!`、`assert!`、`format!` 使用声明驱动的上下文入口，由
+`crates/rils_builtins/src/modules.rs` 静态声明为 `BuiltinDeclaration.entry`（包含宏名、
+最小/最大参数个数、格式串参数位置和输出能力标记）：
 宏展开检查参数和格式字符串，前端、所有权分析、HIR 与解释器复用格式参数位置，
 只临时借用宏格式字符串之后的参数。普通函数调用仍遵循其参数所有权规则。
 
@@ -91,7 +90,7 @@ Rust 标准库模块用 `#[rils_context_entry(语言函数路径, Rust处理函�
 
 VM 的宿主链接结果携带调用种类和上下文服务，执行时不按 `std::io::print` 等名称分派，
 也不再把格式化结果包装成另一组格式参数。IO 仍需通过 capability 授权，普通宿主注册
-仍执行其注册回调。这些入口复用既有字节码 import，v8 编码未变。
+仍执行其注册回调。这些入口复用既有字节码 import 机制。
 
 直接通过 `BytecodeHost::register_function` 替换 IO 函数时，回调现在接收原始实参，
 与普通宿主函数一致；旧的 `("{}", 已渲染字符串)` 特殊参数帧已删除。
@@ -147,7 +146,7 @@ HashMap/HashSet 的键方法通过 `#[rils_where(...)]` 声明 `Eq + Hash`，有
 
 解释器和 VM 共用 `rils_execution::runtime_builtins` 的符号入口。Rust 调用方按生成声明选择借用、拥有型、构造或回调入口；`requires_owned_native_call` 提供这一分类。拥有型调用接收 `NativeOwnedContext`，携带可见 struct/enum/host 声明。需要具体泛型结果的构造和回调还接收完整的预期返回类型，包括不执行回调的空分支。
 
-`TypedStorageContext` 与 `NativeRecordCodec` 按具体类型解析布局并移动负载。缺少类型见证、布局不兼容或声明身份冲突应明确报错，不回退到旧容器、Unknown 子值或隐式深拷贝。
+`rils_execution` 内部的 `TypedStorageContext` 与 `NativeRecordCodec`（`#[doc(hidden)]`，供解释器与动态桥接边界使用）按具体类型解析布局并移动负载。缺少类型见证、布局不兼容或声明身份冲突应明确报错，不回退到旧容器、Unknown 子值或隐式深拷贝。
 
 ### 枚举方法的具体类型转换计划
 
@@ -176,7 +175,7 @@ Option/Result 名单或分支拆装。宏对有导出方法或受支持 trait �
 实现直接当作可恢复映射。`DynamicValueMut::with_edit` 保留原 place 和租约，临时空位
 标记为 moved；已验证的转换守卫负责在正常返回、方法错误及 unwind 时写回当前有效状态。
 调用前校验失败不修改 receiver，方法已经执行后的错误保留其有效修改，返回值转换失败
-发生在 receiver 恢复之后。多个同 place 的 `&mut` 仍可顺序调用，活跃子投影仍阻止整体替换。
+发生在 receiver 恢复之后。遵循独占可变借用与 NLL 顺序释放语义，活跃子投影仍阻止整体替换。
 本协议不新增可变 receiver 内的脚本回调，也不承诺撤销方法已经发生的副作用。
 
 当前回调方法要求拥有型 receiver，借用回调输入限于泛型叶子的 `&T`，不支持
@@ -186,7 +185,7 @@ Option/Result 名单或分支拆装。宏对有导出方法或受支持 trait �
 Rust 侧递归的 Bound 派生转换尚未支持，递归绑定给出需要间接 carrier 的诊断；
 脚本递归值可由通用 carrier 携带。普通 IO `OutputPlans` 已支持的 Vec/Iter 间接递归
 输出不受影响。`?` 等语言语义继续使用相应的类型规则与存储转换入口。
-原生存储布局、C ABI 和 v8 编码保持不变。
+原生存储布局与当前 v9 字节码编码保持清晰分层。
 
 ### 其他声明调用
 
@@ -222,7 +221,7 @@ Option 的真实 Rust Default 也从标记的 enum trait impl 导出，复用 ty
 
 bool、char 和 unit 通过 `#[rils_primitive(语言类型, Rust包装路径)]` 声明映射。宏生成规范 Primitive 身份、trait 成员、拥有值转换和结果类型校验，调用真实 Rust 方法体后解包为现有原生负载；不改变值的存储布局。桥接支持返回 Self 的非泛型关联函数，参数支持 Self 或 Copy primitive，暂不支持 receiver 和借用参数。错误签名在宏展开时拒绝；原生调用和字节码验证拒绝错误或同名 nominal 类型见证。
 
-`DefaultPlan` 已移除所有具体类型分支，只保留 tuple/数组递归和 trait 调用。用户泛型函数体内 `<T as Default>::default()` 的具体类型绑定、无参函数的上下文推断及条件 impl 的检查与执行已接入共享声明查询和编译期实例化；捕获局部环境的泛型函数、两组显式 owner/方法类型参数等边界仍见 [TODO](../TODO.md)。
+`DefaultPlan` 已移除所有具体类型分支，只保留 tuple/数组递归和 trait 调用。用户泛型函数（含局部泛型函数）体内 `<T as Default>::default()` 的具体类型绑定、无参函数的上下文推断及条件 impl 的检查与执行已接入共享声明查询和编译期实例化；两组显式 owner/方法类型参数等边界仍见 [TODO](../TODO.md)。
 
 格式化策略通过标准库的 `FormatRegistration` 注册。数值、字符串、Option/Result/Vec 以及 unit、tuple、数组、用户 struct/enum 的原生结构排版均由标准库定义；`with_capability` 显式声明支持的格式及递归子类型要求，前端不再另列类型名单。用户类型和 trait 按共享声明身份检查，同名声明不能冒充标准能力，Rust renderer 本身也不授予语言 trait。
 
@@ -252,10 +251,9 @@ Rils 布局不要求等价于 Rust 的同名泛型类型。桥接可以在边界
 预先编译每个数组长度。映射本身不注册新布局，也不提供拥有型切片构造。
 切片映射仅允许共享借用 receiver，通过原有 indexed 存储读取元素与长度；固定数组另外
 声明拥有型 IntoIterator。普通名义集合的 EntrySchema 严格匹配其声明 owner，不能接收数组。
-数组/切片使用独立的 native 成员符号；迁移前引用 Vec 成员符号的 `.rilbc` 应从源码重新编译。
-当前 v8 尚未冻结，本次不改变编码版本号。
+数组/切片使用独立的 native 成员符号；旧版引用 Vec 成员符号的产物应从源码重新编译。
 
-Cell/RefCell 通过 `SlotNew`、`SlotReplace`、`SlotCopy` 和 `SlotBorrow` 执行原方法体；生成器按签名选择适配，不按 Cell 方法名实现行为。`Cell::get` 通过 `#[rils_where(T: Copy)]` 声明语言约束，共享前端提前检查，执行层仍按实际布局验证 Copy。RefCell 投影保留原存储和来源，支持 Rils 允许的同一 place 多个可变引用；活跃投影会阻止销毁或替换其来源值。更复杂的类型谓词及其他声明形式的约束导出仍待扩展。
+Cell/RefCell 通过 `SlotNew`、`SlotReplace`、`SlotCopy` 和 `SlotBorrow` 执行原方法体；生成器按签名选择适配，不按 Cell 方法名实现行为。`Cell::get` 通过 `#[rils_where(T: Copy)]` 声明语言约束，共享前端提前检查，执行层仍按实际布局验证 Copy。`RefCell` 通过 `&self` 提供内部可变性，其动态投影保留原存储和来源，活跃投影会阻止销毁或替换其来源值。更复杂的类型谓词及其他声明形式的约束导出仍待扩展。
 
 ### 游标声明与推进
 
@@ -284,7 +282,7 @@ Rust 调用方使用 `NativeCursor::from_native` / `from_elements` 保留元素�
 
 非 Copy 值默认 move；显式 Clone 才能复制非 Copy 负载。内联 Copy 句柄采用值语义，修改必须写回原 place。字段及分支的初始化状态参与部分 move、恢复和析构，未初始化或已移出的负载不能再次读取、移动或销毁。
 
-Rils 的 `&T` / `&mut T` 是词法局部引用。投影保存所有者、布局路径及租约，只在操作期间短暂取得 Rust 访问权；不能把多个 Rils 可变引用同时转成长期存活的 Rust `&mut T`。集合结构变化、字段替换与来源 move 必须尊重存活的投影和迭代租约；同一 place 的多个可变引用不等于 Rust 式唯一借用限制。
+Rils 的 `&T` / `&mut T` 是采用独占可变借用（Aliasing XOR Mutability）与 NLL 最后使用点释放的词法局部引用。投影保存所有者、布局路径及租约，只在操作期间短暂取得 Rust 访问权；集合结构变化、字段替换与来源 move 必须尊重存活的投影和迭代租约。
 
 `NativeRecordCodec` 随拥有型转换和容器移动保留自定义 Native 描述符及名义声明，子值取出后仍能调用原方法；同名但身份不兼容的注册不能混用。共享可变存储成功接收新负载时，必须在释放旧值前发布新增元数据，让旧值的 Drop 回调也能观察一致状态；失败的替换不能发布候选注册。Cell 的延迟输出和原生引用写回遵守这一顺序，unit 等独立结果使用自己的转换上下文。
 
@@ -292,7 +290,7 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 
 ## 字节码与宿主契约
 
-原生导入项保存规范符号与签名，调用指令引用导入索引；验证阶段检查索引、签名及可用实现。源码编译和字节码加载在校验完成后，已将 `native_imports` 预链接为进程内调用槽位（`LinkedNative`），VM 按索引直接分派；仅少数动态 trait 路径（如 `invoke_owned_trait`）尚未缓存。Rust 函数指针、进程内槽位、对象地址和平台相关字段偏移不写入磁盘。
+原生导入项保存规范符号与签名，调用指令引用导入索引；验证阶段检查索引、签名及可用实现。源码编译和字节码加载在校验完成后，由 `BytecodeModule::link` 预链接为进程内调用槽位：热路径上的整数/浮点/`str`/`string`/`slice`/游标/`Option`/`Result` 与全部 7 类标准库集合均特化为无 `Value` 装箱的 `VmOp::CallNativeRaw`（基于 `rils_native` 的 `RawNativeFn` / `RawVmContext` 零装箱 ABI，详见 [bytecode.md](bytecode.md)），其余路径通过 `LinkedNative` 复用动态桥接。Rust 函数指针、进程内槽位、对象地址和平台相关字段偏移不写入磁盘。
 
 旧 `BuiltinId`、`rils_legacy_id`、`CallRuntime` 和 `CallIntrinsic` 调用路径已经删除。语言执行仍可为所有权、引用、控制流和基础数值运算保留专门指令；这与重新建立标准库方法 ID 分派表不同。字节码格式、语言版本与宿主 ABI 分别管理，具体版本及兼容规则以[字节码文档](bytecode.md)和编码器为准。
 
@@ -306,9 +304,9 @@ Rust 执行结果通过 `RilsValue` 暴露：`with_ref` / `with_native_view` 借
 
 - **专用实现继续迁入声明。** Range 的有限实例、布局、构造及方法注册已从标准库声明生成；泛型递归布局性质仍需完善。顺序运算符和集合的方法约束、Formatter 方法、派生字段遍历和格式化能力规则已统一到标准库。Range 的动态步进后端继续暂缓。
 - **迭代与成员映射。** Option/Result 的已有方法已迁到通用 Bound 计划；游标推进、Iterator 默认方法、IntoIterator 通用实现及数组/切片成员映射已由声明驱动。普通自由函数的可变参数、可变 receiver 内回调及更广泛的借用字段映射仍需各自的协议扩展。
-- **连续存储性能。** 使用 `python tools/benchmark.py sequence-*` 分别测量常驻内存、临时分配和操作耗时；继续优化投影与边界转换。Map/Set 查询结构和 Deque 环形缓冲区仍需单独讨论。
+- **连续存储与集合后端。** 字节码 VM 0.5.0 已为 7 类集合接入统一 8 字节 `VmCollection` 线性后端（含 `RawHashTable` 128 位折叠乘法哈希、`RawOrderedTable` 两级 128 元素排序块与 `RawDequeBuf` 二次幂环形缓冲区）；解释器侧 `Contiguous` 存储与边界转换可继续通过 `rils run tools/rils-scripts -- benchmark sequence-*` 观察与优化。
 - **泛型与回调约束。** 函数与方法参数的 Fn 系列捕获能力已接入共享前端，原生回调参数的能力要求已随声明导出并在共享调用边界检查；继续扩展类型和 impl 级别的 callable bound、声明约束的复合类型谓词。结构体固有方法的 impl、方法和存储映射约束已接入共享前端。扩展当前可失败回调桥接的语法及复杂类型转换范围。
 - **opaque 子值访问。** Rust 包装内部的运行时引用遍历仍缺通用协议；递归类型参数持续变化时，更深层自定义 Native 注册也需从实际子值保留。不能通过扩大词法引用生命周期或无限展开类型来规避。
-- **执行边界与调用优化。** 继续检查 `ReferenceValue::read`、局部槽位、VM 寄存器和宿主边界中不必要的拥有型转换；补齐 TODO 中已记录的集合/引用编译边界，并在后续 0.5 阶段推进无 `Value` 底层执行模型与原生直调 ABI。
+- **执行边界与调用优化。** 字节码 VM 0.5.0 已完成统一零-`Value` 线性栈帧与 `CallNativeRaw` 三层静态原生 ABI（详见 [bytecode.md](bytecode.md)）；后续继续按 [TODO](../TODO.md) 推进解释器/桥接路径精简与剩余集合/引用编译边界补齐。
 
 新增能力应先补标准库声明及所需的通用协议，再由共享入口生成和验证。旧 Value 表示已经退出，不再以维护旧测试为由增加兼容存储或按类型、方法名重复实现的分派层。

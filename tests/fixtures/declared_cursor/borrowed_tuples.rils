@@ -1,9 +1,9 @@
 // Equal-shaped outputs from separate owners must retain their own reference paths.
 fn inspect() -> bool {
     let mut left: HashMap<i32, string> = HashMap::new();
-    left.insert(11, "left!");
+    left.insert(11, "left!".to_string());
     let mut right: BTreeMap<i32, string> = BTreeMap::new();
-    right.insert(22, "right!");
+    right.insert(22, "right!".to_string());
     let sources = (left, right);
     let mut left_cursor = sources.0.iter();
     let mut right_cursor = sources.1.iter();

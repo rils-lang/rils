@@ -13,17 +13,25 @@ impl<'a> FunctionLowerer<'a> {
         arguments: &[Expr],
     ) -> Result<FunctionId, CompileError> {
         let owner = self.expression_type(object).unwrap_or(Type::Unknown);
-        let member = match call {
+        let (member, explicit) = match call {
             Expr::Call { callee, .. } => match callee.as_ref() {
-                Expr::Member { name, .. } => Some(name.as_str()),
-                _ => None,
+                Expr::Member {
+                    name, arguments, ..
+                } => (Some(name.as_str()), arguments.as_slice()),
+                _ => (None, &[][..]),
             },
-            Expr::Member { name, .. } => Some(name.as_str()),
-            _ => None,
+            Expr::Member {
+                name, arguments, ..
+            } => (Some(name.as_str()), arguments.as_slice()),
+            _ => (None, &[][..]),
         };
         let owner = member.map_or_else(
             || owner.clone(),
-            |member| self.declaration_types.member_target(&owner, member).clone(),
+            |member| {
+                self.declaration_types
+                    .resolve_member_target(&owner, member)
+                    .0
+            },
         );
         let mut actual = Vec::new();
         if let Some(receiver) = method.receiver {
@@ -59,7 +67,7 @@ impl<'a> FunctionLowerer<'a> {
             method.function,
             &actual,
             result,
-            &[],
+            explicit,
             Some(&owner),
             call.span(),
         )
@@ -73,6 +81,7 @@ impl<'a> FunctionLowerer<'a> {
             self.host_methods,
             self.host_contract,
             self.expression_ids,
+            self.pattern_ids,
             self.typeck_results,
             self.def_map,
             self.declaration_types,
@@ -182,21 +191,81 @@ impl<'a> FunctionLowerer<'a> {
                 })?;
             }
         }
-        if let (Some(result), Some(expected)) = (declaration.return_type, expected)
-            && expected.is_concrete_type()
-        {
+        if let (Some(result), Some(expected)) = (declaration.return_type, expected) {
             child.type_bindings = bindings
                 .iter()
                 .filter(|(_, ty)| ty.is_concrete_type())
                 .map(|(name, ty)| (name.clone(), ty.clone()))
                 .collect();
-            crate::types::infer_generic_arguments(
-                &child.signature_type(result),
-                expected,
-                &mut bindings,
-            )
-            .map_err(|message| CompileError::new(message, span))?;
+            let resolved_result = child.signature_type(result);
+            if let (Type::Result(ok_pat, _), Type::Result(ok_act, err_act)) =
+                (&resolved_result, expected)
+            {
+                if ok_act.is_concrete_type() {
+                    crate::types::infer_generic_arguments(ok_pat, ok_act, &mut bindings)
+                        .map_err(|message| CompileError::new(message, span))?;
+                    child.type_bindings = bindings
+                        .iter()
+                        .filter(|(_, ty)| ty.is_concrete_type())
+                        .map(|(name, ty)| (name.clone(), ty.clone()))
+                        .collect();
+                }
+                if err_act.is_concrete_type()
+                    && let Type::Result(_, err_pat) = child.signature_type(result)
+                {
+                    crate::types::infer_generic_arguments(&err_pat, err_act, &mut bindings)
+                        .map_err(|message| CompileError::new(message, span))?;
+                }
+            } else if expected.is_concrete_type() {
+                crate::types::infer_generic_arguments(&resolved_result, expected, &mut bindings)
+                    .map_err(|message| CompileError::new(message, span))?;
+            }
         }
+        self.finish_instantiation(function, declaration, child, bindings, span)
+    }
+
+    pub(super) fn instantiate_with_types(
+        &self,
+        function: FunctionId,
+        types: &[Type],
+        span: Span,
+    ) -> Result<FunctionId, CompileError> {
+        let Some(declaration) = self.generated.templates.get(&function) else {
+            return Ok(function);
+        };
+        let mut child = self.instance_lowerer();
+        child.namespace = declaration
+            .qualified_name
+            .rsplit_once("::")
+            .map_or_else(String::new, |(namespace, _)| namespace.to_owned());
+        child.self_type = declaration.self_type.clone();
+        child.type_bounds = declaration
+            .generic_parameters
+            .iter()
+            .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+            .collect();
+        if let Some(required) = &declaration.trait_type {
+            child
+                .type_bounds
+                .insert("Self".into(), vec![required.clone()]);
+        }
+        let bindings = declaration
+            .generic_parameters
+            .iter()
+            .zip(types.iter())
+            .map(|(parameter, ty)| (parameter.name.clone(), ty.clone()))
+            .collect();
+        self.finish_instantiation(function, declaration, child, bindings, span)
+    }
+
+    fn finish_instantiation(
+        &self,
+        function: FunctionId,
+        declaration: &FunctionDeclaration<'a>,
+        mut child: FunctionLowerer<'a>,
+        mut bindings: HashMap<String, Type>,
+        span: Span,
+    ) -> Result<FunctionId, CompileError> {
         rils_frontend::semantic::infer_callable_generics(
             &declaration.generic_parameters,
             &mut bindings,
@@ -211,6 +280,61 @@ impl<'a> FunctionLowerer<'a> {
                 span,
             )
         })?;
+        for _ in 0..=declaration.generic_parameters.len() {
+            let mut changed = false;
+            child.type_bindings = bindings
+                .iter()
+                .filter(|(_, ty)| ty.is_concrete_type())
+                .map(|(name, ty)| (name.clone(), ty.clone()))
+                .collect();
+            for parameter in &declaration.generic_parameters {
+                let Some(actual) = bindings
+                    .get(&parameter.name)
+                    .filter(|ty| ty.is_concrete_type())
+                    .cloned()
+                else {
+                    continue;
+                };
+                for bound in &parameter.bounds {
+                    let resolved = self
+                        .declaration_types
+                        .resolve_canonical(&child.signature_type(bound));
+                    let Type::ConstrainedTrait {
+                        name,
+                        arguments,
+                        bindings: assoc_bindings,
+                    } = resolved
+                    else {
+                        continue;
+                    };
+                    for (assoc, expected_ty) in assoc_bindings {
+                        let projected =
+                            self.declaration_types.resolve_canonical(&Type::Associated {
+                                base: Box::new(actual.clone()),
+                                trait_name: Some(name.clone()),
+                                trait_arguments: arguments.clone(),
+                                name: assoc,
+                                arguments: Vec::new(),
+                            });
+                        if projected.is_concrete_type() {
+                            let before = bindings.clone();
+                            crate::types::infer_generic_arguments(
+                                &expected_ty,
+                                &projected,
+                                &mut bindings,
+                            )
+                            .map_err(|message| CompileError::new(message, span))?;
+                            if bindings != before {
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
         child.type_bindings = bindings
             .iter()
             .filter(|(_, ty)| ty.is_concrete_type())
@@ -231,7 +355,9 @@ impl<'a> FunctionLowerer<'a> {
                     ));
                 }
                 for bound in &parameter.bounds {
-                    let required = child.signature_type(bound).substitute(&bindings);
+                    let required = self
+                        .declaration_types
+                        .resolve_canonical(&child.signature_type(bound).substitute(&bindings));
                     if let Some(signature) =
                         rils_frontend::semantic::callable_contract_signature(&required)
                     {
@@ -269,9 +395,11 @@ impl<'a> FunctionLowerer<'a> {
         if let Some(instance) = self.generated.instances.borrow().get(&key) {
             return Ok(*instance);
         }
-        if let Some(body) = self
-            .def_map
-            .resolution(declaration.name_span)
+        if let Some(body) = declaration
+            .source_method
+            .as_ref()
+            .and_then(|method| self.def_map.method_resolution(method))
+            .or_else(|| self.def_map.resolution(declaration.name_span))
             .and_then(|definition| self.def_map.body(definition))
             && let Some(constraints) = self.generated.shared_projections.get(&body)
         {
@@ -305,8 +433,7 @@ impl<'a> FunctionLowerer<'a> {
         if lowered
             .parameter_types
             .iter()
-            .flatten()
-            .chain(lowered.return_type.iter())
+            .chain(std::iter::once(&lowered.return_type))
             .any(|ty| !ty.is_concrete_type())
         {
             return Err(CompileError::new(
@@ -317,15 +444,19 @@ impl<'a> FunctionLowerer<'a> {
                 span,
             ));
         }
-        lowered.name = format!(
-            "{}::<{}>",
-            declaration.qualified_name,
-            types
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        lowered.name = if types.is_empty() {
+            declaration.qualified_name.clone()
+        } else {
+            format!(
+                "{}::<{}>",
+                declaration.qualified_name,
+                types
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
         lowered.exported = false;
         self.generated
             .functions
@@ -337,9 +468,9 @@ impl<'a> FunctionLowerer<'a> {
     pub(super) fn direct_function_call(
         &mut self,
         function: FunctionId,
-        call: &Expr,
-        callee: &Expr,
-        arguments: &[Expr],
+        call: &'a Expr,
+        callee: &'a Expr,
+        arguments: &'a [Expr],
     ) -> Result<HirExpression, CompileError> {
         let types = arguments
             .iter()
@@ -348,7 +479,6 @@ impl<'a> FunctionLowerer<'a> {
         let expected = self.expression_type(call);
         let owner = self.call_owner(function, callee);
         let explicit = match callee {
-            Expr::GenericPath { .. } if owner.is_some() => &[][..],
             Expr::GenericPath { arguments, .. } => arguments.as_slice(),
             _ => &[],
         };
@@ -388,7 +518,6 @@ impl<'a> FunctionLowerer<'a> {
         };
         let owner = self.call_owner(function, expression);
         let explicit = match expression {
-            Expr::GenericPath { .. } if owner.is_some() => &[][..],
             Expr::GenericPath { arguments, .. } => arguments.as_slice(),
             _ => &[],
         };
@@ -417,7 +546,9 @@ impl<'a> FunctionLowerer<'a> {
             Expr::Path { segments, .. } | Expr::GenericPath { segments, .. } => {
                 let (_, owner) = segments.split_last()?;
                 let arguments = match expression {
-                    Expr::GenericPath { arguments, .. } => arguments.clone(),
+                    Expr::GenericPath {
+                        owner_arguments, ..
+                    } => owner_arguments.clone(),
                     _ => Vec::new(),
                 };
                 let raw = Type::Named {

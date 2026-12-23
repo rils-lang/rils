@@ -1,3 +1,7 @@
+mod a_consumer;
+mod a_first;
+mod z_provider;
+
 fn main() -> i32 {
     let provider = crate::a_consumer::provider_state();
     let foreign = crate::a_first::State::Same;

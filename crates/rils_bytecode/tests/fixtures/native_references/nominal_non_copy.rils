@@ -1,7 +1,7 @@
 struct Inner { count: i32, text: string }
 struct Outer { text: string, inner: Inner }
 {
-    let cell: RefCell<Outer> = RefCell::new(Outer { text: "owned", inner: Inner { count: 42, text: "inner" } });
+    let cell: RefCell<Outer> = RefCell::new(Outer { text: "owned".to_string(), inner: Inner { count: 42, text: "inner".to_string() } });
     let item = cell.borrow();
     item.inner
 }
