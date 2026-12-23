@@ -307,7 +307,7 @@ fn rename_respects_shadowed_local_variables_independently() {
     let text = &updated[&models_uri];
     assert!(text.contains("let delta = value + 1;"), "{text}");
     assert!(text.contains("let doubled = delta * 2;"), "{text}");
-    assert!(text.contains("        doubled\n"), "{text}");
+    assert!(text.lines().any(|line| line == "        doubled"), "{text}");
 
     verify_renamed_project_has_no_diagnostics(&dir, &mut server, &updated);
     fs::remove_dir_all(&dir).unwrap();

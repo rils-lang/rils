@@ -145,7 +145,7 @@ pub fn sync_test_suites(check_only: bool) -> Result<(), string> {
         };
         count = count + 1;
         let up_to_date = if fs::is_file(&entry_path) {
-            fs::read_to_string(&entry_path)? == expected
+            fs::read_to_string(&entry_path)?.replace("\r\n", "\n") == expected
         } else {
             false
         };
