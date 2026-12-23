@@ -1,15 +1,16 @@
 //! Declarative command-line argument parser and help generator for Rils.
 //!
-//! Define flags, options, choices, positionals, and subcommands with [`App`],
+//! Define flags, options, choices, positionals, and nested subcommand [`App`] trees,
 //! then parse argument slices into [`ParseOutcome`] / [`Matches`].
 //!
 //! ```rils
 //! let app = cli::App::new("tool")
 //!     .about("Example CLI")
-//!     .flag("verbose", "v", "enable verbose logs");
+//!     .flag("verbose", "v", "enable verbose logs")
+//!     .subcommand(cli::App::new("run").about("Execute a task"));
 //! ```
 
-/// Command specification builder types (`App`, `OptionSpec`, `PositionalSpec`, `SubcommandSpec`).
+/// Command specification builder types (`App`, `ArgKind`, `OptionSpec`, `PositionalSpec`).
 pub mod spec;
 mod parser;
 

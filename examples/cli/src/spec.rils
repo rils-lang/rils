@@ -44,19 +44,11 @@ pub struct PositionalSpec {
     pub required: bool,
 }
 
-/// Specification for a listed subcommand in `--help` output.
-pub struct SubcommandSpec {
-    /// Subcommand name.
-    pub name: string,
-    /// Short description of the subcommand.
-    pub help: string,
-}
-
-/// Builder describing a CLI command's options, positionals, subcommands, and help text.
+/// Builder describing a CLI command's options, positionals, nested subcommands, and help text.
 pub struct App {
     /// Program or subcommand display name.
     pub name: string,
-    /// Summary line printed at the top of `--help`.
+    /// Summary line printed at the top of `--help` and in parent command listings.
     pub about_text: string,
     /// Optional footer printed at the bottom of `--help`.
     pub footer_text: string,
@@ -64,10 +56,14 @@ pub struct App {
     pub options: Vec<OptionSpec>,
     /// Registered named positional arguments.
     pub positionals: Vec<PositionalSpec>,
-    /// Registered subcommands.
-    pub subcommands: Vec<SubcommandSpec>,
+    /// Registered nested subcommands.
+    pub subcommands: Vec<App>,
     /// Whether extra unnamed positional arguments are accepted.
     pub allow_extra: bool,
+    /// Whether omitting a subcommand returns a parse error.
+    pub require_subcommand: bool,
+    /// Whether empty arguments return [`ParseOutcome::Help`] instead of parsing.
+    pub help_if_empty: bool,
 }
 
 fn pad_right(text: &str, width: usize) -> string {
@@ -91,6 +87,8 @@ impl App {
             positionals: Vec::new(),
             subcommands: Vec::new(),
             allow_extra: false,
+            require_subcommand: false,
+            help_if_empty: false,
         }
     }
 
@@ -296,12 +294,24 @@ impl App {
         self
     }
 
-    /// Register a subcommand entry for `--help` output.
-    pub fn subcommand(mut self, name: &str, help: &str) -> App {
-        self.subcommands.push(SubcommandSpec {
-            name: name.to_string(),
-            help: help.to_string(),
-        });
+    /// Register a nested subcommand [`App`].
+    ///
+    /// The child's `name` is matched as the command token, and its `about` text is
+    /// rendered in the parent command's `Commands:` listing.
+    pub fn subcommand(mut self, command: App) -> App {
+        self.subcommands.push(command);
+        self
+    }
+
+    /// Require that a subcommand be matched when parsing this command.
+    pub fn subcommand_required(mut self, required: bool) -> App {
+        self.require_subcommand = required;
+        self
+    }
+
+    /// Return [`ParseOutcome::Help`] when invoked with no arguments.
+    pub fn arg_required_else_help(mut self, enabled: bool) -> App {
+        self.help_if_empty = enabled;
         self
     }
 
@@ -312,19 +322,28 @@ impl App {
 
     /// Format the full `--help` message for this command.
     pub fn render_help(&self) -> string {
+        self.render_help_with_path(&self.name)
+    }
+
+    /// Format the full `--help` message using an explicit full command path in `Usage:`.
+    pub fn render_help_with_path(&self, display_name: &str) -> string {
         let mut lines: Vec<string> = Vec::new();
         if !self.about_text.is_empty() {
             lines.push(self.about_text.clone());
             lines.push(string::new());
         }
 
-        let mut usage = format!("  {}", self.name);
+        let mut usage = format!("  {}", display_name);
+        if !self.options.is_empty() {
+            usage.push_str(" [OPTIONS]");
+        }
         if !self.subcommands.is_empty() {
-            usage.push_str(" <COMMAND> [ARGS...]");
-        } else {
-            if !self.options.is_empty() {
-                usage.push_str(" [OPTIONS]");
+            if self.require_subcommand {
+                usage.push_str(" <COMMAND> [ARGS...]");
+            } else {
+                usage.push_str(" [COMMAND] [ARGS...]");
             }
+        } else {
             for pos in &self.positionals {
                 if pos.required {
                     usage.push_str(&format!(" <{}>", pos.name));
@@ -349,7 +368,11 @@ impl App {
                 }
             }
             for cmd in &self.subcommands {
-                lines.push(format!("  {}  {}", pad_right(&cmd.name, width), cmd.help));
+                lines.push(format!(
+                    "  {}  {}",
+                    pad_right(&cmd.name, width),
+                    cmd.about_text
+                ));
             }
         }
 

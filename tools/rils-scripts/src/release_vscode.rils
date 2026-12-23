@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
-use cli::{App, ParseOutcome};
+use cli::{App, Matches};
 
 use crate::common::{
     assert_clean_worktree, copy_dir_filtered, find_command, find_command_prefix, make_temp_dir,
@@ -14,8 +14,8 @@ struct TargetSpec {
     analyzer_executable: string,
 }
 
-fn cli_app() -> App {
-    App::new("rils run tools/rils-scripts -- release-vscode")
+pub fn command() -> App {
+    App::new("release-vscode")
         .about("Validate, package, and optionally publish the Rils VS Code extension.")
         .flag("allow-dirty", "", "allow uncommitted files for a local trial run")
         .flag("skip-install", "", "reuse existing node_modules instead of running npm ci")
@@ -305,14 +305,7 @@ fn package_inner(
     Ok(())
 }
 
-pub fn run(args: &[string]) -> Result<(), string> {
-    let matches = match cli_app().parse(args)? {
-        ParseOutcome::Help(text) => {
-            println!("{}", text);
-            return Ok(());
-        }
-        ParseOutcome::Matched(matches) => matches,
-    };
+pub fn execute(matches: &Matches) -> Result<(), string> {
     let allow_dirty = matches.flag("allow-dirty");
     let skip_install = matches.flag("skip-install");
     let publish = matches.flag("publish");
