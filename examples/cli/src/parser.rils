@@ -2,13 +2,15 @@ use std::collections::{HashMap, HashSet};
 
 use crate::spec::{App, ArgKind, OptionSpec};
 
-/// Parsed flag, option, and positional values returned by [`App::parse`].
+/// Parsed flag, option, positional, and nested subcommand values returned by [`App::parse`].
 pub struct Matches {
     flags: HashSet<string>,
     single_values: HashMap<string, string>,
     multi_values: HashMap<string, Vec<string>>,
     named_positionals: HashMap<string, string>,
     all_positionals: Vec<string>,
+    subcommand_name: Option<string>,
+    subcommand_matches: Option<Box<Matches>>,
 }
 
 /// Result of parsing command-line arguments with [`App::parse`].
@@ -67,6 +69,45 @@ impl Matches {
     pub fn positionals(&self) -> &Vec<string> {
         &self.all_positionals
     }
+
+    /// Return the matched subcommand name and its parsed [`Matches`], if any.
+    pub fn subcommand(&self) -> Option<(&str, &Matches)> {
+        match (&self.subcommand_name, &self.subcommand_matches) {
+            (Some(name), Some(sub)) => Some((name.as_str(), &**sub)),
+            _ => None,
+        }
+    }
+}
+
+fn find_subcommand_index(app: &App, name: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < app.subcommands.len() {
+        if app.subcommands[i].name == name {
+            return Some(i);
+        }
+        i = i + 1;
+    }
+    None
+}
+
+fn render_help_subcommand(
+    app: &App,
+    path: &[string],
+    display_name: &str,
+) -> Result<string, string> {
+    if path.is_empty() {
+        return Ok(app.render_help_with_path(display_name));
+    }
+    let name = path[0].as_str();
+    let Some(idx) = find_subcommand_index(app, name) else {
+        return Err(format!(
+            "unknown subcommand `{}` (run with `--help` to list available commands)",
+            name
+        ));
+    };
+    let sub = &app.subcommands[idx];
+    let sub_display = format!("{} {}", display_name, sub.name);
+    render_help_subcommand(sub, &path[1..path.len()], &sub_display)
 }
 
 fn find_long_index(app: &App, name: &str) -> Option<usize> {
@@ -132,10 +173,24 @@ fn record_option_value(
 }
 
 pub fn parse_args(app: &App, args: &[string]) -> Result<ParseOutcome, string> {
+    parse_args_with_path(app, args, &app.name)
+}
+
+fn parse_args_with_path(
+    app: &App,
+    args: &[string],
+    display_name: &str,
+) -> Result<ParseOutcome, string> {
+    if args.is_empty() && app.help_if_empty {
+        return Ok(ParseOutcome::Help(app.render_help_with_path(display_name)));
+    }
+
     let mut flags: HashSet<string> = HashSet::new();
     let mut values: HashMap<string, string> = HashMap::new();
     let mut multi_values: HashMap<string, Vec<string>> = HashMap::new();
     let mut all_positionals: Vec<string> = Vec::new();
+    let mut subcommand_name: Option<string> = None;
+    let mut subcommand_matches: Option<Box<Matches>> = None;
     let mut after_double_dash = false;
 
     let mut i = 0;
@@ -152,7 +207,7 @@ pub fn parse_args(app: &App, args: &[string]) -> Result<ParseOutcome, string> {
             continue;
         }
         if arg == "-h" || arg == "--help" {
-            return Ok(ParseOutcome::Help(app.render_help()));
+            return Ok(ParseOutcome::Help(app.render_help_with_path(display_name)));
         }
 
         if let Some(rest) = arg.strip_prefix("--") {
@@ -208,7 +263,7 @@ pub fn parse_args(app: &App, args: &[string]) -> Result<ParseOutcome, string> {
                 let mut short_key = string::new();
                 short_key.push(chars_vec[c_idx]);
                 if short_key == "h" {
-                    return Ok(ParseOutcome::Help(app.render_help()));
+                    return Ok(ParseOutcome::Help(app.render_help_with_path(display_name)));
                 }
                 let Some(spec_idx) = find_short_index(app, &short_key) else {
                     return Err(format!("unrecognized argument: -{}", short_key));
@@ -249,6 +304,35 @@ pub fn parse_args(app: &App, args: &[string]) -> Result<ParseOutcome, string> {
                 }
                 c_idx = c_idx + 1;
             }
+        } else if !app.subcommands.is_empty() {
+            if let Some(sub_idx) = find_subcommand_index(app, arg) {
+                let sub = &app.subcommands[sub_idx];
+                let sub_display = format!("{} {}", display_name, sub.name);
+                let forwarded = &args[i + 1..args.len()];
+                match parse_args_with_path(sub, forwarded, &sub_display)? {
+                    ParseOutcome::Help(text) => return Ok(ParseOutcome::Help(text)),
+                    ParseOutcome::Matched(sub_m) => {
+                        subcommand_name = Some(sub.name.clone());
+                        subcommand_matches = Some(Box::new(sub_m));
+                        break;
+                    }
+                }
+            }
+            if arg == "help" {
+                let help_path = &args[i + 1..args.len()];
+                return Ok(ParseOutcome::Help(render_help_subcommand(
+                    app,
+                    help_path,
+                    display_name,
+                )?));
+            }
+            if app.positionals.is_empty() && !app.allow_extra {
+                return Err(format!(
+                    "unknown subcommand `{}` (run with `--help` to list available commands)",
+                    arg
+                ));
+            }
+            all_positionals.push(arg.to_string());
         } else {
             all_positionals.push(arg.to_string());
         }
@@ -285,11 +369,19 @@ pub fn parse_args(app: &App, args: &[string]) -> Result<ParseOutcome, string> {
         p_idx = p_idx + 1;
     }
 
+    if app.require_subcommand && subcommand_name.is_none() {
+        return Err(
+            "missing required subcommand (run with `--help` to list available commands)".to_string(),
+        );
+    }
+
     Ok(ParseOutcome::Matched(Matches {
         flags,
         single_values: values,
         multi_values,
         named_positionals,
         all_positionals,
+        subcommand_name,
+        subcommand_matches,
     }))
 }

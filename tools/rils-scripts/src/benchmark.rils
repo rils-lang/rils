@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use cli::{App, Matches, ParseOutcome};
+use cli::{App, Matches};
 use json::JsonDoc;
 
 use crate::benchmark::build::{build_and_validate, collect_metadata};
@@ -18,8 +18,8 @@ use crate::benchmark::suites::{cold_entry, run_cold_subprocess_entry, run_suite}
 use crate::benchmark::time_fmt::now_utc_timestamp;
 use crate::common;
 
-fn build_app() -> App {
-    App::new("rils run tools/rils-scripts -- benchmark")
+pub fn command() -> App {
+    App::new("benchmark")
         .about("Run Rils release benchmarks, curated 0.5 suites, or baseline JSON comparisons.")
         .positional(
             "SCENARIO",
@@ -163,22 +163,14 @@ fn print_output_path(root: &PathBuf, output: &PathBuf) {
     }
 }
 
-pub fn run(args: &[string]) -> Result<(), string> {
-    let matches = match build_app().parse(args)? {
-        ParseOutcome::Help(text) => {
-            println!("{}", text);
-            return Ok(());
-        }
-        ParseOutcome::Matched(m) => m,
-    };
-
+pub fn execute(matches: &Matches) -> Result<(), string> {
     if matches.flag("self-test") {
         self_test::run_all();
         return Ok(());
     }
 
     if let Some((base_raw, head_raw)) = matches.pair("compare") {
-        let threshold_pct = parse_f64_option(&matches, "threshold-pct")?;
+        let threshold_pct = parse_f64_option(matches, "threshold-pct")?;
         let base_path = PathBuf::from(base_raw);
         let head_path = PathBuf::from(head_raw);
         let report = compare_files(&base_path, &head_path, threshold_pct)?;
@@ -224,8 +216,8 @@ pub fn run(args: &[string]) -> Result<(), string> {
     let metadata = collect_metadata(&root, Some(&executable))?;
 
     if let Some(suite_name) = suite_opt {
-        let iterations_override = parse_opt_i64_option(&matches, "iterations-override")?;
-        let warmups_override = parse_opt_i64_option(&matches, "warmups-override")?;
+        let iterations_override = parse_opt_i64_option(matches, "iterations-override")?;
+        let warmups_override = parse_opt_i64_option(matches, "warmups-override")?;
         let payload = run_suite(
             &executable,
             suite_name,
@@ -244,13 +236,13 @@ pub fn run(args: &[string]) -> Result<(), string> {
     }
 
     let scenario = scenario_opt.unwrap();
-    let warmups = parse_i64_option(&matches, "warmups")?;
-    let iterations = parse_i64_option(&matches, "iterations")?;
-    let work = parse_i64_option(&matches, "work")?;
+    let warmups = parse_i64_option(matches, "warmups")?;
+    let iterations = parse_i64_option(matches, "iterations")?;
+    let work = parse_i64_option(matches, "work")?;
     let integer_type = matches.value("integer-type").unwrap();
     let float_type = matches.value("float-type").unwrap();
     let projection_storage = matches.value("projection-storage").unwrap();
-    let projection_depth = parse_i64_option(&matches, "projection-depth")?;
+    let projection_depth = parse_i64_option(matches, "projection-depth")?;
     let iterator_source = matches.value("iterator-source").unwrap();
     let iterator_call = matches.value("iterator-call").unwrap();
     let split_operation = matches.value("split-operation").unwrap();

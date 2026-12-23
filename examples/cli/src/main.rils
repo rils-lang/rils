@@ -84,8 +84,88 @@ fn verify_error_paths(app: &App) {
     assert!(app.parse(&to_args(&["a", "extra"])).is_err());
 }
 
+fn verify_subcommands() {
+    let root = App::new("rils-tool")
+        .about("Workspace management CLI.")
+        .flag("verbose", "v", "enable verbose logging")
+        .arg_required_else_help(true)
+        .subcommand_required(true)
+        .subcommand(
+            App::new("service")
+                .about("Manage deployed services")
+                .subcommand_required(true)
+                .subcommand(
+                    App::new("deploy")
+                        .about("Deploy an artifact to an environment")
+                        .option_choices_default(
+                            "env",
+                            "e",
+                            "ENV",
+                            "staging",
+                            "target environment",
+                            &["dev", "staging", "prod"],
+                        )
+                        .positional("artifact", "artifact archive path", true),
+                ),
+        )
+        .subcommand(App::new("status").about("Show current cluster status"));
+
+    // Empty args return root help when `arg_required_else_help` is enabled.
+    let ParseOutcome::Help(root_help) = root.parse(&to_args(&[])).unwrap() else {
+        assert!(false);
+        return;
+    };
+    assert!(root_help.contains("Usage:\n  rils-tool [OPTIONS] <COMMAND> [ARGS...]"));
+    assert!(root_help.contains("service"));
+    assert!(root_help.contains("Manage deployed services"));
+
+    // Nested subcommand `--help` and `help <cmd> <subcmd>` compose the full command path.
+    let ParseOutcome::Help(nested_help) =
+        root.parse(&to_args(&["service", "deploy", "--help"])).unwrap()
+    else {
+        assert!(false);
+        return;
+    };
+    assert!(nested_help.contains("Usage:\n  rils-tool service deploy [OPTIONS] <artifact>"));
+
+    let ParseOutcome::Help(via_help_cmd) =
+        root.parse(&to_args(&["help", "service", "deploy"])).unwrap()
+    else {
+        assert!(false);
+        return;
+    };
+    assert!(via_help_cmd == nested_help);
+
+    // Global options + recursive subcommand parsing.
+    let ParseOutcome::Matched(root_matches) = root
+        .parse(&to_args(&["-v", "service", "deploy", "-e", "prod", "app.tar.gz"]))
+        .unwrap()
+    else {
+        assert!(false);
+        return;
+    };
+    assert!(root_matches.flag("verbose"));
+    let Some(("service", service_matches)) = root_matches.subcommand() else {
+        assert!(false);
+        return;
+    };
+    let Some(("deploy", deploy_matches)) = service_matches.subcommand() else {
+        assert!(false);
+        return;
+    };
+    assert!(deploy_matches.value("env") == Some("prod"));
+    assert!(deploy_matches.positional("artifact") == Some("app.tar.gz"));
+
+    // Error paths: missing required subcommand, unknown subcommand, unknown help target.
+    assert!(root.parse(&to_args(&["--verbose"])).is_err());
+    assert!(root.parse(&to_args(&["service"])).is_err());
+    assert!(root.parse(&to_args(&["unknown"])).is_err());
+    assert!(root.parse(&to_args(&["help", "unknown"])).is_err());
+}
+
 fn main() -> i32 {
     let app = build_demo_app();
     verify_error_paths(&app);
+    verify_subcommands();
     verify_happy_paths(&app)
 }

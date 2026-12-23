@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{self, Duration};
 
-use cli::{App, ParseOutcome};
+use cli::{App, Matches};
 
 use crate::common::{
     assert_clean_worktree, find_command, find_python, is_windows, repository_root, run_command,
@@ -15,8 +15,8 @@ struct PackageInfo {
     local_deps: Vec<string>,
 }
 
-fn cli_app() -> App {
-    App::new("rils run tools/rils-scripts -- release-rils")
+pub fn command() -> App {
+    App::new("release-rils")
         .about("Build Rils release artifacts and optionally publish its crates.")
         .flag("allow-dirty", "", "allow uncommitted files for a local trial run")
         .flag("publish", "", "publish all workspace packages with publish metadata to crates.io")
@@ -302,14 +302,7 @@ fn run_self_tests() -> Result<(), string> {
     Ok(())
 }
 
-pub fn run(args: &[string]) -> Result<(), string> {
-    let matches = match cli_app().parse(args)? {
-        ParseOutcome::Help(text) => {
-            println!("{}", text);
-            return Ok(());
-        }
-        ParseOutcome::Matched(matches) => matches,
-    };
+pub fn execute(matches: &Matches) -> Result<(), string> {
     if matches.flag("self-test") {
         return run_self_tests();
     }
@@ -353,7 +346,7 @@ pub fn run(args: &[string]) -> Result<(), string> {
     let package_script = root.join("tools").join("package-rils.py");
 
     run_command(&root, &cargo, &["fmt", "--check"], false)?;
-    crate::generate_test_suites::run(&vec!["--check".to_string()])?;
+    crate::generate_test_suites::sync_test_suites(true)?;
     run_command(&root, &cargo, &["test", "--workspace"], false)?;
     run_command(
         &root,
