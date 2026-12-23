@@ -2,6 +2,34 @@ use super::*;
 
 impl Analyzer {
     pub(super) fn define(&mut self, name: &str, span: Span, kind: SymbolKind) -> SymbolId {
+        self.define_inner(name, span, kind, false)
+    }
+
+    pub(super) fn define_local_binding(&mut self, name: &str, span: Span) -> SymbolId {
+        let shadows_local = self
+            .scopes
+            .last()
+            .and_then(|scope| scope.get(name))
+            .is_some_and(|existing| {
+                existing.kind == SymbolKind::Parameter
+                    || (existing.kind == SymbolKind::Variable
+                        && existing.canonical_path.is_none()
+                        && existing.external_function.is_none()
+                        && !self
+                            .declaration_types
+                            .data_path(name, &self.module_path)
+                            .is_some_and(|(_, item)| Some(item.span) == existing.span))
+            });
+        self.define_inner(name, span, SymbolKind::Variable, shadows_local)
+    }
+
+    fn define_inner(
+        &mut self,
+        name: &str,
+        span: Span,
+        kind: SymbolKind,
+        allow_shadow: bool,
+    ) -> SymbolId {
         let merges_host_module = kind == SymbolKind::Module
             && self
                 .scopes
@@ -12,7 +40,8 @@ impl Analyzer {
                 });
         // Prelude bindings live in the enclosing fallback scope. Only actual
         // declarations in this scope participate in duplicate checks.
-        if !merges_host_module
+        if !allow_shadow
+            && !merges_host_module
             && !name.starts_with("#rils_")
             && self
                 .scopes

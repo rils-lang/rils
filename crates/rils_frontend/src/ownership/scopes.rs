@@ -6,6 +6,7 @@ impl Checker<'_> {
         self.scopes.push(Scope {
             region: self.regions.child(parent),
             bindings: HashMap::new(),
+            shadowed: Vec::new(),
             captured_by_function: false,
         });
     }
@@ -64,14 +65,15 @@ impl Checker<'_> {
         }
         if conflict.is_none() {
             'outer: for scope in &self.scopes {
-                for (name, binding) in &scope.bindings {
+                for (name, binding) in scope.all_bindings() {
                     if binding.loans.is_empty() || binding.early_dropped || binding.moved {
                         continue;
                     }
                     let binding_active = !(is_early_droppable_ref_type(&binding.ty)
                         || !binding.loans.is_empty()
                         || binding.reference_region.is_some())
-                        || live_set.is_none_or(|live| live.contains(&(binding.span, name.clone())));
+                        || live_set
+                            .is_none_or(|live| live.contains(&(binding.span, name.to_owned())));
                     if !binding_active {
                         continue;
                     }
@@ -119,11 +121,11 @@ impl Checker<'_> {
                 && (binding.reference_region.is_some() || !binding.loans.is_empty())
         };
         for scope in &self.scopes {
-            for (name, binding) in &scope.bindings {
+            for (name, binding) in scope.all_bindings() {
                 if binding.early_dropped || binding.moved || binding.module_data {
                     continue;
                 }
-                let key = (binding.span, name.clone());
+                let key = (binding.span, name.to_owned());
                 if !is_early_drop_candidate(name, binding) || live_after.contains(&key) {
                     keep.insert(key);
                 }
@@ -134,8 +136,8 @@ impl Checker<'_> {
         loop {
             let before = keep.len();
             for scope in &self.scopes {
-                for (name, binding) in &scope.bindings {
-                    let key = (binding.span, name.clone());
+                for (name, binding) in scope.all_bindings() {
+                    let key = (binding.span, name.to_owned());
                     if binding.early_dropped || binding.moved || !keep.contains(&key) {
                         continue;
                     }
@@ -155,11 +157,11 @@ impl Checker<'_> {
         let keep_spans: HashSet<Span> = keep.iter().map(|(span, _)| *span).collect();
         let mut dropped = Vec::new();
         for scope in &mut self.scopes {
-            for (name, binding) in &mut scope.bindings {
+            for (name, binding) in scope.all_bindings_mut() {
                 if !is_early_drop_candidate(name, binding) {
                     continue;
                 }
-                if !keep.contains(&(binding.span, name.clone()))
+                if !keep.contains(&(binding.span, name.to_owned()))
                     && !keep_spans.contains(&binding.span)
                 {
                     binding.early_dropped = true;
@@ -185,7 +187,7 @@ impl Checker<'_> {
             return true;
         }
         self.scopes.iter().any(|scope| {
-            scope.bindings.values().any(|binding| {
+            scope.all_bindings().any(|(_, binding)| {
                 !binding.early_dropped && !binding.moved && binding.reference_region.is_some()
             })
         })
