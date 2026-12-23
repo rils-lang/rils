@@ -314,6 +314,100 @@ fn rename_respects_shadowed_local_variables_independently() {
 }
 
 #[test]
+fn same_scope_let_shadowing_keeps_distinct_hover_and_rename_identities() {
+    let text = concat!(
+        "fn demo(a: i32) -> usize {\n",
+        "    let a = a + 1;\n",
+        "    let a = format!(\"{}\", a);\n",
+        "    let a = \"aa\";\n",
+        "    a.len()\n",
+        "}\n",
+    );
+    let uri = "file:///same-scope-shadowing.rils".to_owned();
+    let (connection, _peer) = Connection::memory();
+    let mut compilation = CompilationSession::default();
+    let source_id = compilation.sources_mut().set_source(&uri, text);
+    let mut documents = std::collections::HashMap::new();
+    documents.insert(
+        uri.clone(),
+        crate::Document {
+            version: None,
+            editor: Default::default(),
+            source_id,
+            text: text.into(),
+            analysis: rils_frontend::analyze_with_host_and_source_id_and_external_exports(
+                text,
+                source_id,
+                &rils_host::HostContract::new(),
+                &std::collections::HashMap::new(),
+            )
+            .map(std::sync::Arc::new),
+        },
+    );
+    let server = Server {
+        connection,
+        documents,
+        workspace_documents: Default::default(),
+        project_paths: Default::default(),
+        hosts: HostContexts::default(),
+        projects: Vec::new(),
+        compilation,
+        next_source_id: source_id.0 + 1,
+    };
+    let errors = &server.documents[&uri]
+        .analysis
+        .as_ref()
+        .unwrap()
+        .diagnostics;
+    assert!(errors.is_empty(), "{errors:?}");
+
+    let first_let_a = position_of(text, "let a = a + 1", 0);
+    let hover_i32 = server
+        .hover(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": first_let_a[0], "character": first_let_a[1] + 4 }
+        }))
+        .unwrap();
+    assert!(
+        hover_i32["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("i32"),
+        "{hover_i32}"
+    );
+
+    let last_let_a = position_of(text, "let a = \"aa\"", 0);
+    let hover_str = server
+        .hover(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": last_let_a[0], "character": last_let_a[1] + 4 }
+        }))
+        .unwrap();
+    assert!(
+        hover_str["contents"]["value"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("&str"),
+        "{hover_str}"
+    );
+
+    let edit = server
+        .rename(&json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": last_let_a[0], "character": last_let_a[1] + 4 },
+            "newName": "label"
+        }))
+        .unwrap();
+    let updated = apply_workspace_edit(&server, &edit);
+    let result = &updated[&uri];
+    assert!(result.contains("fn demo(a: i32) -> usize {"), "{result}");
+    assert!(result.contains("let a = a + 1;"), "{result}");
+    assert!(result.contains("let a = format!(\"{}\", a);"), "{result}");
+    assert!(result.contains("let label = \"aa\";"), "{result}");
+    assert!(result.contains("label.len()"), "{result}");
+}
+
+#[test]
 fn rename_cross_file_inherent_method_and_user_trait_method() {
     // 1. Rename inherent method `total_hp` from its call site in `main.rils`.
     {

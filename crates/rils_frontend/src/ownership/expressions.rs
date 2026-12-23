@@ -818,10 +818,9 @@ impl Checker<'_> {
                 for (cap_span, cap_name) in &captured {
                     let found = self.scopes.iter().rev().find_map(|scope| {
                         scope
-                            .bindings
-                            .get(cap_name)
-                            .filter(|binding| binding.span == *cap_span)
-                            .cloned()
+                            .all_bindings()
+                            .find(|(name, binding)| *name == cap_name && binding.span == *cap_span)
+                            .map(|(_, binding)| binding.clone())
                     });
                     let Some(binding) = found else {
                         continue;
@@ -862,9 +861,9 @@ impl Checker<'_> {
                 for (cap_span, cap_name) in moved_by_closure {
                     if let Some(binding) = self.scopes.iter_mut().rev().find_map(|scope| {
                         scope
-                            .bindings
-                            .get_mut(&cap_name)
-                            .filter(|binding| binding.span == cap_span)
+                            .all_bindings_mut()
+                            .find(|(name, binding)| *name == cap_name && binding.span == cap_span)
+                            .map(|(_, binding)| binding)
                     }) {
                         binding.moved = true;
                         binding.moved_places.clear();

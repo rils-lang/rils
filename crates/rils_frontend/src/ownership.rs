@@ -68,7 +68,32 @@ struct Binding {
 struct Scope {
     region: RegionId,
     bindings: HashMap<String, Binding>,
+    shadowed: Vec<(String, Binding)>,
     captured_by_function: bool,
+}
+
+impl Scope {
+    fn all_bindings(&self) -> impl Iterator<Item = (&str, &Binding)> {
+        self.bindings
+            .iter()
+            .map(|(name, binding)| (name.as_str(), binding))
+            .chain(
+                self.shadowed
+                    .iter()
+                    .map(|(name, binding)| (name.as_str(), binding)),
+            )
+    }
+
+    fn all_bindings_mut(&mut self) -> impl Iterator<Item = (&str, &mut Binding)> {
+        self.bindings
+            .iter_mut()
+            .map(|(name, binding)| (name.as_str(), binding))
+            .chain(
+                self.shadowed
+                    .iter_mut()
+                    .map(|(name, binding)| (name.as_str(), binding)),
+            )
+    }
 }
 
 #[derive(Default)]
@@ -121,6 +146,7 @@ impl<'a> Checker<'a> {
             scopes: vec![Scope {
                 region: Regions::ROOT,
                 bindings: HashMap::new(),
+                shadowed: Vec::new(),
                 captured_by_function: false,
             }],
             regions: Regions::new(),
@@ -731,11 +757,17 @@ impl<'a> Checker<'a> {
                         .last()
                         .map(|s| s.bindings.clone())
                         .unwrap_or_default();
+                    let base_shadowed = self
+                        .scopes
+                        .last()
+                        .map(|s| s.shadowed.clone())
+                        .unwrap_or_default();
                     let mut bound_ref = false;
                     for alt in rest {
                         bound_ref |= self.pattern(alt, reference_region, inherited_loans);
                         if let Some(scope) = self.scopes.last_mut() {
                             scope.bindings = base_bindings.clone();
+                            scope.shadowed = base_shadowed.clone();
                         }
                     }
                     bound_ref |= self.pattern(first, reference_region, inherited_loans);
@@ -1340,30 +1372,29 @@ impl<'a> Checker<'a> {
             .unwrap_or(Type::Unknown);
         let has_reference =
             ty.contains_reference() || reference_region.is_some() || !loans.is_empty();
-        self.scopes
-            .last_mut()
-            .expect("scope exists")
-            .bindings
-            .insert(
-                name.into(),
-                Binding {
-                    span,
-                    module_data: false,
-                    constructor: false,
-                    mutable,
-                    guard_read_only: false,
-                    ty,
-                    moved: false,
-                    moved_places: HashSet::new(),
-                    reference_region: if has_reference {
-                        reference_region
-                    } else {
-                        None
-                    },
-                    loans: if has_reference { loans } else { Vec::new() },
-                    early_dropped: false,
+        let scope = self.scopes.last_mut().expect("scope exists");
+        if let Some(previous) = scope.bindings.insert(
+            name.into(),
+            Binding {
+                span,
+                module_data: false,
+                constructor: false,
+                mutable,
+                guard_read_only: false,
+                ty,
+                moved: false,
+                moved_places: HashSet::new(),
+                reference_region: if has_reference {
+                    reference_region
+                } else {
+                    None
                 },
-            );
+                loans: if has_reference { loans } else { Vec::new() },
+                early_dropped: false,
+            },
+        ) {
+            scope.shadowed.push((name.into(), previous));
+        }
     }
 
     fn assume_generics<'p>(

@@ -333,7 +333,7 @@ impl Analyzer {
             });
             bound.insert(name.to_owned(), (first_span, first_id, first_mut));
         } else {
-            let id = self.define(name, span, SymbolKind::Variable);
+            let id = self.define_local_binding(name, span);
             bound.insert(name.to_owned(), (span, id, mutable));
         }
     }

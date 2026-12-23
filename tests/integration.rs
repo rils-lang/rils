@@ -10,6 +10,7 @@ mod exported_signatures;
 mod fixed_array_type;
 mod host_results;
 mod iterator_defaults;
+mod local_let_shadowing;
 mod method_call_forms;
 mod migration_inference;
 mod module_type_visibility;
