@@ -88,7 +88,7 @@ pub trait SequenceSwap {
 impl<T> SequenceSwap for std::vec::Vec<T> {
     type SwapOutput = ();
     fn swap(&mut self, a: usize, b: usize) {
-        self.as_mut_slice().swap(a, b);
+        <[T]>::swap(self, a, b);
     }
 }
 

@@ -317,19 +317,19 @@ fn specialize_method_signature(
     };
     let mut parameters = method.parameters.clone();
     for parameter in &mut parameters {
-        parameter.type_annotation = parameter.type_annotation.take().map(&resolve);
+        parameter.type_annotation = parameter.type_annotation.take().map(resolve);
         if parameter.name == "self" && parameter.type_annotation.is_none() {
             parameter.type_annotation = Some(target.clone());
         }
     }
-    let return_type = method.return_type.clone().map(&resolve);
+    let return_type = method.return_type.clone().map(resolve);
     let mut generic_parameters = method.generic_parameters.clone();
     for parameter in &mut generic_parameters {
         parameter.bounds = std::mem::take(&mut parameter.bounds)
             .into_iter()
-            .map(&resolve)
+            .map(resolve)
             .collect();
-        parameter.default = parameter.default.take().map(&resolve);
+        parameter.default = parameter.default.take().map(resolve);
     }
     Some(SpecializedMethodSignature {
         name: method.name.clone(),

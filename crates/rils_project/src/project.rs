@@ -313,9 +313,9 @@ impl Project {
                     .zip(fs::canonicalize(candidate).ok())
                     .is_some_and(|(left, right)| left == &right)
         };
-        if self.lib_root.as_deref().is_some_and(&matches_path)
-            || self.bin_root.as_deref().is_some_and(&matches_path)
-            || self.prelude.as_deref().is_some_and(&matches_path)
+        if self.lib_root.as_deref().is_some_and(matches_path)
+            || self.bin_root.as_deref().is_some_and(matches_path)
+            || self.prelude.as_deref().is_some_and(matches_path)
             || self.source_files.iter().any(|file| matches_path(file))
             || (path.extension().is_some_and(|ext| ext == "rils")
                 && self.source_roots.iter().any(|root| {
@@ -326,7 +326,7 @@ impl Project {
         }
         self.dependencies.values().any(|dep| {
             matches_path(&dep.lib_root)
-                || dep.prelude.as_deref().is_some_and(&matches_path)
+                || dep.prelude.as_deref().is_some_and(matches_path)
                 || dep.source_files.iter().any(|file| matches_path(file))
         })
     }
