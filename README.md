@@ -34,8 +34,8 @@ let module = rils::compile("let value = 40; value + 2")?;
 let value: i32 = module.execute()?.get_cloned()?;
 ```
 
-详细接口、值的所有权和执行限制见 [Rust 嵌入](docs/rust-embedding.md)。其他宿主参见
-[C API 与 C#](docs/capi/README.md)和 [Unity 集成](docs/unity-interoperability.md)。
+详细接口、值的所有权和执行限制见 [Rust 嵌入](docs/rust-embedding.md)与 [Host Manifest](docs/host-manifest.md)。独立维护的下游集成参见
+[rils-capi（C API 与 C#）](https://github.com/rils-lang/rils-capi)与 [RilsForUnity](https://github.com/rils-lang/RilsForUnity)。
 
 ## 文档
 

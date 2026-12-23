@@ -52,7 +52,7 @@ let value: i32 = module.execute()?.get_cloned()?;
 
 解释器使用 `Engine::register_module_function` 或 `register_module_typed_function` 注册宿主函数；
 字节码使用 `BytecodeHost` 与带宿主声明的编译入口。共享宿主类型与能力描述见
-[Host Manifest](capi/host-manifest.md)，C/C# 集成见 [C API](capi/README.md)。
+[Host Manifest](host-manifest.md)，C/C# 绑定见独立仓库 [rils-lang/rils-capi](https://github.com/rils-lang/rils-capi)。
 
 ### 字节码可复用实例与强类型宿主 API（零 `Value` 装箱）
 

@@ -18,10 +18,10 @@
 
 | 主题 | 内容 |
 | --- | --- |
-| [Rust 嵌入](rust-embedding.md) | 求值、编译、结果访问、执行限制与宿主扩展 |
-| [C API 与 C#](capi/README.md) | C ABI、句柄、绑定与托管接口 |
-| [Host Manifest](capi/host-manifest.md) | 宿主类型、方法和能力契约 |
-| [Unity 集成](unity-interoperability.md) | 独立 Unity 包、生命周期与跨语言边界 |
+| [Rust 嵌入](rust-embedding.md) | 求值、编译、结果访问、执行限制与强类型宿主扩展 |
+| [Host Manifest](host-manifest.md) | 宿主类型、方法和能力契约的二进制与交换格式 |
+
+独立仓库维护的生态组件与宿主集成见 [rils-up](https://github.com/rils-lang/rils-up)（工具链管理器）、[rils-capi](https://github.com/rils-lang/rils-capi)（C ABI 与 C# 绑定）和 [RilsForUnity](https://github.com/rils-lang/RilsForUnity)（Unity 集成）。
 
 ## 实现与维护
 

@@ -260,7 +260,7 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 执行层提供存储游标、引用投影和输出转换。惰性原生生成器按已解析的输出计划复用
 `Option<Item>` 布局，每个游标单独持有声明上下文。消费活动分支时，原生存储将元素及其字段的
 移动状态一并转移。旧的 Iterator 数字调用操作码及 Sequence 的六个数字 ID（`0x0100` 至 `0x0105`）均已移除。
-跨工具交换使用严格、确定性排序的 [Host Manifest v5](capi/host-manifest.md)，不直接序列化 Rust 结构。
+跨工具交换使用严格、确定性排序的 [Host Manifest v5](host-manifest.md)，不直接序列化 Rust 结构。
 
 当前覆盖边界汇总如下：
 
@@ -272,7 +272,7 @@ receiver 和引用 receiver 只允许立即调用，不能进入可复制的绑�
 | 所有权与引用 | 已支持基础层 | move/Copy、解引用、reborrow，以及引用根和 struct/tuple/数组/Vec 混合投影链的读取、赋值和局部借用 |
 | Trait 与方法 | 已支持 | 关联函数、四种 self、任意 receiver、trait impl、UFCS/UFCS 函数值、模块内 impl |
 | 模块 | 已支持 | 内联模块、use/as、多段路径及 `compile_file` 外部模块链接 |
-| 迭代器 | 部分支持 | Range、数组、Vec、借用集合迭代器和自定义 Iterator/IntoIterator；适配器目前会预先收集结果 |
+| 迭代器 | 已支持 | Range、数组、切片、Vec/集合借用与拥有型迭代器、自定义 Iterator/IntoIterator 及按需惰性拉取适配器 |
 | 标准库/宿主 | 部分支持 | core/Vec、内置宏、显式授权的 std::io/std::fs/std::env，以及编译期自定义 HostContract 已链接；解释器 Engine 与同一契约的整合待完成 |
 | 磁盘预编译 | 实验可用 | `.rilsbc` v9（`0.5.0`）、bytes/file API、CLI compile/verify/run 及 `--cache-dir` 增量缓存；尚未承诺跨版本稳定 |
 

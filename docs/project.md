@@ -66,7 +66,7 @@ use crate::api::{Client, model::{User, Role}};
 贡献 `.rilshm` 契约与 `capabilities` 声明；加载主项目时会自动合并依赖贡献的 Manifest 并汇总
 `required_capabilities()`，同时保持“声明不等于授权”——运行时仍须由宿主显式授予 capability。
 需要单文件部署时可显式执行 Manifest link；JSON 只作为显式交换格式，不是运行时
-默认产物。Manifest 的二进制布局见 [Host Manifest](capi/host-manifest.md)。
+默认产物。Manifest 的二进制布局见 [Host Manifest](host-manifest.md)。
 
 ## 无项目配置时
 
