@@ -69,6 +69,14 @@ impl Interpreter {
         statement: &Stmt,
         environment: EnvironmentRef,
     ) -> Result<Flow, RuntimeError> {
+        stack::grow(|| self.execute_statement_inner(statement, environment))
+    }
+
+    fn execute_statement_inner(
+        &mut self,
+        statement: &Stmt,
+        environment: EnvironmentRef,
+    ) -> Result<Flow, RuntimeError> {
         match statement {
             Stmt::Return { value, span } => {
                 if self.function_depth == 0 {
