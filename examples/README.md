@@ -48,7 +48,7 @@ device payload: .~y0.W==
 
 ### cli
 
-声明式命令行参数解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），支持布尔开关、短参数合并（`-nv`）、单值/多值选项（`--opt val` 与 `--opt=val`）、默认值、枚举白名单校验（`option_choices`）、位置参数、`--` 透传分隔符及自动对齐的 `-h` / `--help` 文本生成，已被 [tools/rils-scripts](../tools/rils-scripts/README.md) 作为路径依赖直接复用：
+声明式命令行参数解析库与自测示例，采用双目标项目结构（`lib.rils` + `main.rils`），支持布尔开关、短参数合并（`-nv`）、单值/多值/成对选项（`--opt val` 与 `--opt=val`）、默认值、枚举白名单校验（`option_choices`）、位置参数、`--` 透传分隔符、递归嵌套子命令树与 `help <cmd>` 及自动对齐的 `-h` / `--help` 文本生成，已被 [tools/rils-scripts](../tools/rils-scripts/README.md) 作为路径依赖直接复用：
 
 ```text
 cli/

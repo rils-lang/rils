@@ -107,10 +107,9 @@ RilsScriptAsset
 
 ## 后续优化
 
-`0.5.0` 已落地项目与依赖源码的内容哈希缓存（`IncrementalCompiler`、CLI `--cache-dir`、Tier 1 `.rilsbc`/`.rilslib` 产物缓存与 Tier 2 `.rilsmir` 逐函数 MIR 缓存，详见 [bytecode.md](bytecode.md)）。后续可以继续增加：
+`0.5.0` 已落地项目与依赖源码的内容哈希缓存（`IncrementalCompiler`、CLI `--cache-dir`、Tier 1 `.rilsbc`/`.rilslib` 产物缓存与 Tier 2 `.rilsmir` 逐函数 MIR 缓存）以及字节码可达性裁剪（`--prune` / `--prune-library` / `BytecodeModule::prune`，详见 [bytecode.md](bytecode.md)）。后续可以继续增加：
 
 - 多个用户脚本共享的独立依赖字节码与二进制 `.rilslib` 链接器；
-- 未引用模块和成员的裁剪；
 - Unity 构建阶段统一生成并复用依赖产物。
 
 这些优化不能改变依赖解析、SourceId、模块路径和 prelude 注入的语义。
